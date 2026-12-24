@@ -635,7 +635,7 @@ fn print_into(node: &Node<'_>, out: &mut Vec<u8>) {
 }
 
 /// Applies the rules to the source of the file at path, but those rector.php skips, then imports the names they added
-/// as decided.
+/// as decided, unless rector.php skips importing in the file.
 pub fn process(rector: &Rector, path: &Path, source: &[u8], decision: &ImportNames, skips: &RuleSkips) -> Outcome {
     if skips.skips_file(path) {
         return Outcome::Unchanged;
@@ -653,7 +653,11 @@ pub fn process(rector: &Rector, path: &Path, source: &[u8], decision: &ImportNam
     if rules.is_empty() {
         return Outcome::Unchanged;
     }
-    let imports = importnames::import_added_names(&arena, &mut root, source, decision);
+    let imports = if skips.skips_imports(path) {
+        importnames::FileImports::default()
+    } else {
+        importnames::import_added_names(&arena, &mut root, source, decision)
+    };
     Outcome::Changed {
         output: print(&root),
         rules,

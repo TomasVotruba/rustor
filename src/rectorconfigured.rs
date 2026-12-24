@@ -139,6 +139,7 @@ const CONFIGURABLE_RULES: &[(&str, &str, bool)] = &[
 ];
 
 const RENAME_CLASS_RECTOR: &str = r"Rector\Renaming\Rector\Name\RenameClassRector";
+const ANNOTATION_TO_ATTRIBUTE_RECTOR: &str = r"Rector\Php80\Rector\Class_\AnnotationToAttributeRector";
 const NESTED_ANNOTATION: &str = r"Rector\Php80\ValueObject\NestedAnnotationToAttribute";
 const ANNOTATION_PROPERTY: &str = r"Rector\Php80\ValueObject\AnnotationPropertyToAttributeClass";
 const DOWNGRADE_ATTRIBUTE: &str = r"Rector\DowngradePhp80\ValueObject\DowngradeAttributeToAnnotation";
@@ -265,7 +266,7 @@ pub struct Unrunnable {
 
 /// The configured rules of the rector.php in the order Rector registers them, ready to run.
 pub fn configured_rules(config: &RectorConfig, data: &ProjectData) -> Vec<Result<Box<dyn Rule>, Unrunnable>> {
-    let configurations = read(&config.file, &config.configured);
+    let configurations = read(&config.file, &config.configured, &config.skips.attributes);
     configurations
         .iter()
         .map(|configuration| {
@@ -310,7 +311,7 @@ pub(crate) fn named_rules(
         }
         Some(rector_php) => {
             warnings.extend(rector_php.loading_warning());
-            read(&rector_php.file, &rector_php.configured)
+            read(&rector_php.file, &rector_php.configured, &rector_php.skips.attributes)
         }
         None => Vec::new(),
     };
@@ -355,8 +356,9 @@ struct Configuration {
 }
 
 /// The configurations of the calls of the rector.php file. The configurations of one rule are merged as by
-/// `array_merge()` in `RectorConfig::ruleWithConfiguration()`.
-fn read(file: &Path, calls: &[ConfiguredCall]) -> Vec<Configuration> {
+/// `array_merge()` in `RectorConfig::ruleWithConfiguration()`. AnnotationToAttributeRector leaves out the skipped
+/// attribute classes.
+fn read(file: &Path, calls: &[ConfiguredCall], skipped_attributes: &[String]) -> Vec<Configuration> {
     let mut configurations: Vec<Configuration> = Vec::new();
     for call in calls {
         let class = call.class.clone().unwrap_or_default();
@@ -399,6 +401,19 @@ fn read(file: &Path, calls: &[ConfiguredCall]) -> Vec<Configuration> {
             (Ok(_), Err(error)) => known.entries = Err(error),
             (Err(_), _) => {}
         }
+    }
+    if let Some(configuration) = configurations
+        .iter_mut()
+        .find(|configuration| configuration.class == ANNOTATION_TO_ATTRIBUTE_RECTOR)
+        && let Ok(entries) = &mut configuration.entries
+    {
+        entries.retain(|(_, entry)| {
+            let attribute_class = entry
+                .get("attributeClass")
+                .and_then(Json::as_str)
+                .or_else(|| entry.get("tag").and_then(Json::as_str));
+            !attribute_class.is_some_and(|class| skipped_attributes.iter().any(|skipped| skipped == class))
+        });
     }
     configurations
 }
@@ -747,7 +762,7 @@ mod tests {
 
         fn entries(&self) -> Vec<(String, Result<Json, String>)> {
             let rector_php = self.rector_php();
-            read(&rector_php.file, &rector_php.configured)
+            read(&rector_php.file, &rector_php.configured, &rector_php.skips.attributes)
                 .into_iter()
                 .map(|configuration| {
                     let json = configuration.entries.and_then(|entries| to_json("", &entries));

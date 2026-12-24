@@ -186,6 +186,61 @@ fn imports_names_and_removes_unused_imports_in_every_file() {
 }
 
 #[test]
+fn skips_importing_names_in_the_skipped_import_paths() {
+    let source = "<?php\n\nnamespace App;\n\nuse App\\Models\\Photo;\n\n$make = fn () => new Photo();\n";
+    let root = project(
+        "skip-imports",
+        &[
+            (
+                "rector.php",
+                "<?php\nreturn \\Rector\\Config\\RectorConfig::configure()\n    ->withPaths([__DIR__ . '/src'])\n    \
+                 ->withPreparedSets(typeDeclarations: true)\n    ->withImportNames()\n    \
+                 ->withSkip(imports: [__DIR__ . '/src/Legacy']);\n",
+            ),
+            ("src/A.php", source),
+            ("src/Legacy/B.php", source),
+        ],
+    );
+    let run = rustor(&root, &[]);
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    let read = |file: &str| fs::read_to_string(root.join(file)).expect("read file");
+    assert_eq!(read("src/A.php"), source.replace("fn ()", "fn (): Photo"));
+    assert_eq!(
+        read("src/Legacy/B.php"),
+        source.replace("fn ()", "fn (): \\App\\Models\\Photo")
+    );
+    fs::remove_dir_all(root).expect("clean up");
+}
+
+#[test]
+fn keeps_annotations_of_the_skipped_attributes() {
+    let source = "<?php\n\nnamespace App;\n\nuse Doctrine\\ORM\\Mapping as ORM;\n\n/**\n * @ORM\\Entity\n * @ORM\\Table(name=\"photos\")\n */\nclass Photo\n{\n}\n";
+    let root = project(
+        "skip-attributes",
+        &[
+            (
+                "rector.php",
+                "<?php\nuse Rector\\Php80\\Rector\\Class_\\AnnotationToAttributeRector;\nuse Rector\\Php80\\ValueObject\\AnnotationToAttribute;\n\n\
+                 return \\Rector\\Config\\RectorConfig::configure()\n    ->withPaths([__DIR__ . '/src'])\n    \
+                 ->withPhpVersion(\\Rector\\ValueObject\\PhpVersion::PHP_80)\n    \
+                 ->withConfiguredRule(AnnotationToAttributeRector::class, [\n        \
+                 new AnnotationToAttribute('Doctrine\\ORM\\Mapping\\Entity'),\n        \
+                 new AnnotationToAttribute('Doctrine\\ORM\\Mapping\\Table'),\n    ])\n    \
+                 ->withSkip(attributes: ['\\Doctrine\\ORM\\Mapping\\Table']);\n",
+            ),
+            ("src/Photo.php", source),
+        ],
+    );
+    let run = rustor(&root, &[]);
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    assert_eq!(
+        fs::read_to_string(root.join("src/Photo.php")).expect("read file"),
+        "<?php\n\nnamespace App;\n\nuse Doctrine\\ORM\\Mapping as ORM;\n\n/**\n * @ORM\\Table(name=\"photos\")\n */\n#[ORM\\Entity]\nclass Photo\n{\n}\n"
+    );
+    fs::remove_dir_all(root).expect("clean up");
+}
+
+#[test]
 fn fails_without_config() {
     let root = project("none", &[("src/A.php", SOURCE)]);
     let output = rustor(&root, &[]);

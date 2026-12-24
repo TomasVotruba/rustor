@@ -452,18 +452,55 @@ impl Reader {
 
     /// Takes the skips of `withSkip()`, `skip()` and `withSkipPath()`, also in code that may not run.
     fn add_skips(&mut self, call: &ExprMethodCall<'_>) {
-        let argument = call
-            .args
-            .iter()
-            .flatten()
-            .find_map(|argument| match argument {
-                Node::Argument(argument) => argument.expr.as_ref(),
+        let arguments = call.args.as_deref().unwrap_or_default();
+        let argument = |position: usize, name: &str| {
+            let named = arguments.iter().find_map(|argument| match argument {
+                Node::Argument(argument) if identifier_name(argument.name.as_ref()) == Some(name) => {
+                    argument.expr.as_ref()
+                }
                 _ => None,
-            })
-            .map(|expr| self.evaluate(expr));
-        match (identifier_name(call.method.as_ref()), argument) {
-            (Some("withSkip" | "skip"), Some(Value::Array(items))) => self.read.skips.add(items),
-            (Some("withSkipPath"), Some(Value::String(path))) => self.read.skips.paths.push(path),
+            });
+            named
+                .or_else(|| match arguments.get(position) {
+                    Some(Node::Argument(argument)) if argument.name.is_none() => argument.expr.as_ref(),
+                    _ => None,
+                })
+                .map(|expr| self.evaluate(expr))
+        };
+        let strings = |value: Option<Value>| match value {
+            Some(Value::Array(items)) => items
+                .into_iter()
+                .filter_map(|(_, item)| match item {
+                    Value::String(item) => Some(item),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        match identifier_name(call.method.as_ref()) {
+            Some("withSkip") => {
+                let (skip, imports, attributes) =
+                    (argument(0, "skip"), argument(1, "imports"), argument(2, "attributes"));
+                if let Some(Value::Array(items)) = skip {
+                    self.read.skips.add(items);
+                }
+                self.read.skips.imports.extend(strings(imports));
+                self.read.skips.attributes.extend(
+                    strings(attributes)
+                        .iter()
+                        .map(|attribute| attribute.trim_start_matches('\\').to_string()),
+                );
+            }
+            Some("skip") => {
+                if let Some(Value::Array(items)) = argument(0, "skip") {
+                    self.read.skips.add(items);
+                }
+            }
+            Some("withSkipPath") => {
+                if let Some(Value::String(path)) = argument(0, "skipPath") {
+                    self.read.skips.paths.push(path);
+                }
+            }
             _ => {}
         }
     }
