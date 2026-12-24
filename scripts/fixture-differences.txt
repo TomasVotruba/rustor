@@ -145,14 +145,6 @@ rector-symfony/rules-tests/CodeQuality/Rector/Class_/EventSubscriberToAttributeR
 rector-symfony/rules-tests/CodeQuality/Rector/Class_/EventSubscriberToAttributeRector/Fixture/multiple_event_subscriptions_for_same_method.php.inc
 rector-symfony/rules-tests/CodeQuality/Rector/Class_/EventSubscriberToAttributeRector/Fixture/multiple_mixed_methods.php.inc
 rector-symfony/rules-tests/CodeQuality/Rector/Class_/EventSubscriberToAttributeRector/Fixture/with_priority_listener.php.inc
-rector-symfony/rules-tests/CodeQuality/Rector/Class_/LoadValidatorMetadataToAttributeRector/Fixture/class_validation.php.inc
-rector-symfony/rules-tests/CodeQuality/Rector/Class_/LoadValidatorMetadataToAttributeRector/Fixture/class_validation_with_array.php.inc
-rector-symfony/rules-tests/CodeQuality/Rector/Class_/LoadValidatorMetadataToAttributeRector/Fixture/method_is_bool.php.inc
-rector-symfony/rules-tests/CodeQuality/Rector/Class_/LoadValidatorMetadataToAttributeRector/Fixture/nested_array_strings.php.inc
-rector-symfony/rules-tests/CodeQuality/Rector/Class_/LoadValidatorMetadataToAttributeRector/Fixture/partial_move_keeps_class_method.php.inc
-rector-symfony/rules-tests/CodeQuality/Rector/Class_/LoadValidatorMetadataToAttributeRector/Fixture/property_constraint.php.inc
-rector-symfony/rules-tests/CodeQuality/Rector/Class_/LoadValidatorMetadataToAttributeRector/Fixture/some_class.php.inc
-rector-symfony/rules-tests/CodeQuality/Rector/Class_/LoadValidatorMetadataToAttributeRector/Fixture/two_conditions.php.inc
 rector-symfony/rules-tests/Configs/Rector/Closure/ServiceSetStringNameToClassNameRector/Fixture/some_class.php.inc
 rector-symfony/rules-tests/Symfony25/Rector/Array_/MaxLengthSymfonyFormOptionToAttrRector/Fixture/existing_attrs.php.inc
 rector-symfony/rules-tests/Symfony25/Rector/Array_/MaxLengthSymfonyFormOptionToAttrRector/Fixture/some_class.php.inc

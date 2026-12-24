@@ -6,9 +6,10 @@ declare(strict_types=1);
  * Generates crates/rustor-types/src/classsignature/stubs.php: the signatures of the vendor classes rustor knows when
  * a project does not install them, with the method bodies left out.
  *
- * Usage: php scripts/generate_vendor_stubs.php <rector-src> <nette-application> <nette-component-model>
+ * Usage: php scripts/generate_vendor_stubs.php <rector-src> <nette-application> <nette-component-model> <symfony-validator>
  *
  * Reads nikic/php-parser, phpunit/phpunit and nette/utils from the vendor of rector-src, which also loads the parser.
+ * The validator constraints come from symfony/validator, at the version rector-symfony tests with.
  * A class gets the members of the traits it uses written in, so it reads as one declaration. The native interfaces
  * the classes implement are written from reflection.
  */
@@ -20,12 +21,12 @@ use PhpParser\NodeVisitorAbstract;
 use PhpParser\ParserFactory;
 use PhpParser\PrettyPrinter\Standard;
 
-if ($argc !== 4) {
-    fwrite(STDERR, "Usage: php scripts/generate_vendor_stubs.php <rector-src> <nette-application> <nette-component-model>\n");
+if ($argc !== 5) {
+    fwrite(STDERR, "Usage: php scripts/generate_vendor_stubs.php <rector-src> <nette-application> <nette-component-model> <symfony-validator>\n");
     exit(1);
 }
 
-[, $rector, $application, $componentModel] = $argv;
+[, $rector, $application, $componentModel, $validator] = $argv;
 $vendor = $rector . '/vendor';
 require $vendor . '/autoload.php';
 
@@ -57,6 +58,13 @@ $files = [
     $application . '/src/Application/UI/Renderable.php',
     $application . '/src/Application/UI/SignalReceiver.php',
     $application . '/src/Application/UI/StatePersistent.php',
+    $validator . '/Constraint.php',
+    $validator . '/Constraints/Callback.php',
+    $validator . '/Constraints/CardScheme.php',
+    $validator . '/Constraints/Choice.php',
+    $validator . '/Constraints/Email.php',
+    $validator . '/Constraints/IsTrue.php',
+    $validator . '/Constraints/NotBlank.php',
 ];
 
 // empties each function body and drops the comments that are no docblocks
