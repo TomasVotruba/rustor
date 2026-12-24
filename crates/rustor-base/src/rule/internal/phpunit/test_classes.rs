@@ -238,6 +238,29 @@ mod tests {
     }
 
     #[test]
+    fn recognizes_child_of_vendor_base_without_test_case_name() {
+        let mut signatures = crate::classsignature::Collector::new();
+        with_root(
+            r"<?php
+namespace Vendor\Testing;
+abstract class Elementor_Test_Base extends \WP_UnitTestCase {}",
+            |_, root| signatures.collect(root),
+        );
+        let source = r"<?php
+use Vendor\Testing\Elementor_Test_Base;
+class Test_Widgets extends Elementor_Test_Base {}
+class Widget extends Base {}";
+        let recognized = with_root(source, |_, root| {
+            let mut registry = crate::classresolver::Registry::new();
+            registry.set_signatures(std::sync::Arc::new(signatures));
+            registry.collect(root);
+            let test_classes = TestClasses::with_class_registry(root, Some(&registry));
+            ["Test_Widgets", "Widget"].map(|class_fqn| test_classes.test_case_subclasses.contains(class_fqn))
+        });
+        assert_eq!(recognized, [true, false]);
+    }
+
+    #[test]
     fn recognizes_grandchild_of_vendor_test_case() {
         let source = r"<?php
 namespace App;
