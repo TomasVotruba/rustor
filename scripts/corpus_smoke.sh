@@ -5,8 +5,8 @@
 # Usage: scripts/corpus_smoke.sh <rustor-binary> <corpus-dir>
 set -euo pipefail
 
-# types of one file feed the next run, so a few passes are expected
-MAX_CHANGING_PASSES=4
+# types added in one run feed the next, also within a file as in Rector, so a few passes are expected
+MAX_CHANGING_PASSES=6
 
 binary=$(realpath "$1")
 cd "$2"
