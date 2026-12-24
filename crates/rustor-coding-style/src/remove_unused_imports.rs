@@ -364,15 +364,23 @@ fn prune<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, plans: &[Plan
             Plan::Keep => {}
         }
         if let Some(trivia) = carried.take() {
+            let kept = kept_part(trivia);
+            let has_comment = kept.iter().any(is_comment);
+            let is_use = matches!(statement, Node::StmtUseList(_));
             if let Node::StmtUseList(use_list) = &mut statement
                 && let Some(use_tkn) = use_list.use_tkn
+                && !has_comment
             {
                 use_list.use_tkn = Some(tokens::with_trivia(arena, use_tkn, Some(trivia)));
-            } else if let kept = kept_part(trivia)
-                && !kept.is_empty()
+            } else if !kept.is_empty()
                 && let Some(slot) = leading_token_mut(&mut statement)
             {
-                let trivia = [kept, slot.free_floating.unwrap_or_default()].concat();
+                // kept comments stand on a line of their own ahead of a next import, as Rector prints a Nop
+                let mut trivia = kept.to_vec();
+                if has_comment && is_use {
+                    trivia.extend_from_slice(tokens::whitespace(arena, "\n").unwrap_or_default());
+                }
+                trivia.extend_from_slice(slot.free_floating.unwrap_or_default());
                 *slot = tokens::with_trivia(arena, slot, Some(arena.alloc_slice_copy(&trivia)));
             }
         }
@@ -705,5 +713,13 @@ class HookCaller
     #[test]
     fn keeps_the_open_tag_of_a_file_of_unused_imports_only() {
         check("<?php\n\nuse App\\Foo;\nuse App\\Bar;\n", "<?php\n");
+    }
+
+    #[test]
+    fn keeps_the_comment_of_a_removed_first_import_on_its_own_line() {
+        check(
+            "<?php\n\n/**\n * @license MIT\n */\nuse App\\Foo;\nuse App\\Bar;\n\nnew Bar();\n",
+            "<?php\n\n/**\n * @license MIT\n */\n\nuse App\\Bar;\n\nnew Bar();\n",
+        );
     }
 }
