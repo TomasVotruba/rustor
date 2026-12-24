@@ -730,6 +730,7 @@ response-return-type-controller-action Rector\Symfony\CodeQuality\Rector\ClassMe
 response-status-code Rector\Symfony\CodeQuality\Rector\BinaryOp\ResponseStatusCodeRector
 restore-default-null-to-nullable-property Rector\Php74\Rector\Property\RestoreDefaultNullToNullableTypePropertyRector
 restore-include-path-to-ini-restore Rector\Php74\Rector\FuncCall\RestoreIncludePathToIniRestoreRector
+return-static-docblock-to-native-static Rector\TypeDeclaration\Rector\ClassMethod\ReturnStaticDocblockToNativeStaticRector
 rounding-mode-enum Rector\Php84\Rector\FuncCall\RoundingModeEnumRector
 route-attribute-getter-to-property Rector\Symfony\Symfony80\Rector\MethodCall\RouteAttributeGetterToPropertyRector
 route-collection-builder-to-routing-configurator Rector\Symfony\Symfony51\Rector\ClassMethod\RouteCollectionBuilderToRoutingConfiguratorRector

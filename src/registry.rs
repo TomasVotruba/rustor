@@ -1909,6 +1909,9 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
                 .with_class_registry(data.registry()),
         ),
         Box::new(restore_include_path_to_ini_restore::RestoreIncludePathToIniRestore::new(data.php_version)),
+        Box::new(
+            return_static_docblock_to_native_static::ReturnStaticDocblockToNativeStatic::with_version(data.php_version),
+        ),
         Box::new(rounding_mode_enum::RoundingModeEnum::new(data.php_version)),
         Box::new(safe_declare_strict_types::SafeDeclareStrictTypes::with_collector(
             data.php_version,
