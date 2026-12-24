@@ -1359,6 +1359,9 @@ pub fn rules(
             rule.name() == DOCBLOCK_PARAM_TYPE_RULE,
         )
     });
+    for (rule_name, earlier) in RUN_AFTER {
+        move_after(&mut rules, rule_name, earlier);
+    }
     Ok(rules)
 }
 
@@ -1367,6 +1370,31 @@ const DOCBLOCK_PARAM_TYPE_RULE: &str = "doctrine-collection-setter-param-native-
 
 /// Run first, so the other rules read the attributes they add, as Rector visits a node before its attributes.
 const ANNOTATION_TO_ATTRIBUTE_RULES: [&str; 2] = ["annotation-to-attribute", "nested-annotation-to-attribute"];
+
+/// Rules that change what another one leaves, with that rule: they run after it whatever the given order, as Rector
+/// runs the rules again on a file they changed.
+const RUN_AFTER: [(&str, &str); 7] = [
+    ("add-return-type-declaration", "rename-class"),
+    (
+        "assert-false-strpos-to-contains",
+        "assert-same-bool-null-to-specific-method",
+    ),
+    ("command-configure-to-attribute", "command-property-to-attribute"),
+    ("downgrade-new-in-initializer", "downgrade-property-promotion"),
+    ("remove-dead-instance-of", "explicit-nullable-object-instance"),
+    ("remove-dead-statement", "remove-unused-variable-assign"),
+    ("split-double-assign", "remove-unused-private-property"),
+];
+
+/// Moves the rule right after the earlier one, when it runs before it.
+fn move_after(rules: &mut Vec<Box<dyn Rule>>, rule_name: &str, earlier: &str) {
+    let position = |name: &str| rules.iter().position(|rule| rule.name() == name);
+    if let (Some(from), Some(to)) = (position(rule_name), position(earlier))
+        && from < to
+    {
+        rules[from..=to].rotate_left(1);
+    }
+}
 
 /// Run after the rules typing the methods around the call they rewrite, as Rector visits a method before its
 /// calls: they read `get_class()` as PHPStan types it, not the `::class` it becomes.
@@ -1613,6 +1641,36 @@ final class BridgeImplementationTest extends \\PHPUnit\\Framework\\TestCase
                 assert!(position(never) > position(void), "{never} runs before {void}");
             }
         }
+    }
+
+    #[test]
+    fn runs_a_rule_after_the_one_whose_output_it_changes() {
+        let data = ProjectCollector::default().finish();
+        let names = |rule_names: &[&str]| -> Vec<&'static str> {
+            let rule_names: Vec<String> = rule_names.iter().map(|name| (*name).to_string()).collect();
+            rules(&[], &rule_names, Vec::new(), &data)
+                .expect("rules")
+                .iter()
+                .map(|rule| rule.name())
+                .collect()
+        };
+
+        assert_eq!(
+            names(&[
+                "command-configure-to-attribute",
+                "response-status-code",
+                "command-property-to-attribute"
+            ]),
+            [
+                "response-status-code",
+                "command-property-to-attribute",
+                "command-configure-to-attribute"
+            ]
+        );
+        assert_eq!(
+            names(&["command-property-to-attribute", "command-configure-to-attribute"]),
+            ["command-property-to-attribute", "command-configure-to-attribute"]
+        );
     }
 
     #[test]
