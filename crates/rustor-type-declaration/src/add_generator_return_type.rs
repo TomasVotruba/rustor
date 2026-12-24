@@ -98,10 +98,18 @@ impl Rule for AddGeneratorReturnType {
 }
 
 /// Whether the statements yield in their own scope: a yield inside a nested
-/// closure, function or class does not count.
+/// closure, function or class does not count. As Rector's `YieldNodeFinder`, only a body of expression statements
+/// counts: it stops at any other statement, as a loop or an `if`, with no yield found.
 fn yields(statements: Option<&[Node<'_>]>) -> bool {
+    let statements = statements.unwrap_or_default();
+    if !statements
+        .iter()
+        .all(|statement| matches!(statement, Node::StmtExpression(_)))
+    {
+        return false;
+    }
     let mut found = false;
-    for statement in statements.unwrap_or_default() {
+    for statement in statements {
         inspect(statement, &mut |node| {
             match node {
                 Node::ExprYield(_) | Node::ExprYieldFrom(_) => found = true,
@@ -151,12 +159,18 @@ mod tests {
     }
 
     #[test]
-    fn types_a_generator_that_also_returns() {
-        assert_rule(
-            &AddGeneratorReturnType::new(),
-            &method("public ", "", "", "yield 1;\n        return 5;"),
-            &method("public ", "", ": \\Generator", "yield 1;\n        return 5;"),
-        );
+    fn leaves_a_body_with_other_statements_than_expressions_untouched() {
+        // Rector's YieldNodeFinder stops at the first statement that is no expression
+        for body in [
+            "yield 1;\n        return 5;",
+            "foreach ($this->items as $item) {\n            yield $item;\n        }",
+        ] {
+            assert_rule(
+                &AddGeneratorReturnType::new(),
+                &method("public ", "", "", body),
+                &method("public ", "", "", body),
+            );
+        }
     }
 
     #[test]

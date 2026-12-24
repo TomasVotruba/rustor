@@ -463,7 +463,7 @@ pub fn type_methods<'a>(
 }
 
 /// Like [`type_methods`], with accept deciding which methods are eligible. A
-/// typed, bodyless or return-less method, or one that can fall off the end, is
+/// typed, bodyless, return-less or yielding method, or one that can fall off the end, is
 /// never typed.
 pub fn type_methods_matching<'a>(
     arena: &'a Arena,
@@ -482,7 +482,8 @@ pub fn type_methods_matching<'a>(
             return true;
         };
         let returns = collect_returns(body);
-        if returns.is_empty() {
+        // a generator's runtime return type is Generator, not what it returns
+        if returns.is_empty() || contains_yield(body) {
             return true;
         }
         let Some(type_name) = resolve(&returns, body) else {
@@ -590,7 +591,8 @@ pub fn type_methods_checked<'a>(
             return true;
         };
         let returns = collect_returns(body);
-        if returns.is_empty() {
+        // a generator's runtime return type is Generator, not what it returns
+        if returns.is_empty() || contains_yield(body) {
             return true;
         }
         let Some(type_name) = resolve(&returns, body) else {
