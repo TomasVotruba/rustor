@@ -8,6 +8,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use super::COMMAND;
 use rustor_base::classsignature::Collector;
 use rustor_base::rule::internal::doctrine::node_address;
+use rustor_base::rule::internal::flow::{Type, TypeMap};
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::methodreturn::type_text;
@@ -38,6 +39,8 @@ pub(super) struct IntegerProver<'t, 'a> {
     pub collector: Option<&'t Collector>,
     /// The property fetches, by address, of a property declared `int`
     pub int_properties: &'t HashSet<usize>,
+    /// The types of the flow pass.
+    pub types: &'t TypeMap,
 }
 
 impl IntegerProver<'_, '_> {
@@ -46,6 +49,9 @@ impl IntegerProver<'_, '_> {
     }
 
     fn is_integer_seen(&self, expr: &Node<'_>, seen: &mut HashSet<String>) -> bool {
+        if self.types.get(expr).is_some_and(Type::is_int) {
+            return true;
+        }
         match expr {
             Node::ScalarLnumber(_) | Node::ExprCastInt(_) => true,
             Node::ExprBrackets(typed) => typed

@@ -87,6 +87,7 @@ impl Rule for ConsoleExecuteReturnInt {
                 Some(registry) => context.object_types(tree, Some(registry)),
                 None => context.object_types(tree, self.collector.as_deref()),
             };
+            let types = context.types(tree, self.collector.as_deref());
             let mut commands = Vec::new();
             let mut int_properties = HashSet::new();
             scope::walk(tree, &mut |node, scope| match node {
@@ -114,6 +115,7 @@ impl Rule for ConsoleExecuteReturnInt {
                     method: method_node,
                     collector: self.collector.as_deref(),
                     int_properties: &int_properties,
+                    types: &types,
                 };
                 plans.insert(node_address(method_node), plan(method, &prover));
             }
@@ -508,6 +510,36 @@ final class SkipCommand extends Command
     }
 }";
         check(source, source);
+    }
+
+    #[test]
+    fn leaves_an_int_static_call_of_another_file_untouched() {
+        let mut collector = Collector::new();
+        with_root(
+            r"<?php
+namespace App\Helper;
+final class ExitCode
+{
+    public static function zero(): int
+    {
+        return 0;
+    }
+}",
+            |_, root| collector.collect(root),
+        );
+        let rule = ConsoleExecuteReturnInt::with_registry(Arc::new(Registry::new()), Arc::new(collector));
+        let source = r"<?php
+use App\Helper\ExitCode;
+use Symfony\Component\Console\Command\Command;
+final class SkipIntStaticCallCommand extends Command
+{
+    public function execute(InputInterface $input, OutputInterface $output): int
+    {
+        return ExitCode::zero();
+    }
+}
+";
+        assert_rule(&rule, source, source);
     }
 
     #[test]

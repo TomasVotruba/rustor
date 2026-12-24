@@ -45,8 +45,6 @@ rector-src/tests/Issues/AnnotationToAttributeRenameAutoImport/Fixture/with_exist
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_arg_value.php.inc
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_attribute_value.php.inc
 rector-src/tests/Issues/AutoImport/Fixture/DocBlock/doctrine_deep_annotation.php.inc
-rector-src/tests/Issues/AutoImport/Fixture/do_not_add_cast_valid_int_type_from_name2.php.inc
-rector-src/tests/Issues/AutoImport/Fixture/do_not_add_cast_valid_int_type_from_name_aliased.php.inc
 rector-src/tests/Issues/ChangeSwitchTernary/Fixture/fixture.php.inc
 rector-src/tests/Issues/ClassAttributeStringClassName/Fixture/discriminator_map.php.inc
 rector-src/tests/Issues/DeadInstanceFlip/Fixture/fixture.php.inc
