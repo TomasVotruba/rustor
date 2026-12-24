@@ -4,16 +4,20 @@
 //!
 //! A promoted constructor parameter assigns the property instead, and every
 //! typed constructor parameter rewritten turns nullable. An arrow function turns
-//! into a closure first, capturing the variables it reads. Unlike Rector, a
+//! into a closure first, capturing the variables it reads. As in Rector, a
 //! readonly promoted parameter is left alone, since assigning it again in the
-//! body fails, and an arrow function whose captures reco cannot tell is too.
+//! body fails: it is rewritten once downgrade-readonly-property dropped the
+//! modifier. A method whose body was empty gets the signature layout Rector
+//! prints for the method it rebuilt. Unlike Rector, an arrow function whose
+//! captures reco cannot tell is left alone.
 
 use std::collections::{HashMap, HashSet};
 
-use php_parser::ast::{Arena, ExprArrowFunction, IntoNode, Node, Nullable, Parameter, Vec};
+use php_parser::ast::{Arena, ExprArrowFunction, IntoNode, Node, Nullable, Parameter, StmtStmtList, Vec};
 use php_parser::token::{Token, TokenId};
 use php_parser::visitor::walk::for_each_child;
 
+use crate::downgrade_property_promotion::layout_signature;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::downgrade::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier, identifier_name, name_text, text};
@@ -70,11 +74,18 @@ impl Rule for DowngradeNewInInitializer {
                 Node::StmtClassMethod(function) => {
                     let is_constructor = identifier_name(function.name.as_ref())
                         .is_some_and(|name| name.eq_ignore_ascii_case("__construct"));
+                    let was_empty =
+                        matches!(function.stmt.as_ref(), Some(Node::StmtStmtList(list)) if is_empty_body(list));
                     let body = match function.stmt.as_mut() {
                         Some(Node::StmtStmtList(list)) => Some((&mut list.stmts, &mut list.close_curly_bracket_tkn)),
                         _ => None,
                     };
-                    changed |= replace_new_in_params(arena, &mut function.params, body, &indent, is_constructor);
+                    if replace_new_in_params(arena, &mut function.params, body, &indent, is_constructor) {
+                        changed = true;
+                        if was_empty {
+                            layout_signature(arena, function, &indent);
+                        }
+                    }
                 }
                 Node::StmtFunction(function) => {
                     changed |= replace_new_in_params(
@@ -120,6 +131,19 @@ fn line_indents(node: &Node<'_>, indent: &str, indents: &mut HashMap<usize, Stri
     });
 }
 
+/// Whether a method body holds no statement and no comment: Rector prints the whole method anew when it adds
+/// the first statement.
+fn is_empty_body(body: &StmtStmtList<'_>) -> bool {
+    body.stmts.as_ref().is_none_or(|statements| statements.is_empty())
+        && body.close_curly_bracket_tkn.is_some_and(|brace| {
+            brace
+                .free_floating
+                .unwrap_or_default()
+                .iter()
+                .all(|trivia| trivia.id == TokenId::T_WHITESPACE)
+        })
+}
+
 fn has_eligible_param(params: &[Node<'_>]) -> bool {
     params
         .iter()
@@ -127,11 +151,14 @@ fn has_eligible_param(params: &[Node<'_>]) -> bool {
 }
 
 /// Whether a parameter defaults to an expression holding a `new`, with no
-/// intersection type.
+/// intersection type and no `readonly`.
 fn is_eligible(parameter: &Parameter<'_>) -> bool {
     let Some(default_value) = parameter.default_value.as_ref() else {
         return false;
     };
+    if is_readonly(parameter) {
+        return false;
+    }
     if !matches!(parameter.var, Some(Node::ExprVariable(_))) || matches!(parameter.r#type, Some(Node::Intersection(_)))
     {
         return false;
@@ -174,9 +201,6 @@ fn replace_new_in_params<'a>(
         };
         if !is_eligible(parameter) {
             continue;
-        }
-        if is_readonly(parameter) {
-            return false;
         }
         eligible.push(index);
     }
@@ -525,6 +549,61 @@ $arrow = function (stdClass $obj = null) use ($outer) {
     $obj ??= new stdClass;
     return [$obj, $outer];
 };",
+        );
+    }
+
+    #[test]
+    fn empty_body_gets_the_rebuilt_method_layout() {
+        check(
+            "<?php
+
+class SomeClass
+{
+    public function __construct(
+        /**
+         * @readonly
+         */
+        private Logger $logger = new NullLogger(),
+    ) {
+    }
+}",
+            "<?php
+
+class SomeClass
+{
+    public function __construct(
+        /**
+         * @readonly
+         */
+        private ?Logger $logger = null
+    )
+    {
+        $this->logger = $logger ?? new NullLogger();
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn readonly_promoted_param_stays_next_to_a_rewritten_one() {
+        check(
+            "<?php
+
+final class SomeClass
+{
+    public function __construct(public readonly stdClass $kept = new stdClass, public stdClass $moved = new stdClass)
+    {
+    }
+}",
+            "<?php
+
+final class SomeClass
+{
+    public function __construct(public readonly stdClass $kept = new stdClass, public ?stdClass $moved = null)
+    {
+        $this->moved = $moved ?? new stdClass;
+    }
+}",
         );
     }
 

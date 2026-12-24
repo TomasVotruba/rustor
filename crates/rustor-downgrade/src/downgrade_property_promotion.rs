@@ -283,7 +283,7 @@ fn whitespace_text(carrier: Option<&Token<'_>>) -> String {
 
 /// Lays the constructor's parameters out the way Rector prints the method it rebuilt: on one line, or one per
 /// line when a parameter carries an attribute or a comment, with the opening brace on its own line.
-fn layout_signature<'a>(arena: &'a Arena, constructor: &mut StmtClassMethod<'a>, indent: &str) {
+pub(crate) fn layout_signature<'a>(arena: &'a Arena, constructor: &mut StmtClassMethod<'a>, indent: &str) {
     let parameter_indent = format!("{indent}{}", indent_unit(indent));
     let mut multiline = false;
     for parameter_node in constructor.params.iter().flatten() {
