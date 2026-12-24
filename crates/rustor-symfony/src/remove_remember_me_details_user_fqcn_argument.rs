@@ -9,6 +9,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
+use rustor_base::classsignature::vendor::with_file;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
@@ -117,14 +118,26 @@ fn subclass_takes_user_fqcn(root: &Node<'_>, collector: &Collector, class_name: 
     if is_name(&declaring_class, REMEMBER_ME_DETAILS_CLASS) {
         return true;
     }
-    // reco also reads a constructor declared in another file from disk; rustor keeps no file per class, so only
-    // the current file is read
     if !collector.is_class(&declaring_class) {
         return false;
     }
-    let Some(constructor) = class_constructor(root, &declaring_class) else {
+    if let Some(constructor) = class_constructor(root, &declaring_class) {
+        return constructor_takes_user_fqcn(constructor, argument_count);
+    }
+    // a constructor declared in another file is read from it, as Rector does
+    let Some((_, file)) = collector.class_file(&declaring_class) else {
         return false;
     };
+    let mut takes = false;
+    with_file(file, |other| {
+        takes = class_constructor(other, &declaring_class)
+            .is_some_and(|constructor| constructor_takes_user_fqcn(constructor, argument_count));
+    });
+    takes
+}
+
+/// Whether a `new` with argument_count arguments passes the user class to the constructor.
+fn constructor_takes_user_fqcn(constructor: &StmtClassMethod<'_>, argument_count: usize) -> bool {
     let parameters = constructor.params.as_deref().unwrap_or_default();
     // the constructor is already on the new three parameter signature
     if parameters.len() == 3 && argument_count == 4 {
@@ -152,8 +165,65 @@ fn class_constructor<'t, 'a>(root: &'t Node<'a>, class_name: &str) -> Option<&'t
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::RemoveRememberMeDetailsUserFqcnArgument;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::classresolver::Registry;
+    use rustor_base::classsignature::Collector;
+    use rustor_base::testing::{assert_rule, with_root};
+
+    #[test]
+    fn reads_the_subclass_constructors_from_their_files() {
+        let directory = std::env::temp_dir().join(format!("rustor-remember-me-details-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("create directory");
+        let classes = [
+            (
+                "MigratedDetails.php",
+                "<?php
+use Symfony\\Component\\Security\\Http\\RememberMe\\RememberMeDetails;
+final class MigratedDetails extends RememberMeDetails
+{
+    public function __construct(string $userIdentifier, int $expires, string $value)
+    {
+        parent::__construct($userIdentifier, $expires, $value);
+    }
+}",
+            ),
+            (
+                "OldDetails.php",
+                "<?php
+use Symfony\\Component\\Security\\Http\\RememberMe\\RememberMeDetails;
+final class OldDetails extends RememberMeDetails
+{
+    public function __construct(string $userFqcn, string $userIdentifier, int $expires, string $value)
+    {
+        parent::__construct($userFqcn, $userIdentifier, $expires, $value);
+    }
+}",
+            ),
+        ];
+        let mut collector = Collector::new();
+        let mut registry = Registry::new();
+        for (name, source) in classes {
+            let path = directory.join(name);
+            std::fs::write(&path, source).expect("write class");
+            with_root(source, |_, root| {
+                collector.collect_file(&path, root);
+                registry.collect(root);
+            });
+        }
+        let rule = RemoveRememberMeDetailsUserFqcnArgument::with_collector(Arc::new(registry), Arc::new(collector));
+        assert_rule(
+            &rule,
+            "<?php
+new MigratedDetails('App\\Entity\\User', $userIdentifier, $expires, $value);
+new OldDetails('App\\Entity\\User', $userIdentifier, $expires, $value);",
+            "<?php
+new MigratedDetails($userIdentifier, $expires, $value);
+new OldDetails($userIdentifier, $expires, $value);",
+        );
+        std::fs::remove_dir_all(&directory).expect("remove directory");
+    }
 
     #[test]
     fn removes_the_user_class_argument() {
