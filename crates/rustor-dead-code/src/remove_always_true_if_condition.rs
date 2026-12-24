@@ -433,6 +433,24 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_variable_written_behind_the_back() {
+        for write in [
+            "include 'config.php';",
+            "extract($options);",
+            "$$name = false;",
+            "$change = function () use (&$flag) { $flag = false; }; $change();",
+            "$alias = &$flag; $alias = false;",
+            "try { risky(); } catch (\\Exception $e) { $flag = false; }",
+            "parse_str($query);",
+        ] {
+            let source = format!(
+                "<?php\nfunction run($options, $name, $query)\n{{\n    $flag = true;\n    {write}\n    if ($flag) {{\n        echo 1;\n    }}\n}}"
+            );
+            check(&source, &source);
+        }
+    }
+
+    #[test]
     fn unwraps_this_checked_for_its_own_class_but_not_in_a_closure() {
         check(
             "<?php\nfinal class Runner\n{\n    public function run()\n    {\n        if ($this instanceof Runner) {\n            echo 1;\n        }\n        return function () {\n            if ($this instanceof Runner) {\n                echo 2;\n            }\n        };\n    }\n}",
