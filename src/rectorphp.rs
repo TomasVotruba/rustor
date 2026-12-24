@@ -1,12 +1,12 @@
 //! Reads a rector.php once, for the config calls, skips and configured rules. The config is not run: string
-//! literals, `__DIR__`, concatenation, `X::class`, constants, arrays, `new`, `array_fill_keys()` and variables
-//! holding them are evaluated, appends and a `foreach` over such a variable included.
+//! literals, `__DIR__`, concatenation, `X::class`, constants, `PhpVersion::X - 1`, arrays, `new`,
+//! `array_fill_keys()` and variables holding them are evaluated, appends and a `foreach` over such a variable included.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use php_parser::ast::{Arena, ExprMethodCall, Node};
+use php_parser::ast::{Arena, Argument, ExprMethodCall, Node};
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::{resolve_names, resolved_name};
 use php_parser::visitor::walk::for_each_child;
@@ -32,6 +32,22 @@ pub(crate) enum Value {
     /// `new Class(...)` with the arguments, named or not.
     Object(String, Vec<(Option<String>, Value)>),
     Other,
+}
+
+impl Value {
+    /// The strings of an array, its other items left out.
+    pub fn strings(&self) -> Vec<String> {
+        let Value::Array(items) = self else {
+            return Vec::new();
+        };
+        items
+            .iter()
+            .filter_map(|(_, item)| match item {
+                Value::String(item) => Some(item.clone()),
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 /// The id of `PhpVersion::PHP_82`: 80200.
@@ -111,20 +127,12 @@ impl RectorPhp {
 
     /// The classes of the last `withTypeGuardedClasses()` or `typeGuardedClasses()`, those written as plain strings.
     pub fn type_guarded_classes(&self) -> Vec<String> {
-        let Some(Value::Array(items)) = self.calls.iter().rev().find_map(|call| match call.name.as_str() {
+        let classes = self.calls.iter().rev().find_map(|call| match call.name.as_str() {
             "withTypeGuardedClasses" => call.argument(0, "typeGuardedClasses"),
             "typeGuardedClasses" => call.argument(0, "classes"),
             _ => None,
-        }) else {
-            return Vec::new();
-        };
-        items
-            .iter()
-            .filter_map(|(_, item)| match item {
-                Value::String(class_name) => Some(class_name.clone()),
-                _ => None,
-            })
-            .collect()
+        });
+        classes.map(Value::strings).unwrap_or_default()
     }
 }
 
@@ -454,31 +462,11 @@ impl Reader {
 
     /// Takes the skips of `withSkip()`, `skip()` and `withSkipPath()`, also in code that may not run.
     fn add_skips(&mut self, call: &ExprMethodCall<'_>) {
-        let arguments = call.args.as_deref().unwrap_or_default();
         let argument = |position: usize, name: &str| {
-            let named = arguments.iter().find_map(|argument| match argument {
-                Node::Argument(argument) if identifier_name(argument.name.as_ref()) == Some(name) => {
-                    argument.expr.as_ref()
-                }
-                _ => None,
-            });
-            named
-                .or_else(|| match arguments.get(position) {
-                    Some(Node::Argument(argument)) if argument.name.is_none() => argument.expr.as_ref(),
-                    _ => None,
-                })
-                .map(|expr| self.evaluate(expr))
+            let expr = argument_of(call, position, name)?.expr.as_ref()?;
+            Some(self.evaluate(expr))
         };
-        let strings = |value: Option<Value>| match value {
-            Some(Value::Array(items)) => items
-                .into_iter()
-                .filter_map(|(_, item)| match item {
-                    Value::String(item) => Some(item),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
+        let strings = |value: Option<Value>| value.map(|value| value.strings()).unwrap_or_default();
         match identifier_name(call.method.as_ref()) {
             Some("withSkip") => {
                 let (skip, imports, attributes) =
@@ -509,30 +497,18 @@ impl Reader {
 
     /// Takes the rule class and configuration of a call that registers a configured rule.
     fn add_configured(&mut self, call: &ExprMethodCall<'_>) {
-        let version_bound = match configured_kind(identifier_name(call.method.as_ref()).unwrap_or_default()) {
-            Some(version_bound) => version_bound,
-            None => {
-                if matches!(
-                    identifier_name(call.method.as_ref()),
-                    Some("import" | "sets" | "withSets")
-                ) && self.loads_other_files(call)
-                    && !self.read.loading_lines.contains(&line(call))
-                {
-                    self.read.loading_lines.push(line(call));
-                }
-                return;
+        let method = identifier_name(call.method.as_ref()).unwrap_or_default();
+        let Some(version_bound) = configured_kind(method) else {
+            if matches!(method, "import" | "sets" | "withSets")
+                && self.loads_other_files(call)
+                && !self.read.loading_lines.contains(&line(call))
+            {
+                self.read.loading_lines.push(line(call));
             }
+            return;
         };
-        let argument = |index: usize, name: &str| {
-            let arguments = call.args.as_deref().unwrap_or_default();
-            let named = arguments.iter().find_map(|argument| match argument {
-                Node::Argument(argument) if identifier_name(argument.name.as_ref()) == Some(name) => Some(argument),
-                _ => None,
-            });
-            let argument = named.or_else(|| match arguments.get(index) {
-                Some(Node::Argument(argument)) if argument.name.is_none() => Some(argument),
-                _ => None,
-            })?;
+        let argument = |position: usize, name: &str| {
+            let argument = argument_of(call, position, name)?;
             let expr = argument.expr.as_ref().filter(|_| argument.variadic_tkn.is_none())?;
             self.is_certain(expr).then(|| self.evaluate(expr))
         };
@@ -541,7 +517,7 @@ impl Reader {
             _ => None,
         };
         let package = match (argument(2, "packageName"), argument(3, "versionConstraint")) {
-            (Some(Value::String(package)), Some(Value::String(constraint))) if is_composer_bound(call) => {
+            (Some(Value::String(package)), Some(Value::String(constraint))) if is_composer_bound(method) => {
                 Some((package, constraint))
             }
             _ => None,
@@ -711,11 +687,24 @@ fn configured_kind(method: &str) -> Option<bool> {
     }
 }
 
-fn is_composer_bound(call: &ExprMethodCall<'_>) -> bool {
+fn is_composer_bound(method: &str) -> bool {
     matches!(
-        identifier_name(call.method.as_ref()),
-        Some("withComposerBasedRule" | "ruleWithConfigurationComposerVersionBound")
+        method,
+        "withComposerBasedRule" | "ruleWithConfigurationComposerVersionBound"
     )
+}
+
+/// The argument of the call with the name, else the unnamed one at the position.
+fn argument_of<'n, 'a>(call: &'n ExprMethodCall<'a>, position: usize, name: &str) -> Option<&'n Argument<'a>> {
+    let arguments = call.args.as_deref().unwrap_or_default();
+    let named = arguments.iter().find_map(|argument| match argument {
+        Node::Argument(argument) if identifier_name(argument.name.as_ref()) == Some(name) => Some(&**argument),
+        _ => None,
+    });
+    named.or_else(|| match arguments.get(position) {
+        Some(Node::Argument(argument)) if argument.name.is_none() => Some(&**argument),
+        _ => None,
+    })
 }
 
 fn is_skip(method: &str) -> bool {

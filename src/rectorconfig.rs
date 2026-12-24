@@ -5,7 +5,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-
 use std::sync::Arc;
 
 use ignore::WalkBuilder;
@@ -392,21 +391,13 @@ fn read_file(file: &Path, cwd: &Path) -> Result<RectorConfig, String> {
     for call in &rector_php.calls {
         selection.apply(call)?;
     }
-    let mut config = selection.resolve()?;
+    let loading_warning = rector_php.loading_warning();
+    let type_guarded_classes = rector_php.type_guarded_classes();
+    let mut config = selection.resolve(rector_php.configured)?;
     config.file = file.to_path_buf();
-    config.warnings.extend(rector_php.loading_warning());
-    config.type_guarded_classes = rector_php.type_guarded_classes();
+    config.warnings.extend(loading_warning);
+    config.type_guarded_classes = type_guarded_classes;
     config.skips = rector_php.skips;
-    config.configured.extend(rector_php.configured);
-    let installed = composer::installed_packages(root);
-    config.configured.retain(|call| {
-        call.package.as_ref().is_none_or(|(package, constraint)| {
-            installed
-                .as_ref()
-                .and_then(|installed| installed.get(package))
-                .is_some_and(|version| composer::satisfies(*version, constraint))
-        })
-    });
     if let Some(container) = &config.symfony_container_xml {
         match ServiceMap::load(container) {
             Ok(service_map) => config.service_map = Some(Arc::new(service_map)),
@@ -466,17 +457,11 @@ impl Selection {
     fn apply(&mut self, call: &Call) -> Result<(), String> {
         match call.name.as_str() {
             "withPaths" | "paths" => {
-                self.paths = self.strings(call, "paths", &|value| match value {
-                    Value::String(path) => Some(path.clone()),
-                    _ => None,
-                });
+                self.paths = self.strings(call, "paths", &string);
             }
             "withRootFiles" => self.paths.extend(root_files(&self.root)),
             "withRules" | "rules" => {
-                let rules = self.strings(call, "rules", &|value| match value {
-                    Value::String(class_name) => Some(class_name.clone()),
-                    _ => None,
-                });
+                let rules = self.strings(call, "rules", &string);
                 self.rules.extend(rules);
             }
             "rule" => match call.argument(0, "rectorClass") {
@@ -576,10 +561,7 @@ impl Selection {
                     self.import_short_classes = Some(self.flag(call, 2, "importShortClasses").unwrap_or(true));
                     self.remove_unused_imports = self.flag(call, 3, "removeUnusedImports").unwrap_or(true);
                 }
-                match self.flag(call, 0, "importNames") {
-                    None | Some(true) => self.import_names = Some(true),
-                    Some(false) => self.import_names = Some(false),
-                }
+                self.import_names = Some(self.flag(call, 0, "importNames").unwrap_or(true));
             }
             "importShortClasses" => {
                 self.import_short_classes = Some(self.flag(call, 0, "importShortClasses").unwrap_or(true));
@@ -605,7 +587,7 @@ impl Selection {
                     _ => self.unreadable(call),
                 }
             }
-            // read by rectorskip.rs
+            // read by rectorphp.rs, here only the warning
             "withSkip" | "skip" | "withSkipPath" => {
                 if call.arguments.iter().any(|(_, value)| has_unreadable(value)) {
                     self.unreadable(call);
@@ -613,16 +595,14 @@ impl Selection {
             }
             // read by rectorconfigured.rs
             "withConfiguredRule" | "ruleWithConfiguration" | "withComposerBasedRule" => {}
+            // read by rectorphp.rs, here only the warning
             "withTypeGuardedClasses" | "typeGuardedClasses" => {
                 let parameter = if call.name == "typeGuardedClasses" {
                     "classes"
                 } else {
                     "typeGuardedClasses"
                 };
-                self.strings(call, parameter, &|value| match value {
-                    Value::String(class_name) => Some(class_name.clone()),
-                    _ => None,
-                });
+                self.strings(call, parameter, &string);
             }
             name if WITHOUT_EFFECT.contains(&name) || is_default(call) => {}
             name => self.warn(format!("{name}() is not supported")),
@@ -761,8 +741,9 @@ impl Selection {
         }
     }
 
-    /// Matches the selection with the rules of rustor, the PHP version and the installed packages.
-    fn resolve(mut self) -> Result<RectorConfig, String> {
+    /// Matches the selection with the rules of rustor, the PHP version and the installed packages. The configured
+    /// rules of rector.php come after the ones of its sets.
+    fn resolve(mut self, configured_in_file: Vec<ConfiguredCall>) -> Result<RectorConfig, String> {
         let project_php = composer::min_php_version_with_source(&self.root);
         let project_php_version = project_php.map(|(version, _)| version);
         if self.php_sets == Some(None) && project_php_version.is_none() {
@@ -827,7 +808,7 @@ impl Selection {
                 if rules.contains(name) && !rector_rules.iter().any(|(rule, _)| rule == name) {
                     continue;
                 }
-                let short = rectorskip::short_name(&class_name).to_string();
+                let short = short_name(&class_name).to_string();
                 match rector_rules.iter_mut().find(|(rule, _)| rule == name) {
                     Some((_, classes)) => classes.push(short),
                     None => rector_rules.push((name.to_string(), vec![short])),
@@ -843,6 +824,12 @@ impl Selection {
             );
         }
         let only_version_bound = selected > 0 && rules.is_empty();
+        configured.extend(configured_in_file);
+        configured.retain(|call| {
+            call.package
+                .as_ref()
+                .is_none_or(|(package, constraint)| package_constraints.installs(package, constraint))
+        });
         let mut seen = HashSet::new();
         rules.retain(|rule| seen.insert(*rule));
 
@@ -911,13 +898,18 @@ impl PackageConstraints {
 
     pub fn allow(&self, rule: &str) -> bool {
         self.constraints.get(&normalize(rule)).is_none_or(|constraints| {
-            constraints.iter().all(|(package, constraint)| {
-                self.installed
-                    .as_ref()
-                    .and_then(|installed| installed.get(*package))
-                    .is_some_and(|version| composer::satisfies(*version, constraint))
-            })
+            constraints
+                .iter()
+                .all(|(package, constraint)| self.installs(package, constraint))
         })
+    }
+
+    /// Whether the package is installed in a version the constraint allows.
+    fn installs(&self, package: &str, constraint: &str) -> bool {
+        self.installed
+            .as_ref()
+            .and_then(|installed| installed.get(package))
+            .is_some_and(|version| composer::satisfies(*version, constraint))
     }
 }
 
@@ -931,6 +923,13 @@ fn level_rules(set_name: &str) -> Vec<&'static str> {
         .collect()
 }
 
+fn string(value: &Value) -> Option<String> {
+    match value {
+        Value::String(string) => Some(string.clone()),
+        _ => None,
+    }
+}
+
 fn integer(value: &Value) -> Option<u64> {
     match value {
         Value::Scalar(number) => number.as_u64(),
@@ -940,15 +939,12 @@ fn integer(value: &Value) -> Option<u64> {
 
 /// Reads `PhpVersion::PHP_82`, `80200` or `PhpVersion::PHP_80 - 1`.
 fn php_version(value: &Value) -> Option<Version> {
-    match value {
-        Value::Scalar(_) => integer(value)
-            .filter(|id| *id >= 50000)
-            .map(|id| Version::new(id / 10000, id / 100 % 100)),
-        Value::Constant(class_name, name) => {
-            rectorphp::php_version_id(class_name, name).map(|id| Version::new(id / 10000, id / 100 % 100))
-        }
+    let id = match value {
+        Value::Scalar(_) => integer(value).filter(|id| *id >= 50000),
+        Value::Constant(class_name, name) => rectorphp::php_version_id(class_name, name),
         _ => None,
-    }
+    }?;
+    Some(Version::new(id / 10000, id / 100 % 100))
 }
 
 /// Whether an unsupported call only repeats the default of Rector.

@@ -98,7 +98,7 @@ impl Skips {
             // the rule named as the class is skipped too, next to the ported ids
             let short = short_name(class_name);
             let mut wanted = normalized_ids(class_name, &ported);
-            wanted.push(normalize(short.strip_suffix("Rector").unwrap_or(short)));
+            wanted.push(class_id(short));
             for rule_name in known_rules
                 .iter()
                 .copied()
@@ -112,24 +112,15 @@ impl Skips {
         }
         resolved
     }
-}
 
-impl Skips {
     /// Takes the items of a `withSkip()` array as Rector reads them.
     pub(crate) fn add(&mut self, items: Vec<(Option<Value>, Value)>) {
         for (key, value) in items {
             match (key, value) {
                 (None, Value::String(element)) if is_class_name(&element) => self.rules.push((element, None)),
                 (None, Value::String(path)) => self.paths.push(path),
-                (Some(Value::String(class_name)), Value::Array(paths)) => {
-                    let paths = paths
-                        .into_iter()
-                        .filter_map(|(_, path)| match path {
-                            Value::String(path) => Some(path),
-                            _ => None,
-                        })
-                        .collect();
-                    self.rules.push((class_name, Some(paths)));
+                (Some(Value::String(class_name)), paths @ Value::Array(_)) => {
+                    self.rules.push((class_name, Some(paths.strings())));
                 }
                 (Some(Value::String(class_name)), _) => self.rules.push((class_name, None)),
                 _ => {}
@@ -163,7 +154,7 @@ pub(crate) fn normalized_ids(class_name: &str, ported: &HashMap<&str, Vec<&str>>
     let short = short_name(class_name);
     match ported.get(short) {
         Some(ids) => ids.iter().map(|id| normalize(id)).collect(),
-        None => vec![normalize(short.strip_suffix("Rector").unwrap_or(short))],
+        None => vec![class_id(short)],
     }
 }
 
@@ -184,16 +175,12 @@ pub(crate) fn rule_names(
 /// The rustor rules of a Rector rule named as its class, FQN or short, or as the class without "Rector" in dashes,
 /// e.g. `add-void-return-type-where-no-return`. Empty when rustor has no port of it.
 pub fn rector_rule_names(rector_rule: &str, known_rules: &[&'static str]) -> Vec<&'static str> {
-    let short = short_name(rector_rule);
-    let wanted = normalize(short.strip_suffix("Rector").unwrap_or(short));
+    let wanted = class_id(short_name(rector_rule));
     if let Some(rule) = known_rules.iter().find(|rule| normalize(rule) == wanted) {
         return vec![*rule];
     }
     let ported = ported_ids();
-    let Some(class_name) = ported
-        .keys()
-        .find(|class_name| normalize(class_name.strip_suffix("Rector").unwrap_or(class_name)) == wanted)
-    else {
+    let Some(class_name) = ported.keys().find(|class_name| class_id(class_name) == wanted) else {
         return Vec::new();
     };
     rule_names(class_name, known_rules, &ported)
@@ -204,13 +191,18 @@ pub fn rector_rule_names(rector_rule: &str, known_rules: &[&'static str]) -> Vec
 pub fn is_ported_from_rector(rule_name: &str) -> bool {
     let ported = ported_ids();
     ported.values().flatten().any(|rule| *rule == rule_name)
-        || ported.keys().any(|class_name| {
-            normalize(class_name.strip_suffix("Rector").unwrap_or(class_name)) == normalize(rule_name)
-        })
+        || ported
+            .keys()
+            .any(|class_name| class_id(class_name) == normalize(rule_name))
 }
 
 pub(crate) fn short_name(class_name: &str) -> &str {
     class_name.rsplit('\\').next().unwrap_or(class_name)
+}
+
+/// The normalized id a short Rector class name gives: without "Rector".
+fn class_id(short: &str) -> String {
+    normalize(short.strip_suffix("Rector").unwrap_or(short))
 }
 
 pub(crate) fn normalize(rule: &str) -> String {

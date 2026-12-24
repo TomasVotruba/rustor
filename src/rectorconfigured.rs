@@ -1,4 +1,5 @@
-//! Builds the configured rules of the project's rector.php - `withConfiguredRule()` and `ruleWithConfiguration()`.
+//! Builds the configured rules of the project's rector.php - `withConfiguredRule()`, `ruleWithConfiguration()` and
+//! `withComposerBasedRule()`.
 //! The configuration is read by [`rectorphp`] and handed to each rule in the JSON of Rector's `dump-config`.
 
 use std::collections::HashMap;
@@ -335,7 +336,7 @@ pub(crate) fn named_rules(
         {
             Some(configuration) => rules.push(configuration.build(renamed_classes(&configurations), false, data)?),
             None if *needs_configuration => {
-                let short_name = class.rsplit('\\').next().unwrap_or(class);
+                let short_name = rectorskip::short_name(class);
                 return Err(format!(
                     "{short_name} does nothing without configuration, add ->withConfiguredRule({short_name}::class, [...]) \
                      to rector.php in the project root"

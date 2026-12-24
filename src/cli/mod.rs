@@ -19,8 +19,7 @@ use similar::TextDiff;
 use crate::composer;
 use crate::coverage::{self, Counts, Position, Tally};
 use crate::importnames::{self, Convention, FileImports, ImportNames};
-use crate::rector::Rector;
-use crate::rector::Rule;
+use crate::rector::{Rector, Rule};
 use crate::rectorconfig::{self, PackageConstraints, RectorConfig};
 use crate::rectorconfigured;
 use crate::rectorphp::{self, RectorPhp};
@@ -342,7 +341,7 @@ fn run_sets(
     Ok(())
 }
 
-/// The rules of the sets and rule names, or of rector.php, built from data. Reports what it leaves out when report is set.
+/// The rules of rector.php, or of the sets and rule names, built from data. Reports what it leaves out when report is set.
 fn select_rules(
     set_names: &[String],
     rule_names: &[String],
@@ -352,42 +351,99 @@ fn select_rules(
     data: &mut ProjectData,
     report: bool,
 ) -> Result<Vec<Box<dyn Rule>>, String> {
-    let mut rule_names = rule_names.to_vec();
-    let configured = match config {
-        Some(config) => {
-            let mut configured = Vec::new();
-            for rule in rectorconfigured::configured_rules(config, data) {
-                match rule {
-                    Ok(rule) => configured.push(rule),
-                    // not run without its configuration either
-                    Err(unrunnable) => {
-                        if report {
-                            eprintln!("warning: rector.php: {}", unrunnable.reason);
-                        }
-                        rule_names.retain(|rule| Some(rule.as_str()) != unrunnable.rule);
-                    }
-                }
-            }
-            // after the plain rules, as Rector registers them
-            rule_names.extend(configured.iter().map(|rule| rule.name().to_string()));
-            configured
-        }
-        None => {
-            let mut warnings = Vec::new();
-            let rules = rectorconfigured::named_rules(rector_php, &rule_names, data, &mut warnings)?;
-            if report {
-                for warning in warnings {
-                    eprintln!("warning: rector.php: {warning}");
-                }
-            }
-            rules
-        }
+    let (rules, guarded_classes) = match config {
+        Some(config) => (
+            config_rules(set_names, rule_names, config, data, report)?,
+            config.type_guarded_classes.clone(),
+        ),
+        None => (
+            named_rules(set_names, rule_names, rector_php, paths, data, report)?,
+            rector_php.map(RectorPhp::type_guarded_classes).unwrap_or_default(),
+        ),
     };
-    let configured_names: Vec<String> = configured.iter().map(|rule| rule.name().to_string()).collect();
+    let mut rules = typeguard::guard(rules, &guarded_classes, data);
+    if let Some(config) = config {
+        rules.extend(post_rules(config, data)?);
+    }
+    Ok(rules)
+}
+
+/// The rules rector.php selects and configures.
+fn config_rules(
+    set_names: &[String],
+    rule_names: &[String],
+    config: &RectorConfig,
+    data: &mut ProjectData,
+    report: bool,
+) -> Result<Vec<Box<dyn Rule>>, String> {
+    let mut rule_names = rule_names.to_vec();
+    let mut configured = Vec::new();
+    for rule in rectorconfigured::configured_rules(config, data) {
+        match rule {
+            Ok(rule) => configured.push(rule),
+            // not run without its configuration either
+            Err(unrunnable) => {
+                if report {
+                    eprintln!("warning: rector.php: {}", unrunnable.reason);
+                }
+                rule_names.retain(|rule| Some(rule.as_str()) != unrunnable.rule);
+            }
+        }
+    }
+    // after the plain rules, as Rector registers them
+    rule_names.extend(configured.iter().map(|rule| rule.name().to_string()));
+    let configured_names: Vec<&'static str> = configured.iter().map(|rule| rule.name()).collect();
     let mut rules = set::rules(set_names, &rule_names, configured, data)?;
-    if config.is_none()
-        && let Some(constraints) =
-            php_version_root(paths).and_then(|root| PackageConstraints::with_installed_packages(&root))
+
+    // as in Rector, rules of other package versions are skipped without an error
+    if rules.is_empty() && !config.only_version_bound && post_rules(config, data)?.is_empty() {
+        return Err("rector.php selects no rule rustor runs".to_string());
+    }
+    if report {
+        eprintln!("rules: {} - from rector.php", rules.len());
+    }
+    if !config.polyfilled_rules.is_empty() {
+        let php_version = data.php_version;
+        data.set_php_version(config.polyfilled_php_version);
+        for polyfilled in set::rules(&[], &config.polyfilled_rules, Vec::new(), data)? {
+            if let Some(rule) = rules.iter_mut().find(|rule| rule.name() == polyfilled.name()) {
+                *rule = polyfilled;
+            }
+        }
+        data.set_php_version(php_version);
+    }
+    // after the polyfilled rules are swapped in, which would drop the restriction
+    for (name, rector_rules) in &config.rector_rules {
+        if configured_names.contains(&name.as_str()) {
+            continue;
+        }
+        if let Some(rule) = rules.iter_mut().find(|rule| rule.name() == name) {
+            rule.only_rector_rules(rector_rules);
+        }
+    }
+    Ok(rules)
+}
+
+/// The rules of the sets and rule names, the configurable ones as the rector.php of the project root configures them,
+/// without those that need other package versions than the installed ones.
+fn named_rules(
+    set_names: &[String],
+    rule_names: &[String],
+    rector_php: Option<&RectorPhp>,
+    paths: &[PathBuf],
+    data: &ProjectData,
+    report: bool,
+) -> Result<Vec<Box<dyn Rule>>, String> {
+    let mut warnings = Vec::new();
+    let configured = rectorconfigured::named_rules(rector_php, rule_names, data, &mut warnings)?;
+    if report {
+        for warning in warnings {
+            eprintln!("warning: rector.php: {warning}");
+        }
+    }
+    let mut rules = set::rules(set_names, rule_names, configured, data)?;
+    if let Some(constraints) =
+        php_version_root(paths).and_then(|root| PackageConstraints::with_installed_packages(&root))
     {
         let selected = rules.len();
         rules.retain(|rule| constraints.allow(rule.name()));
@@ -397,44 +453,6 @@ fn select_rules(
                 selected - rules.len()
             );
         }
-    }
-    if let Some(config) = config {
-        // as in Rector, rules of other package versions are skipped without an error
-        if rules.is_empty() && !config.only_version_bound && post_rules(config, data)?.is_empty() {
-            return Err("rector.php selects no rule rustor runs".to_string());
-        }
-        if report {
-            eprintln!("rules: {} - from rector.php", rules.len());
-        }
-    }
-    if let Some(config) = config
-        && !config.polyfilled_rules.is_empty()
-    {
-        data.set_php_version(config.polyfilled_php_version);
-        for polyfilled in set::rules(&[], &config.polyfilled_rules, Vec::new(), data)? {
-            if let Some(rule) = rules.iter_mut().find(|rule| rule.name() == polyfilled.name()) {
-                *rule = polyfilled;
-            }
-        }
-    }
-    if let Some(config) = config {
-        for (name, rector_rules) in &config.rector_rules {
-            if configured_names.contains(name) {
-                continue;
-            }
-            if let Some(rule) = rules.iter_mut().find(|rule| rule.name() == name) {
-                rule.only_rector_rules(rector_rules);
-            }
-        }
-    }
-    let guarded_classes = match (config, rector_php) {
-        (Some(config), _) => config.type_guarded_classes.clone(),
-        (None, Some(rector_php)) => rector_php.type_guarded_classes(),
-        (None, None) => Vec::new(),
-    };
-    let mut rules = typeguard::guard(rules, &guarded_classes, data);
-    if let Some(config) = config {
-        rules.extend(post_rules(config, data)?);
     }
     Ok(rules)
 }
@@ -643,8 +661,7 @@ fn print_into(node: &Node<'_>, out: &mut Vec<u8>) {
     }
 }
 
-/// The rules importing names and removing unused imports, which `withSkip(imports: [...])` turns off, as Rector
-/// its post rectors.
+/// The rules `withSkip(imports: [...])` turns off, Rector's post rectors.
 const IMPORT_RULES: [&str; 2] = ["import-fully-qualified-names", "remove-unused-imports"];
 
 /// Applies the rules to the source of the file at path, but those rector.php skips, then imports the names they added
@@ -668,7 +685,7 @@ pub fn process(rector: &Rector, path: &Path, source: &[u8], decision: &ImportNam
         return Outcome::Unchanged;
     }
     let imports = if skips_imports {
-        importnames::FileImports::default()
+        FileImports::default()
     } else {
         importnames::import_added_names(&arena, &mut root, source, decision)
     };

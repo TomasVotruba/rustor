@@ -57,7 +57,7 @@ pub fn guard(rules: Vec<Box<dyn Rule>>, classes: &[String], data: &ProjectData) 
         .iter()
         .flat_map(|class_name| rectorskip::rule_names(class_name, &known_rules, &ported))
         .collect();
-    if !known_rules.iter().any(|rule| guarded_rules.contains(rule)) {
+    if guarded_rules.is_empty() {
         return rules;
     }
     let classes: Arc<Vec<String>> = Arc::new(
