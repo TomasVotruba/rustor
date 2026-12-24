@@ -40,7 +40,14 @@ fn reads_the_last_write() {
 fn types_a_long_concat_chain() {
     let chain = " . $value . 'a'".repeat(1500);
     let code = format!("function run(int $value) {{ return 'a'{chain}; }}");
-    assert_eq!(returned(&code), ["string"]);
+    // the parser and the other walks recurse, the binary runs them on a large stack too
+    let types = std::thread::Builder::new()
+        .stack_size(256 * 1024 * 1024)
+        .spawn(move || returned(&code))
+        .expect("thread starts")
+        .join()
+        .expect("thread ends");
+    assert_eq!(types, ["string"]);
 }
 
 #[test]
