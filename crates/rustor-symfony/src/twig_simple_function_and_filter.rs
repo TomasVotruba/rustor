@@ -27,10 +27,9 @@ fn new_class(old_class: &str) -> Option<&'static str> {
 
 /// Turns `'name' => new \Twig_Function_Method($this, 'method')` returned by getFunctions() or getFilters() of a
 /// Twig_Extension into `new \Twig_SimpleFunction('name', [$this, 'method'])`; a callable already passed as an array
-/// keeps its place and any options after it.
+/// keeps its place, and any options after the callable stay.
 ///
-/// Unlike Rector, an old object built with other than two arguments around a non-array callable is left alone, where
-/// Rector would duplicate the options.
+/// Unlike Rector, an old object built with a single non-array argument is left alone.
 #[derive(Default)]
 pub struct TwigSimpleFunctionAndFilter {
     class_registry: Option<Arc<Registry>>,
@@ -136,7 +135,7 @@ fn refactor_item<'a>(arena: &'a Arena, item: &mut ExprArrayItem<'a>) -> bool {
         return false;
     }
     let first_is_array = matches!(arguments.first(), Some(Node::Argument(argument)) if matches!(argument.expr, Some(Node::ExprArray(_))));
-    if !first_is_array && arguments.len() != 2 {
+    if !first_is_array && arguments.len() < 2 {
         return false;
     }
     let quoted = String::from_utf8_lossy(&encode(&name, b'\'')).into_owned();
@@ -183,27 +182,37 @@ fn fill<'a>(
         }
         return;
     }
-    let Some(Node::Argument(callable)) = new_expr.args.as_mut().and_then(|arguments| arguments.get_mut(1)) else {
-        return;
-    };
-    let Some(Node::ExprArray(callable)) = callable.expr.as_mut() else {
-        return;
-    };
-    let Some(items) = callable.items.as_mut() else {
-        return;
-    };
-    for (index, argument) in old_arguments.into_iter().enumerate() {
-        let Node::Argument(argument) = argument else {
-            continue;
+    let mut options = Vec::new();
+    {
+        let Some(Node::Argument(callable)) = new_expr.args.as_mut().and_then(|arguments| arguments.get_mut(1)) else {
+            return;
         };
-        let Some(mut value) = argument.expr.take() else {
-            continue;
+        let Some(Node::ExprArray(callable)) = callable.expr.as_mut() else {
+            return;
         };
-        let trivia = if index == 0 { None } else { space(arena) };
-        set_leading(arena, &mut value, trivia);
-        if let Some(Node::ExprArrayItem(item)) = items.get_mut(index) {
-            item.val = Some(value);
+        let Some(items) = callable.items.as_mut() else {
+            return;
+        };
+        for (index, argument) in old_arguments.into_iter().enumerate() {
+            if index >= 2 {
+                options.push(argument);
+                continue;
+            }
+            let Node::Argument(argument) = argument else {
+                continue;
+            };
+            let Some(mut value) = argument.expr.take() else {
+                continue;
+            };
+            let trivia = if index == 0 { None } else { space(arena) };
+            set_leading(arena, &mut value, trivia);
+            if let Some(Node::ExprArrayItem(item)) = items.get_mut(index) {
+                item.val = Some(value);
+            }
         }
+    }
+    for option in options {
+        append_to_list(arena, &mut new_expr.args, &mut new_expr.separator_tkns, option);
     }
 }
 
@@ -318,17 +327,28 @@ final class SomeExtension
     }
 
     #[test]
-    fn leaves_options_after_a_non_array_callable_untouched() {
-        let source = r#"<?php
-final class SomeExtension extends \Twig_Extension
+    fn keeps_the_options_after_a_non_array_callable() {
+        check(
+            r#"<?php
+final class KeepOptionsArg extends \Twig_Extension
 {
-    public function getFilters()
+    public function getFunctions()
     {
         return [
-            'is_mobile' => new \Twig_Filter_Method($this, 'isMobile', ['is_safe' => ['html']]),
+            'is_mobile' => new \Twig_Function_Method($this, 'isMobile', ['is_safe' => ['html']]),
         ];
     }
-}"#;
-        check(source, source);
+}"#,
+            r#"<?php
+final class KeepOptionsArg extends \Twig_Extension
+{
+    public function getFunctions()
+    {
+        return [
+            new \Twig_SimpleFunction('is_mobile', [$this, 'isMobile'], ['is_safe' => ['html']]),
+        ];
+    }
+}"#,
+        );
     }
 }
