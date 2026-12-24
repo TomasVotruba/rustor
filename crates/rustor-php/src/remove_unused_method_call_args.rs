@@ -167,7 +167,7 @@ impl Trimmer<'_> {
             if has_named_argument(arguments) || is_first_class_callable(arguments) {
                 continue;
             }
-            if arguments.len() <= parameter_names.len() {
+            if arguments.len() <= parameter_names.len() || self.is_in_phpstan_phar(class_fqn, method_name) {
                 continue;
             }
             plans.insert(node_id(node), parameter_names.to_vec());
@@ -193,7 +193,7 @@ impl Trimmer<'_> {
             if has_named_argument(arguments) || is_first_class_callable(arguments) {
                 continue;
             }
-            if arguments.len() <= parameter_names.len() {
+            if arguments.len() <= parameter_names.len() || self.is_in_phpstan_phar(class_fqn, method_name) {
                 continue;
             }
             plans.insert(node_id(node), parameter_names.to_vec());
@@ -224,6 +224,14 @@ impl Trimmer<'_> {
             }
         }
         plans
+    }
+
+    /// Whether the method is declared inside PHPStan's phar, whose classes Rector leaves alone.
+    fn is_in_phpstan_phar(&self, class_fqn: &str, method_name: &str) -> bool {
+        self.signatures
+            .declaring_class(class_fqn, method_name)
+            .and_then(|declaring| self.signatures.class_file(&declaring))
+            .is_some_and(|(_, file)| file.to_string_lossy().contains("phpstan.phar"))
     }
 
     /// Whether the method returns a closure: its declared or documented return type is Closure, or
@@ -284,7 +292,7 @@ impl Trimmer<'_> {
             return None;
         }
         let signature = self.signatures.method(class_fqn, method_name)?;
-        if signature.is_abstract {
+        if signature.is_abstract || self.is_in_phpstan_phar(class_fqn, method_name) {
             return None;
         }
         if !class_fqn.eq_ignore_ascii_case(caller_fqn)
@@ -639,6 +647,7 @@ fn has_named_argument(arguments: &[Node<'_>]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::sync::Arc;
 
     use super::RemoveUnusedMethodCallArgs;
@@ -1652,6 +1661,25 @@ namespace OCA\Richdocuments {
     }
 }"#;
         check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_call_to_a_class_inside_the_phpstan_phar() {
+        let declaration = "<?php\nfinal class Stan\n{\n    public static function bar(): void\n    {\n    }\n}";
+        let source =
+            "<?php\nfinal class Caller\n{\n    public function run()\n    {\n        Stan::bar(1, 2);\n    }\n}";
+        let mut registry = Registry::new();
+        let mut collector = Collector::new();
+        with_root(declaration, |_, root| {
+            registry.collect(root);
+            collector.collect_file(Path::new("vendor/phpstan/phpstan/phpstan.phar/Stan.php"), root);
+        });
+        with_root(source, |_, root| {
+            registry.collect(root);
+            collector.collect(root);
+        });
+        let rule = RemoveUnusedMethodCallArgs::with_registry(Arc::new(registry), Arc::new(collector));
+        assert_rule(&rule, source, source);
     }
 
     #[test]
