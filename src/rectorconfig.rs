@@ -73,6 +73,67 @@ const SET_CONSTANTS: &[(&str, &str)] = &[
     ("PestSetList::COMPOSER_BASED", "pest-composer-based"),
 ];
 
+/// The Rector sets that configure rules rustor runs, with their config file, which is read as a rector.php.
+const CONFIGURING_SETS: &[(&str, &str)] = &[(
+    "doctrine-composer-based",
+    include_str!("../scripts/rector-sets/doctrine-composer-based.php"),
+)];
+
+/// The set files of Rector extensions, from the package directory, with their set constants.
+const SET_FILES: &[(&str, &str)] = &[
+    (
+        "rector-doctrine/config/sets/composer-based.php",
+        "DoctrineSetList::COMPOSER_BASED",
+    ),
+    (
+        "rector-doctrine/config/sets/typed-collections.php",
+        "DoctrineSetList::TYPED_COLLECTIONS",
+    ),
+    (
+        "rector-doctrine/config/sets/typed-collections-docblocks.php",
+        "DoctrineSetList::TYPED_COLLECTIONS_DOCBLOCKS",
+    ),
+    (
+        "rector-doctrine/config/sets/doctrine-code-quality.php",
+        "DoctrineSetList::DOCTRINE_CODE_QUALITY",
+    ),
+    (
+        "rector-pest/config/sets/composer-based.php",
+        "PestSetList::COMPOSER_BASED",
+    ),
+    (
+        "rector-phpunit/config/sets/composer-based.php",
+        "PHPUnitSetList::COMPOSER_BASED",
+    ),
+    (
+        "rector-symfony/config/sets/symfony/composer-based.php",
+        "SymfonySetList::COMPOSER_BASED",
+    ),
+    (
+        "rector-symfony/config/sets/twig/composer-based.php",
+        "TwigSetList::COMPOSER_BASED",
+    ),
+];
+
+/// The set constant of a set file path, e.g. `vendor/rector/rector-doctrine/config/sets/typed-collections.php`.
+pub(crate) fn set_constant_of_file(path: &str) -> Option<&'static str> {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    let path = parts.join("/");
+    SET_FILES
+        .iter()
+        .find(|(file, _)| path == *file || path.ends_with(&format!("/{file}")))
+        .map(|(_, constant)| *constant)
+}
+
 /// Sets that configure rules next to the ones rustor runs, with the configured Rector classes.
 const CONFIGURED_IN_SETS: &[(&str, &str)] = &[
     ("code-quality", "RenameFunctionRector"),
@@ -101,12 +162,6 @@ const CONFIGURED_IN_SETS: &[(&str, &str)] = &[
     (
         "twig-composer-based",
         "AddReturnTypeDeclarationRector, RenameClassRector, RenameMethodRector",
-    ),
-    (
-        "doctrine-composer-based",
-        "AddParamTypeDeclarationRector, AddReturnTypeDeclarationRector, AnnotationToAttributeRector, \
-         ArgumentRemoverRector, NestedAnnotationToAttributeRector, RenameAttributeRector, \
-         RenameClassConstFetchRector, RenameClassRector, RenameMethodRector",
     ),
     (
         "downgrade-php80",
@@ -342,7 +397,16 @@ fn read_file(file: &Path, cwd: &Path) -> Result<RectorConfig, String> {
     config.warnings.extend(rector_php.loading_warning());
     config.type_guarded_classes = rector_php.type_guarded_classes();
     config.skips = rector_php.skips;
-    config.configured = rector_php.configured;
+    config.configured.extend(rector_php.configured);
+    let installed = composer::installed_packages(root);
+    config.configured.retain(|call| {
+        call.package.as_ref().is_none_or(|(package, constraint)| {
+            installed
+                .as_ref()
+                .and_then(|installed| installed.get(package))
+                .is_some_and(|version| composer::satisfies(*version, constraint))
+        })
+    });
     if let Some(container) = &config.symfony_container_xml {
         match ServiceMap::load(container) {
             Ok(service_map) => config.service_map = Some(Arc::new(service_map)),
@@ -422,6 +486,7 @@ impl Selection {
             "withSets" | "sets" => {
                 let sets = self.strings(call, "sets", &|value| match value {
                     Value::Constant(class_name, name) => Some(format!("{class_name}::{name}")),
+                    Value::String(path) => set_constant_of_file(path).map(str::to_string),
                     _ => None,
                 });
                 for constant in sets {
@@ -547,7 +612,7 @@ impl Selection {
                 }
             }
             // read by rectorconfigured.rs
-            "withConfiguredRule" | "ruleWithConfiguration" => {}
+            "withConfiguredRule" | "ruleWithConfiguration" | "withComposerBasedRule" => {}
             "withTypeGuardedClasses" | "typeGuardedClasses" => {
                 let parameter = if call.name == "typeGuardedClasses" {
                     "classes"
@@ -558,16 +623,6 @@ impl Selection {
                     Value::String(class_name) => Some(class_name.clone()),
                     _ => None,
                 });
-            }
-            "withComposerBasedRule" => {
-                let rule = match call.argument(0, "rectorClass") {
-                    Some(Value::String(class_name)) => short_name(class_name),
-                    _ => "the rule",
-                };
-                self.warn(format!(
-                    "{}() is not supported, {rule} is not run with its configuration",
-                    call.name
-                ));
             }
             name if WITHOUT_EFFECT.contains(&name) || is_default(call) => {}
             name => self.warn(format!("{name}() is not supported")),
@@ -732,6 +787,7 @@ impl Selection {
         }
 
         let package_constraints = PackageConstraints::read(&self.root);
+        let mut configured = Vec::new();
         let mut rules: Vec<&'static str> = Vec::new();
         let sets = std::mem::take(&mut self.sets);
         for set_name in sets {
@@ -739,8 +795,15 @@ impl Selection {
                 .iter()
                 .find(|(name, _)| *name == set_name)
                 .map_or(&[][..], |(_, rules)| *rules);
-            if set_rules.iter().any(|rule| package_constraints.allow(rule)) {
-                self.warn_configured_rules(set_name);
+            match CONFIGURING_SETS.iter().find(|(name, _)| *name == set_name) {
+                Some((_, source)) => {
+                    let set_php = rectorphp::parse_source(source.as_bytes(), &self.root);
+                    configured.extend(set_php.configured);
+                }
+                None if set_rules.iter().any(|rule| package_constraints.allow(rule)) => {
+                    self.warn_configured_rules(set_name);
+                }
+                None => {}
             }
             rules.extend(set_rules);
         }
@@ -806,7 +869,7 @@ impl Selection {
             import_doc_block_names: self.import_doc_block_names,
             remove_unused_imports: self.remove_unused_imports,
             skips: Skips::default(),
-            configured: Vec::new(),
+            configured,
             symfony_container_xml: self.symfony_container_xml,
             type_guarded_classes: Vec::new(),
             service_map: None,
@@ -1259,6 +1322,79 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
         let constant = configure("downgrade-set", "->withSets([DowngradeLevelSetList::DOWN_TO_PHP_82])");
         assert_eq!(constant.expect("reads").rules, expected);
         assert!(configure("downgrade-none", "->withDowngradeSets()").is_err());
+    }
+
+    #[test]
+    fn reads_set_files_of_rector_extensions() {
+        assert_eq!(
+            set_constant_of_file(
+                "/app/vendor/rector/rector/vendor/rector/rector-doctrine/config/sets/composer-based.php"
+            ),
+            Some("DoctrineSetList::COMPOSER_BASED")
+        );
+        assert_eq!(
+            set_constant_of_file("/rector-doctrine/tests/Set/config/../../../config/sets/typed-collections.php"),
+            Some("DoctrineSetList::TYPED_COLLECTIONS")
+        );
+        assert_eq!(set_constant_of_file("/app/config/sets/typed-collections.php"), None);
+
+        let file = configure(
+            "set-file",
+            "->withSets([__DIR__ . '/vendor/rector/rector-doctrine/config/sets/typed-collections.php'])",
+        )
+        .expect("reads");
+        let constant = configure(
+            "set-constant",
+            "->withSets([\\Rector\\Doctrine\\Set\\DoctrineSetList::TYPED_COLLECTIONS])",
+        )
+        .expect("reads");
+        assert!(!file.rules.is_empty());
+        assert_eq!(file.rules, constant.rules);
+        assert!(file.warnings.is_empty(), "{:?}", file.warnings);
+    }
+
+    #[test]
+    fn takes_configured_composer_based_rules_of_installed_versions() {
+        let read = |name: &str, calls: &str| {
+            Project::new(
+                name,
+                &[
+                    (
+                        "rector.php",
+                        &format!("<?php return \\Rector\\Config\\RectorConfig::configure(){calls};"),
+                    ),
+                    ("composer.json", r#"{"type": "project", "require": {"php": ">=8.2"}}"#),
+                    (
+                        "vendor/composer/installed.json",
+                        r#"{"packages": [{"name": "doctrine/dbal", "version_normalized": "3.6.0.0"}]}"#,
+                    ),
+                ],
+            )
+            .read()
+            .expect("reads")
+        };
+        let config = read(
+            "composer-based-rule",
+            r"->withComposerBasedRule(\Rector\Renaming\Rector\Name\RenameClassRector::class, ['A' => 'B'], 'doctrine/dbal', '>=3.0')
+            ->withComposerBasedRule(\Rector\Renaming\Rector\Name\RenameClassRector::class, ['C' => 'D'], 'doctrine/dbal', '>=4.0')
+            ->withComposerBasedRule(\Rector\Renaming\Rector\Name\RenameClassRector::class, ['E' => 'F'], 'doctrine/orm', '>=2.0')",
+        );
+        let packages: Vec<_> = config.configured.iter().map(|call| call.package.clone()).collect();
+        assert_eq!(packages, [Some(("doctrine/dbal".to_string(), ">=3.0".to_string()))]);
+        assert!(config.warnings.is_empty(), "{:?}", config.warnings);
+
+        // the set configures its rules by the installed versions too
+        let set = read(
+            "composer-based-set",
+            "->withSets([\\Rector\\Doctrine\\Set\\DoctrineSetList::COMPOSER_BASED])",
+        );
+        assert!(!set.configured.is_empty());
+        assert!(set.configured.iter().all(|call| call.configuration.is_ok()));
+        assert!(set.configured.iter().all(|call| {
+            call.package
+                .as_ref()
+                .is_some_and(|(package, _)| package == "doctrine/dbal")
+        }));
     }
 
     #[test]

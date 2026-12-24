@@ -29,6 +29,7 @@ COMPOSER_JSON_FILE = re.compile(r"function provideComposerJsonFilePath\(\).*?ret
 
 
 SETS = re.compile(r"SetList::|withComposerBased|withAttributesSets|withPreparedSets")
+SET_FILE = re.compile(r"__DIR__\s*\.\s*'(/[^']*/config/sets/[^']+)'")
 CLASS_LIKE = re.compile(r"^\s*((final|abstract|readonly)\s+)*(class|interface|trait|enum)\s+\w+", re.M)
 
 
@@ -136,7 +137,10 @@ def compare(binary, fixture, config, composer_json, test_directory, autoloaded, 
     with tempfile.TemporaryDirectory(prefix="rustor-fixture-") as name:
         project = Path(name)
         (project / "composer.json").write_text(COMPOSER_JSON)
-        shutil.copy(config, project / "rector.php")
+        # a set file is loaded from the Rector repository, as in Rector's test
+        (project / "rector.php").write_text(
+            SET_FILE.sub(lambda match: repr(os.path.normpath(f"{config.parent}{match[1]}")), config.read_text())
+        )
         installed = project / "vendor/composer/installed.json"
         installed.parent.mkdir(parents=True)
         installed.write_text(installed_json(config, composer_json, required))

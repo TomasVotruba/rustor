@@ -47,6 +47,8 @@ pub struct RenameClass {
     signatures: Option<Arc<Collector>>,
     /// Lowercased old class to its new name.
     new_by_old: HashMap<String, String>,
+    /// Keeps the imports of renamed classes, as Rector does without name importing or unused import removal.
+    keeps_imports: bool,
 }
 
 impl RenameClass {
@@ -60,7 +62,14 @@ impl RenameClass {
             class_registry: Some(class_registry),
             signatures: Some(signatures),
             new_by_old: HashMap::new(),
+            keeps_imports: false,
         }
+    }
+
+    /// Keeps the imports of renamed classes when set.
+    pub fn keeping_imports(mut self, keeps_imports: bool) -> Self {
+        self.keeps_imports = keeps_imports;
+        self
     }
 
     /// Reads the old-to-new class map.
@@ -242,7 +251,9 @@ impl Rule for RenameClass {
         if renamed_old.is_empty() {
             return false;
         }
-        imports::remove_renamed_imports(arena, root, &renamed_old);
+        if !self.keeps_imports {
+            imports::remove_renamed_imports(arena, root, &renamed_old);
+        }
         // the rules after this one read the new names
         resolve_names(arena, root);
         true
@@ -405,6 +416,42 @@ final class Consumer extends \Source\NewClass implements \Source\NewClass
     }
 }
 "#
+        );
+    }
+
+    #[test]
+    fn keeps_the_old_import_when_set() {
+        let mut rule = RenameClass::new().keeping_imports(true);
+        rule.configure(r#"{"Source\\OldClass": "Source\\NewClass"}"#)
+            .expect("configure");
+        assert_eq!(
+            apply_and_print(
+                &rule,
+                "<?php
+namespace App;
+
+use Source\\OldClass;
+
+final class Consumer
+{
+    public function run(OldClass $value)
+    {
+    }
+}
+"
+            ),
+            "<?php
+namespace App;
+
+use Source\\OldClass;
+
+final class Consumer
+{
+    public function run(\\Source\\NewClass $value)
+    {
+    }
+}
+"
         );
     }
 

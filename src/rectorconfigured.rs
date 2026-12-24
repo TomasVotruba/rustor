@@ -267,11 +267,13 @@ pub struct Unrunnable {
 /// The configured rules of the rector.php in the order Rector registers them, ready to run.
 pub fn configured_rules(config: &RectorConfig, data: &ProjectData) -> Vec<Result<Box<dyn Rule>, Unrunnable>> {
     let configurations = read(&config.file, &config.configured, &config.skips.attributes);
+    // Rector drops the imports of renamed classes only when it imports names or removes unused imports
+    let keeps_imports = config.import_names != Some(true) && !config.remove_unused_imports;
     configurations
         .iter()
         .map(|configuration| {
             configuration
-                .build(renamed_classes(&configurations), data)
+                .build(renamed_classes(&configurations), keeps_imports, data)
                 .map_err(|reason| Unrunnable {
                     rule: CONFIGURABLE_RULES
                         .iter()
@@ -331,7 +333,7 @@ pub(crate) fn named_rules(
             .iter()
             .find(|configuration| configuration.class == *class)
         {
-            Some(configuration) => rules.push(configuration.build(renamed_classes(&configurations), data)?),
+            Some(configuration) => rules.push(configuration.build(renamed_classes(&configurations), false, data)?),
             None if *needs_configuration => {
                 let short_name = class.rsplit('\\').next().unwrap_or(class);
                 return Err(format!(
@@ -430,7 +432,12 @@ fn renamed_classes(configurations: &[Configuration]) -> HashMap<String, String> 
 }
 
 impl Configuration {
-    fn build(&self, renamed_classes: HashMap<String, String>, data: &ProjectData) -> Result<Box<dyn Rule>, String> {
+    fn build(
+        &self,
+        renamed_classes: HashMap<String, String>,
+        keeps_imports: bool,
+        data: &ProjectData,
+    ) -> Result<Box<dyn Rule>, String> {
         let entries = self.entries.as_ref().map_err(Clone::clone)?;
         let Some((_, rule, _)) = CONFIGURABLE_RULES.iter().find(|(class, ..)| *class == self.class) else {
             return Err(format!(
@@ -438,7 +445,7 @@ impl Configuration {
                 self.class
             ));
         };
-        build_rule(rule, entries, renamed_classes, data)
+        build_rule(rule, entries, renamed_classes, keeps_imports, data)
             .map_err(|reason| format!("invalid configuration of {} in rector.php: {reason}", self.class))
     }
 }
@@ -447,6 +454,7 @@ fn build_rule(
     rule: &str,
     entries: &Entries,
     renamed_classes: HashMap<String, String>,
+    keeps_imports: bool,
     data: &ProjectData,
 ) -> Result<Box<dyn Rule>, String> {
     let php_version = data.php_version;
@@ -511,7 +519,9 @@ fn build_rule(
         "remove-interfaces" => configured!(remove_interfaces::RemoveInterfaces::new()),
         "rename-attribute" => configured!(rename_attribute::RenameAttribute::new(php_version)),
         "rename-cast" => configured!(rename_cast::RenameCast::new()),
-        "rename-class" => configured!(rename_class::RenameClass::with_registry(registry(), signatures())),
+        "rename-class" => configured!(
+            rename_class::RenameClass::with_registry(registry(), signatures()).keeping_imports(keeps_imports)
+        ),
         "rename-class-const-fetch" => {
             configured!(rename_class_const_fetch::RenameClassConstFetch::with_registry(
                 registry()

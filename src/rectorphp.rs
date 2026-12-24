@@ -17,7 +17,7 @@ use rustor_base::rule::internal::literalvalue;
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk::{inspect, leading_token};
 
-use crate::rectorconfig::WITHOUT_EFFECT;
+use crate::rectorconfig::{WITHOUT_EFFECT, set_constant_of_file};
 use crate::rectorskip::{Skips, short_name};
 
 /// A value the config computes.
@@ -75,6 +75,8 @@ pub(crate) struct ConfiguredCall {
     pub class: Option<String>,
     /// The configuration, or why it is not known.
     pub configuration: Result<Value, &'static str>,
+    /// The package and the version constraint of `withComposerBasedRule()`.
+    pub package: Option<(String, String)>,
     pub line: i32,
 }
 
@@ -538,7 +540,13 @@ impl Reader {
             Some(Value::String(class)) => Some(class.trim_start_matches('\\').to_string()),
             _ => None,
         };
-        let configuration = if version_bound {
+        let package = match (argument(2, "packageName"), argument(3, "versionConstraint")) {
+            (Some(Value::String(package)), Some(Value::String(constraint))) if is_composer_bound(call) => {
+                Some((package, constraint))
+            }
+            _ => None,
+        };
+        let configuration = if version_bound && package.is_none() {
             Err("it is bound to a PHP or package version")
         } else if self.place.is_some() {
             Err("it is registered in a condition or a loop of unknown length")
@@ -548,13 +556,18 @@ impl Reader {
         self.read.configured.push(ConfiguredCall {
             class,
             configuration,
+            package,
             line: line(call),
         });
     }
 
     /// Whether the call loads a file other than the constants of Rector's own set lists.
     fn loads_other_files(&self, call: &ExprMethodCall<'_>) -> bool {
-        let is_rector_set = |value: &Value| matches!(value, Value::Constant(class, _) if class.starts_with("Rector\\"));
+        let is_rector_set = |value: &Value| match value {
+            Value::Constant(class, _) => class.starts_with("Rector\\"),
+            Value::String(path) => set_constant_of_file(path).is_some(),
+            _ => false,
+        };
         call.args.iter().flatten().any(|argument| {
             let Node::Argument(argument) = argument else {
                 return true;
@@ -696,6 +709,13 @@ fn configured_kind(method: &str) -> Option<bool> {
         | "ruleWithConfigurationPhpVersionBound" => Some(true),
         _ => None,
     }
+}
+
+fn is_composer_bound(call: &ExprMethodCall<'_>) -> bool {
+    matches!(
+        identifier_name(call.method.as_ref()),
+        Some("withComposerBasedRule" | "ruleWithConfigurationComposerVersionBound")
+    )
 }
 
 fn is_skip(method: &str) -> bool {
