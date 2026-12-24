@@ -126,8 +126,12 @@ def compare(binary, fixture, config, test_directory, autoloaded, required):
                     name for name in names if name.endswith(".php") and not is_autoloaded(Path(directory, name), autoloaded)
                 ],
             )
-        # in a directory named as the fixture's, which skip patterns like */Fixture/skip_* match
-        file = project / "src" / fixture.parent.name / fixture.name.removesuffix(".inc")
+        # in its fixture directory, as Rector's test writes the input file next to the fixture and skip patterns
+        # like */Fixture/skip_* match
+        directory = Path(fixture.parent.name)
+        if fixture.is_relative_to(test_directory):
+            directory = fixture.parent.relative_to(test_directory)
+        file = project / "src" / directory / fixture.name.removesuffix(".inc")
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(source.encode("utf-8", "surrogateescape"))
 
