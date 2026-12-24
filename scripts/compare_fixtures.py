@@ -30,6 +30,8 @@ SETS = re.compile(r"SetList::|withComposerBased|withAttributesSets|withPreparedS
 SET_FILE = re.compile(r"__DIR__\s*\.\s*'(/[^']*/config/sets/[^']+)'")
 # a Symfony container dump the config reads, e.g. `__DIR__ . '/../xml/services.xml'`
 CONTAINER_XML = re.compile(r"__DIR__\s*\.\s*'/([^']+\.xml)'")
+# a path into the test directory a skip names, e.g. `__DIR__ . '/../Fixture'`: the project's src stands for it
+TEST_DIRECTORY_PATH = re.compile(r"__DIR__\s*\.\s*'/\.\./(Fixture[^']*)'")
 CLASS_LIKE = re.compile(r"^\s*((final|abstract|readonly)\s+)*(class|interface|trait|enum)\s+\w+", re.M)
 
 
@@ -192,9 +194,10 @@ def compare(binary, fixture, config, composer_json, test_directory, autoloaded, 
         (project / "composer.json").write_text(COMPOSER_JSON)
         config_code = config.read_text()
         # a set file is loaded from the Rector repository, as in Rector's test
-        (project / "rector.php").write_text(
-            SET_FILE.sub(lambda match: repr(os.path.normpath(f"{config.parent}{match[1]}")), config_code)
-        )
+        rector_php = SET_FILE.sub(lambda match: repr(os.path.normpath(f"{config.parent}{match[1]}")), config_code)
+        if config.parent.parent == test_directory:
+            rector_php = TEST_DIRECTORY_PATH.sub(lambda match: f"__DIR__ . '/src/{match[1]}'", rector_php)
+        (project / "rector.php").write_text(rector_php)
         for path in CONTAINER_XML.findall(config_code):
             if (config.parent / path).is_file():
                 (project / path).resolve().parent.mkdir(parents=True, exist_ok=True)
@@ -219,6 +222,10 @@ def compare(binary, fixture, config, composer_json, test_directory, autoloaded, 
             directory = fixture.parent.relative_to(test_directory)
         file = project / "src" / directory / fixture.name.removesuffix(".inc")
         file.parent.mkdir(parents=True, exist_ok=True)
+        # the classes next to the fixtures, which Rector's test autoloads
+        for sibling in fixture.parent.glob("*.php"):
+            if is_autoloaded(sibling, autoloaded):
+                shutil.copy(sibling, file.parent / sibling.name)
         file.write_bytes(source.encode("utf-8", "surrogateescape"))
 
         try:
