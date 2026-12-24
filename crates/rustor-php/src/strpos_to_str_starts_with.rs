@@ -47,6 +47,10 @@ impl Rule for StrposToStrStartsWith {
         }
         let mut changed = false;
         nodewalk::replace(root, &mut |node| {
+            if unwrap_negated_brackets(context.arena, node) {
+                changed = true;
+                return None;
+            }
             let replacement = as_str_starts_with(context.arena, node);
             changed |= replacement.is_some();
             replacement
@@ -98,6 +102,37 @@ fn as_str_starts_with<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<
     } else {
         call_side
     })
+}
+
+/// Rewrites `!(strpos() === 0)` to `!str_starts_with()`, without the brackets the comparison needed.
+fn unwrap_negated_brackets<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
+    let Node::ExprBooleanNot(not) = node else {
+        return false;
+    };
+    let Some(Node::ExprBrackets(brackets)) = &mut not.expr else {
+        return false;
+    };
+    if !nodewalk::token_comments(brackets.open_parenthesis_tkn).is_empty()
+        || !nodewalk::token_comments(brackets.close_parenthesis_tkn).is_empty()
+    {
+        return false;
+    }
+    let trivia = brackets.open_parenthesis_tkn.and_then(|open| open.free_floating);
+    let Some(inner) = brackets.expr.as_mut() else {
+        return false;
+    };
+    match as_str_starts_with(arena, inner) {
+        Some(mut call @ Node::ExprFunctionCall(_)) => {
+            nodewalk::set_leading_trivia(arena, &mut call, trivia);
+            not.expr = Some(call);
+            true
+        }
+        Some(negated) => {
+            brackets.expr = Some(negated);
+            true
+        }
+        None => false,
+    }
 }
 
 /// Decides how the call side of a prefix comparison is rewritten. It accepts
@@ -245,6 +280,22 @@ mod tests {
         assert(
             r"<?php if (strpos($path, '/api') !== 0) {}",
             r"<?php if (!str_starts_with($path, '/api')) {}",
+        );
+    }
+
+    #[test]
+    fn drops_the_brackets_of_a_negated_comparison() {
+        assert(
+            r"<?php if (!(strpos($path, '/api') === 0)) {}",
+            r"<?php if (!str_starts_with($path, '/api')) {}",
+        );
+    }
+
+    #[test]
+    fn keeps_the_brackets_of_a_negated_negation() {
+        assert(
+            r"<?php if (!(strpos($path, '/api') !== 0)) {}",
+            r"<?php if (!(!str_starts_with($path, '/api'))) {}",
         );
     }
 

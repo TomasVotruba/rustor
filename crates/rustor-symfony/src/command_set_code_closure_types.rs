@@ -93,7 +93,7 @@ impl Rule for CommandSetCodeClosureTypes {
                 let (parameters, plan) = match function {
                     Node::ExprClosure(closure) => (closure.params.as_deref(), closure_return(closure, &is_int)),
                     Node::ExprArrowFunction(arrow) => {
-                        let int = arrow.return_type.is_none() && arrow.expr.as_ref().is_some_and(&is_int);
+                        let int = arrow.return_type.is_none() && arrow.expr.as_ref().is_some_and(is_int);
                         (arrow.params.as_deref(), if int { Return::Int } else { Return::Keep })
                     }
                     _ => return,
