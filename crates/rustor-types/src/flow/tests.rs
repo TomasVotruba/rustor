@@ -37,6 +37,13 @@ fn reads_the_last_write() {
 }
 
 #[test]
+fn types_a_long_concat_chain() {
+    let chain = " . $value . 'a'".repeat(1500);
+    let code = format!("function run(int $value) {{ return 'a'{chain}; }}");
+    assert_eq!(returned(&code), ["string"]);
+}
+
+#[test]
 fn joins_branches() {
     assert_eq!(
         returned("function run($flag) { if ($flag) { $value = 1; } else { $value = 'one'; } return $value; }"),
@@ -124,6 +131,10 @@ fn leaves_out_a_variable_one_branch_leaves_unknown() {
 fn leaves_out_a_concatenated_array() {
     assert_eq!(
         returned("function run(array $items) { $text = $items . 'x'; return $text; }"),
+        ["-"]
+    );
+    assert_eq!(
+        returned("function run(array $items) { $text = $items . 'x' . 'y'; return $text; }"),
         ["-"]
     );
     assert_eq!(
