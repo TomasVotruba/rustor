@@ -133,6 +133,8 @@ struct Reference {
 /// One fully qualified name in a docblock type, at byte offsets of its comment.
 struct DocReference {
     comment: usize,
+    /// The index of the docblock in the file, to keep the order names are written in.
+    docblock: usize,
     start: usize,
     end: usize,
     fully_qualified: String,
@@ -172,13 +174,22 @@ impl ImportFullyQualifiedNames {
         collector.collect(root);
         let imports = docclass::collect(root);
         let class_registry = self.class_registry.as_deref();
-        let doc_references = collect_doc_references(arena, root, self.import_short_classes, &|fully_qualified| {
+        let known = |fully_qualified: &str| {
             imports.known_in(fully_qualified, class_registry)
                 || nativeclass::exists(fully_qualified)
                 || class_registry
                     .and_then(|registry| registry.signatures())
                     .is_some_and(|signatures| signatures.declares(fully_qualified))
-        });
+        };
+        let mut doc_references = collect_doc_references(arena, root, self.import_short_classes, &known);
+        doc_references.extend(collect_annotation_references(
+            arena,
+            root,
+            namespace_name.is_empty(),
+            &collector.imported_names,
+            &known,
+        ));
+        doc_references.sort_by_key(|reference| (reference.docblock, reference.start));
 
         let symbols = Symbols::collect(root, &namespace_name, &collector.imported_names);
         let mut importable = collector.importable_short_names(&doc_references);
@@ -1029,10 +1040,12 @@ fn collect_doc_references<'a>(
     known: &dyn Fn(&str) -> bool,
 ) -> std::vec::Vec<DocReference> {
     let mut references = std::vec::Vec::new();
+    let mut docblock = 0;
     commentwalk::edit(arena, root, &mut |comment| {
         if !comment.starts_with("/**") {
             return Edit::Keep;
         }
+        docblock += 1;
         let mut line_start = 0;
         for line in comment.split_inclusive('\n') {
             if let Some(prefix) = type_tag_prefix(line) {
@@ -1048,6 +1061,7 @@ fn collect_doc_references<'a>(
                     }
                     references.push(DocReference {
                         comment: comment.as_ptr() as usize,
+                        docblock,
                         start: type_start + start,
                         end: type_start + end,
                         fully_qualified: fully_qualified.to_string(),
@@ -1057,6 +1071,62 @@ fn collect_doc_references<'a>(
                 }
             }
             line_start += line.len();
+        }
+        Edit::Keep
+    });
+    references
+}
+
+/// Finds the class names of Doctrine annotations, `@\Some\Route(...)`, nested ones too. One written without the
+/// leading `\\` counts only in a file without namespace, for a known class not under an imported name.
+fn collect_annotation_references<'a>(
+    arena: &'a Arena,
+    root: &mut Node<'a>,
+    without_namespace: bool,
+    imported_names: &HashSet<String>,
+    known: &dyn Fn(&str) -> bool,
+) -> std::vec::Vec<DocReference> {
+    let mut references = std::vec::Vec::new();
+    let mut docblock = 0;
+    commentwalk::edit(arena, root, &mut |comment| {
+        if !comment.starts_with("/**") {
+            return Edit::Keep;
+        }
+        docblock += 1;
+        let bytes = comment.as_bytes();
+        for (at, _) in comment.match_indices('@') {
+            let start = at + 1;
+            let mut end = start + usize::from(bytes.get(start) == Some(&b'\\'));
+            while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || matches!(bytes[end], b'_' | b'\\')) {
+                end += 1;
+            }
+            let is_annotation = bytes.get(end) == Some(&b'(')
+                && at
+                    .checked_sub(1)
+                    .is_none_or(|before| matches!(bytes[before], b' ' | b'\t' | b'*' | b'=' | b'(' | b'{' | b','));
+            let name = &comment[start..end];
+            if !is_annotation || !name.trim_start_matches('\\').contains('\\') {
+                continue;
+            }
+            let (fully_qualified, is_known) = match name.strip_prefix('\\') {
+                Some(fully_qualified) => (fully_qualified, true),
+                None => {
+                    let first = name.split('\\').next().unwrap_or_default().to_lowercase();
+                    if !without_namespace || imported_names.contains(&first) {
+                        continue;
+                    }
+                    (name, known(name))
+                }
+            };
+            references.push(DocReference {
+                comment: comment.as_ptr() as usize,
+                docblock,
+                start,
+                end,
+                fully_qualified: fully_qualified.to_string(),
+                short_name: last_segment(fully_qualified).to_string(),
+                known: is_known,
+            });
         }
         Edit::Keep
     });
@@ -2337,6 +2407,29 @@ class Controller
         check(
             "<?php\n\nnamespace App;\n\nuse Lib\\{Item};\n\nnew \\Lib\\Item();\n",
             "<?php\n\nnamespace App;\n\nuse Lib\\{Item};\n\nnew Item();\n",
+        );
+    }
+
+    #[test]
+    fn imports_doctrine_annotations_nested_ones_too() {
+        check(
+            "<?php\n\nnamespace App;\n\nclass Controller\n{\n    /**\n     * @\\Symfony\\Routing\\Route(\"/first\", methods={\"GET\"})\n     * @\\Doc\\Property(items=@\\Doc\\Items(type=\"int\"))\n     */\n    public function run()\n    {\n    }\n}\n",
+            "<?php\n\nnamespace App;\n\nuse Symfony\\Routing\\Route;\nuse Doc\\Property;\nuse Doc\\Items;\n\nclass Controller\n{\n    /**\n     * @Route(\"/first\", methods={\"GET\"})\n     * @Property(items=@Items(type=\"int\"))\n     */\n    public function run()\n    {\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn skips_an_annotation_written_without_leading_backslash_in_a_namespace() {
+        let source = "<?php\n\nnamespace App;\n\n/**\n * @ORM\\Table(\"name\")\n * @Some\\Mapping\\Entity()\n */\nclass Entry\n{\n}\n";
+        check(source, source);
+    }
+
+    #[test]
+    fn imports_docblock_names_in_the_order_they_are_written() {
+        check_configured(
+            SHORT_CLASSES,
+            "<?php\n\nnamespace App;\n\n/**\n * @\\Sym\\Route(\"/\")\n * @return \\DateTimeImmutable\n */\nfunction run()\n{\n}\n",
+            "<?php\n\nnamespace App;\n\nuse Sym\\Route;\nuse DateTimeImmutable;\n\n/**\n * @Route(\"/\")\n * @return DateTimeImmutable\n */\nfunction run()\n{\n}\n",
         );
     }
 }

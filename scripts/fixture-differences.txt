@@ -122,15 +122,6 @@ rector-src/tests/Issues/AnnotationToAttributeRenameAutoImport/Fixture/with_exist
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_arg_value.php.inc
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_attribute_value.php.inc
 rector-src/tests/Issues/AutoImport/Fixture/DocBlock/doctrine_deep_annotation.php.inc
-rector-src/tests/Issues/AutoImport/Fixture/DocBlock/two_routes.php.inc
-rector-src/tests/Issues/AutoImport/Fixture/DocBlock/two_routes_after_generic.php.inc
-rector-src/tests/Issues/AutoImport/Fixture/DocBlock/two_routes_after_generic_with_string_key_numeric.php.inc
-rector-src/tests/Issues/AutoImport/Fixture/DocBlock/two_routes_before_generic.php.inc
-rector-src/tests/Issues/AutoImport/Fixture/DocBlock/two_routes_with_comment_before.php.inc
-rector-src/tests/Issues/AutoImport/Fixture/DocBlock/two_routes_with_next_doc.php.inc
-rector-src/tests/Issues/AutoImport/Fixture/DocBlock/two_routes_with_next_doc_other_routes.php.inc
-rector-src/tests/Issues/AutoImport/Fixture/DocBlock/two_routes_with_prev_doc.php.inc
-rector-src/tests/Issues/AutoImport/Fixture/DocBlock/two_routes_with_prev_doc_with_description_multiline.php.inc
 rector-src/tests/Issues/AutoImport/Fixture/auto_import_in_alias.php.inc
 rector-src/tests/Issues/AutoImport/Fixture/case_insensitive_name_collide.php.inc
 rector-src/tests/Issues/AutoImport/Fixture/do_not_add_cast_valid_int_type_from_name2.php.inc
