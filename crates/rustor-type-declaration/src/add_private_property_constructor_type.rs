@@ -3,9 +3,11 @@
 //! literal default the constructor overwrites takes the default's type when
 //! every write stores a value of that type - a literal, or on PHP 8.0+ a native
 //! function call - and drops the default when the constructor writes a literal
-//! up front. With the project-wide signatures, a property filled from a typed
-//! property of a parameter typed with one class takes that property's declared
-//! type. Requires PHP 7.4+.
+//! up front. A property without a default takes the type of the literal the
+//! constructor writes up front, when every write stores that type. With the
+//! project-wide signatures, a property filled from a typed property of a
+//! parameter typed with one class takes that property's declared type.
+//! Requires PHP 7.4+.
 //!
 //! The property is typed only when the constructor assigns it before anything
 //! can read it, nothing else writes it and no subclass can skip the
@@ -236,11 +238,13 @@ impl Typer<'_> {
                 continue;
             }
 
-            let Some(type_name) = default_type_kept(
-                property,
-                value_writes.get(name).map(Vec::as_slice).unwrap_or_default(),
-                write_count(name),
-            ) else {
+            let property_writes = value_writes.get(name).map(Vec::as_slice).unwrap_or_default();
+            let Some(type_name) = default_type_kept(property, property_writes, write_count(name)).or_else(|| {
+                // without a default, the literal the constructor writes up front gives the type
+                (property.expr.is_none() && literal_assigned.contains(name))
+                    .then(|| written_type(property_writes, write_count(name)))
+                    .flatten()
+            }) else {
                 continue;
             };
             plan.typings.push(Typing {
@@ -586,18 +590,24 @@ fn declared_property_names<'a>(class: &StmtClass<'a>) -> Vec<&'a str> {
 /// to the property stores a value of that same type, and the constructor
 /// makes at least one of them.
 fn default_type_kept(property: &StmtProperty<'_>, value_writes: &[ValueWrite], write_count: usize) -> Option<String> {
-    if value_writes.is_empty() || value_writes.len() != write_count {
+    let type_name = literal_type_name(property.expr.as_ref()?)?;
+    written_type(value_writes, write_count).filter(|written| written.eq_ignore_ascii_case(type_name))
+}
+
+/// The one type every write the class makes to a property stores, the constructor making at least one of them.
+fn written_type(value_writes: &[ValueWrite], write_count: usize) -> Option<String> {
+    let first = value_writes.first()?;
+    if value_writes.len() != write_count
+        || value_writes
+            .iter()
+            .any(|write| !write.type_name.eq_ignore_ascii_case(&first.type_name))
+    {
         return None;
     }
-    let type_name = literal_type_name(property.expr.as_ref()?)?;
-    let mut in_constructor = false;
-    for write in value_writes {
-        if !write.type_name.eq_ignore_ascii_case(type_name) {
-            return None;
-        }
-        in_constructor = in_constructor || write.in_constructor;
-    }
-    in_constructor.then(|| type_name.to_string())
+    value_writes
+        .iter()
+        .any(|write| write.in_constructor)
+        .then(|| first.type_name.clone())
 }
 
 type Assignments<'t, 'a> = (
@@ -1628,5 +1638,19 @@ final class Handler
             "<?php\nfinal class Handler\n{\n    public $config;\n\n    public function __construct()\n    {\n        $this->config = new \\stdClass();\n    }\n}",
             "<?php\nfinal class Handler\n{\n    /**\n     * @var \\stdClass\n     */\n    public $config;\n\n    public function __construct()\n    {\n        $this->config = new \\stdClass();\n    }\n}",
         );
+    }
+
+    #[test]
+    fn types_a_property_without_default_by_the_literal_the_constructor_writes() {
+        check(
+            "<?php\nfinal class Page\n{\n    private $url;\n\n    public function __construct()\n    {\n        $this->url = 'https://website.tld';\n    }\n}",
+            "<?php\nfinal class Page\n{\n    private string $url;\n\n    public function __construct()\n    {\n        $this->url = 'https://website.tld';\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn leaves_a_property_without_default_another_method_writes_another_type() {
+        let source = "<?php\nfinal class Page\n{\n    private $url;\n\n    public function __construct()\n    {\n        $this->url = 'https://website.tld';\n    }\n\n    public function reset()\n    {\n        $this->url = 5;\n    }\n}";
+        check(source, source);
     }
 }

@@ -1010,7 +1010,15 @@ impl<'t, 'a> TypeResolver<'t, 'a> {
             true
         });
         TypeResolver {
-            native: Resolver::cached_with(root, context, ByValue::All, Options::default()),
+            native: Resolver::cached_with(
+                root,
+                context,
+                ByValue::All,
+                Options {
+                    native_functions: true,
+                    ..Options::default()
+                },
+            ),
             class_of,
             function_of,
         }
@@ -3012,5 +3020,14 @@ switch ($status) {
         return -1;
 }"#;
         assert_rule(&SwitchToMatch::with_version(Version::new(7, 4)), source, source);
+    }
+
+    #[test]
+    fn reads_the_int_a_native_function_returns_into_the_subject() {
+        assert_rule(
+            &SwitchToMatch::new(),
+            "<?php\nfunction label()\n{\n    $random = rand(1, 3);\n    switch ($random) {\n        case 1:\n            $out = 'one';\n            break;\n        default:\n            $out = 'other';\n    }\n}",
+            "<?php\nfunction label()\n{\n    $random = rand(1, 3);\n    $out = match ($random) {\n        1 => 'one',\n        default => 'other',\n    };\n}",
+        );
     }
 }

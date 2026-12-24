@@ -5,10 +5,7 @@ rector-src/rules-tests/Php74/Rector/ArrayDimFetch/CurlyToSquareBracketArrayStrin
 rector-src/rules-tests/Php74/Rector/ArrayDimFetch/CurlyToSquareBracketArrayStringRector/Fixture/fixture.php.inc
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_arg_value.php.inc
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_attribute_value.php.inc
-rector-src/tests/Issues/ChangeSwitchTernary/Fixture/fixture.php.inc
-rector-src/tests/Issues/InfiniteLoop/FixtureDeadStmtUnusedVariable/fixture.php.inc
 rector-src/tests/Issues/InheritedConstructorFromOtherFile/Fixture/inherited_constructor_from_other_file.php.inc
-rector-src/tests/Issues/InlineTypedFromConstructorDefaultValue/Fixture/inlined_typed_property.php.inc
 rector-src/tests/Issues/Issue9388/Fixture/fixture.php.inc
 rector-src/tests/Issues/ReturnEmptyNodes/Fixture/empty_if_stmts.php.inc
 rector-src/tests/Issues/ScopeNotAvailable/FixtureForeachValue/fixture.php.inc

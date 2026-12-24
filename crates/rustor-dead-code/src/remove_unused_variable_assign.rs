@@ -1,8 +1,8 @@
 //! Drops a top-level `$var = expr;` statement of a function or method when no
 //! later statement reads the variable. A side-effect-free value goes with the
 //! statement when the variable is named nowhere else; a call to a built-in
-//! known to return no object stays as a bare statement. A call, `new` or
-//! ternary, or a value that writes, yields, throws or exits, stays as a bare
+//! known to return no object stays as a bare statement. A value holding a call
+//! or `new`, a ternary, or a value that writes, yields, throws or exits, stays as a bare
 //! statement too, provided the file declares nothing `#[\NoDiscard]`, no
 //! built-in marked so is called, and the file declares no `__destruct()` unless
 //! the assignment ends the body. A side-effect-free last write of a plain local
@@ -463,15 +463,7 @@ fn ends_body(statements: &[Node<'_>], index: usize) -> bool {
 /// no callee by a computed name.
 fn is_discardable_value(node: &Node<'_>) -> bool {
     let node = unwrap_casts(node);
-    if !matches!(
-        node,
-        Node::ExprMethodCall(_)
-            | Node::ExprNullsafeMethodCall(_)
-            | Node::ExprStaticCall(_)
-            | Node::ExprFunctionCall(_)
-            | Node::ExprNew(_)
-            | Node::ExprTernary(_)
-    ) {
+    if !matches!(node, Node::ExprTernary(_)) && !has_call(node) {
         return false;
     }
     let mut discardable = true;
@@ -1880,5 +1872,13 @@ final class ClosureWithAssign
     fn keeps_a_property_documented_as_an_object_with_a_destructor() {
         let source = "<?php\nclass SomeLock\n{\n    public function __destruct()\n    {\n    }\n}\n\nfinal class Runner\n{\n    /** @var SomeLock */\n    private $lock;\n\n    public function run()\n    {\n        $lock = $this->lock;\n\n        echo 'foobar';\n    }\n}";
         check_with_signatures("<?php", source, source);
+    }
+
+    #[test]
+    fn keeps_the_calls_inside_an_unused_value_as_a_bare_statement() {
+        check(
+            "<?php\nclass X\n{\n    public function f($object)\n    {\n        $var = $object->a() . $object->b();\n    }\n}",
+            "<?php\nclass X\n{\n    public function f($object)\n    {\n        $object->a() . $object->b();\n    }\n}",
+        );
     }
 }
