@@ -28,7 +28,7 @@ const CONFIGURABLE_RULES: &[(&str, &str, bool)] = &[
     (
         r"Rector\DowngradePhp80\Rector\Class_\DowngradeAttributeToAnnotationRector",
         "downgrade-attribute-to-annotation",
-        true,
+        false,
     ),
     (
         r"Rector\PHPUnit\AnnotationsToAttributes\Rector\Class_\AnnotationWithValueToAttributeRector",

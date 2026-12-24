@@ -1,4 +1,4 @@
-//! Downgrades PHP 8.0 attributes: a configured attribute becomes a docblock
+//! Downgrades PHP 8.0 attributes, with or without configuration: a configured attribute becomes a docblock
 //! annotation, a native one PHP 7 code still reads harmlessly as a comment
 //! (#[Attribute], #[ReturnTypeWillChange], #[AllowDynamicProperties],
 //! #[Override]) stays on a line of its own, and any other attribute is removed.
@@ -192,9 +192,6 @@ impl Rule for DowngradeAttributeToAnnotation {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        if self.tag_by_attribute.is_empty() {
-            return false;
-        }
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
@@ -421,6 +418,16 @@ mod tests {
         check(
             "<?php\n#[\\Attribute]final class SomeClass\n{\n    #[\\ReturnTypeWillChange]public function getValue()\n    {\n    }\n    #[\\Override]\n    public function run()\n    {\n    }\n}",
             "<?php\n#[\\Attribute]\nfinal class SomeClass\n{\n    #[\\ReturnTypeWillChange]\n    public function getValue()\n    {\n    }\n    #[\\Override]\n    public function run()\n    {\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn works_without_configuration() {
+        assert_rule_as(
+            &DowngradeAttributeToAnnotation::new(),
+            Version::new(8, 0),
+            "<?php\n#[\\Attribute]final class SomeClass\n{\n    #[Deprecated]\n    public function run()\n    {\n    }\n}",
+            "<?php\n#[\\Attribute]\nfinal class SomeClass\n{\n    public function run()\n    {\n    }\n}",
         );
     }
 

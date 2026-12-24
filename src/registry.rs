@@ -903,8 +903,7 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
     ]
 }
 
-/// The downgrade rules, which rewrite newer PHP for an older version. `downgrade-attribute-to-annotation` is left
-/// out, as it does nothing without configuration.
+/// The downgrade rules, which rewrite newer PHP for an older version.
 pub fn downgrade_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
     let registry = || data.registry();
     let signatures = || data.signatures();
@@ -936,6 +935,7 @@ pub fn downgrade_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             signatures(),
         )),
         Box::new(downgrade::downgrade_arrow_function_never_return_type::DowngradeArrowFunctionNeverReturnType),
+        Box::new(downgrade::downgrade_attribute_to_annotation::DowngradeAttributeToAnnotation::new()),
         Box::new(downgrade::downgrade_clamp::DowngradeClamp),
         Box::new(downgrade::downgrade_deprecated_attribute::DowngradeDeprecatedAttribute),
         Box::new(downgrade::downgrade_dereferenceable_operation::DowngradeDereferenceableOperation),
