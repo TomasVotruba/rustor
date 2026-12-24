@@ -17,9 +17,6 @@ rector-phpunit/tests/ComposerBased/Fixture/version_bound_method_renames.php.inc
 rector-phpunit/tests/Issues/PHPUnit10DataProvider/Fixture/some_test.php.inc
 rector-phpunit/tests/Issues/RectorOrder/Fixture/some_test.php.inc
 rector-src/rules-tests/Arguments/Rector/ClassMethod/ArgumentAdderRector/Fixture/keep_attribute_on_partial_param.php.inc
-rector-src/rules-tests/CodeQuality/Rector/Catch_/ThrowWithPreviousExceptionRector/Fixture/code_after_custom_param.php.inc
-rector-src/rules-tests/CodeQuality/Rector/Catch_/ThrowWithPreviousExceptionRector/Fixture/previous_after_optional_params.php.inc
-rector-src/rules-tests/CodeQuality/Rector/Catch_/ThrowWithPreviousExceptionRector/FixturePhp74/default_code.php.inc
 rector-src/rules-tests/CodingStyle/Rector/ArrowFunction/ArrowFunctionDelegatingCallToFirstClassCallableRector/Fixture/event_handler_named_call.php.inc
 rector-src/rules-tests/DeadCode/Rector/If_/RemoveAlwaysTrueIfConditionRector/Fixture/variable_not_changed_in_loop.php.inc
 rector-src/rules-tests/DeadCode/Rector/If_/RemoveDeadIfBlockRector/Fixture/skip_multi_elseif_with_binaryop.php.inc

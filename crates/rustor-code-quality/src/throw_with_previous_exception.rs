@@ -1,10 +1,8 @@
 //! Passes the caught exception on when a catch block throws a new one:
 //! `throw new RuntimeException('ups')` inside `catch (Throwable $e)` becomes
 //! `throw new RuntimeException('ups', previous: $e)`, or positional
-//! `('ups', $e->getCode(), $e)` below PHP 8.0 that has no named arguments.
-//! The caught code is not copied on 8.0+, as it belongs to another class. Only the native
-//! exceptions constructed as `($message, $code, $previous)` are touched, and
-//! the project classes extending one without a constructor of their own.
+//! `('ups', 0, $e)` below PHP 8.0 that has no named arguments.
+//! The constructor is read from the native exceptions and the project classes.
 //! A catch without a variable gets `$e`, numbered when the name is taken.
 
 use std::sync::Arc;
@@ -14,9 +12,10 @@ use php_parser::token::TokenId;
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolved_name;
 
-use rustor_base::classsignature::Collector;
+use rustor_base::classsignature::{Collector, LiteralKind};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::downgrade::{counted_name, safe_scope, variable as new_variable, variable_names};
+use rustor_base::rule::internal::enumclass::int_literal;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{self, inspect_mut, set_leading_trivia};
 use rustor_base::rule::internal::tokens::{self, Trivia};
@@ -74,21 +73,63 @@ impl ThrowWithPreviousException {
         }
     }
 
-    /// Named arguments let previous be passed without copying the caught code.
-    fn uses_named_previous(&self) -> bool {
+    /// Whether named arguments can be written.
+    fn has_named_arguments(&self) -> bool {
         self.php_version
             .is_none_or(|version| !version.less(&Version::new(8, 0)))
     }
 
-    fn is_native_constructed(&self, class: &Node<'_>) -> bool {
+    /// The constructor parameters of the thrown class, none when its constructor is not known.
+    fn constructor_parameters(&self, class: &Node<'_>) -> Option<Vec<ConstructorParameter>> {
         if is_native_exception(class) {
-            return true;
+            return Some(native_parameters());
         }
-        let (Some(collector), Some(name)) = (self.collector.as_deref(), resolved_name(class)) else {
-            return false;
-        };
-        collector.inherits_native_constructor(name, &NATIVE_EXCEPTIONS)
+        let collector = self.collector.as_deref()?;
+        let name = resolved_name(class)?;
+        if let Some(constructor) = collector.method(name, "__construct") {
+            let parameters = constructor.params.iter().map(|parameter| ConstructorParameter {
+                name: parameter.name.trim_start_matches('$').to_string(),
+                is_throwable: is_throwable_type(collector, &parameter.r#type.text),
+                default_int: (parameter.has_default && parameter.default.kind == LiteralKind::Int)
+                    .then(|| parameter.default.value.clone()),
+            });
+            return Some(parameters.collect());
+        }
+        collector
+            .inherits_native_constructor(name, &NATIVE_EXCEPTIONS)
+            .then(native_parameters)
     }
+}
+
+/// What the rule reads of a constructor parameter.
+struct ConstructorParameter {
+    name: String,
+    is_throwable: bool,
+    default_int: Option<String>,
+}
+
+/// `($message = "", $code = 0, $previous = null)`
+fn native_parameters() -> Vec<ConstructorParameter> {
+    let parameter = |name: &str, is_throwable, default_int: Option<&str>| ConstructorParameter {
+        name: name.to_string(),
+        is_throwable,
+        default_int: default_int.map(str::to_string),
+    };
+    vec![
+        parameter("message", false, None),
+        parameter("code", false, Some("0")),
+        parameter("previous", true, None),
+    ]
+}
+
+/// Whether the declared type, lowercased, is one throwable class, nullable or not.
+fn is_throwable_type(collector: &Collector, type_text: &str) -> bool {
+    let name = type_text.strip_prefix('?').unwrap_or(type_text);
+    let name = name
+        .strip_suffix("|null")
+        .or_else(|| name.strip_prefix("null|"))
+        .unwrap_or(name);
+    !name.is_empty() && !name.contains(['|', '&', '(']) && collector.is_subtype_of(name, "Throwable")
 }
 
 impl Rule for ThrowWithPreviousException {
@@ -160,12 +201,10 @@ impl ThrowWithPreviousException {
                     Node::ExprThrow(throw) => throw.expr.as_mut(),
                     _ => None,
                 };
-                if let Some(Node::ExprNew(new)) = new {
-                    changed |= new
-                        .class
-                        .as_ref()
-                        .is_some_and(|class| self.is_native_constructed(class))
-                        && refactor_throw(arena, new, caught, name, self.uses_named_previous());
+                if let Some(Node::ExprNew(new)) = new
+                    && let Some(parameters) = new.class.as_ref().and_then(|class| self.constructor_parameters(class))
+                {
+                    changed |= refactor_throw(arena, new, caught, name, &parameters, self.has_named_arguments());
                 }
                 true
             });
@@ -179,13 +218,17 @@ fn refactor_throw<'a>(
     new: &mut ExprNew<'a>,
     caught: &Node<'a>,
     caught_name: &str,
-    named_previous: bool,
+    parameters: &[ConstructorParameter],
+    named_arguments: bool,
 ) -> bool {
     let argument_count = new.args.as_ref().map_or(0, |args| args.len());
     let separator_count = new.separator_tkns.as_ref().map_or(0, |separators| separators.len());
     if separator_count >= argument_count && argument_count > 0 {
         return false;
     }
+    let Some(exception_position) = parameters.iter().position(|parameter| parameter.is_throwable) else {
+        return false;
+    };
     let arguments = new.args.get_or_insert_with(|| ArenaVec::new_in(arena));
     for argument in arguments.iter() {
         let Node::Argument(argument) = argument else {
@@ -195,13 +238,31 @@ fn refactor_throw<'a>(
             return false;
         }
     }
-    // the exception is already passed
-    if arguments.len() > 2 {
+    // the exception is already passed, or would take the place of the message
+    if arguments.len() > exception_position || exception_position == 0 {
         return false;
     }
 
+    let has_parameter = |name: &str| parameters.iter().any(|parameter| parameter.name == name);
     let use_named = matches!(arguments.first(), Some(Node::Argument(first)) if first.name.is_some());
-    if arguments.len() < 2 && has_named_argument(arguments, "code") {
+    if arguments.len() < 2 && (!has_parameter("code") || has_named_argument(arguments, "code")) {
+        return false;
+    }
+    let named_previous = |arguments: &[Node<'_>]| {
+        named_arguments && has_parameter("previous") && !has_named_argument(arguments, "previous")
+    };
+
+    // the caught code can be a string, e.g. from PDOException, so the default one is used
+    let mut default_code = None;
+    if arguments.len() < 2 && !named_previous(arguments) {
+        let Some(code) = default_code_of(parameters) else {
+            return false;
+        };
+        default_code = Some(code);
+    }
+
+    // a positional previous would have to fill the optional parameters before it
+    if exception_position > arguments.len().max(2) && !named_arguments {
         return false;
     }
 
@@ -229,20 +290,19 @@ fn refactor_throw<'a>(
         changed = true;
     }
 
-    if arguments.len() < 2 && named_previous && !has_named_argument(arguments, "previous") {
-        // the caught code belongs to another exception class, keep the new one's own code
-        arguments.push(new_argument(arena, variable(arena, caught, true), "previous", true));
-        finish(arena, new);
-        return true;
-    }
-
     if arguments.len() < 2 {
-        arguments.push(new_argument(
-            arena,
-            method_call(arena, caught, "getCode", true),
-            "code",
-            use_named,
-        ));
+        // the caught code belongs to another exception class, keep the new one's own code
+        if named_previous(arguments) {
+            arguments.push(new_argument(arena, variable(arena, caught, true), "previous", true));
+            finish(arena, new);
+            return true;
+        }
+        let Some(code) = default_code else {
+            return false;
+        };
+        let mut code = int_literal(arena, code);
+        set_leading_trivia(arena, &mut code, tokens::whitespace(arena, " "));
+        arguments.push(new_argument(arena, code, "code", use_named));
         changed = true;
     }
 
@@ -253,19 +313,24 @@ fn refactor_throw<'a>(
         if !changed {
             return false;
         }
-    } else if !has_named_argument(arguments, "previous") {
-        arguments.push(new_argument(
-            arena,
-            variable(arena, caught, true),
-            "previous",
-            use_named,
-        ));
+    } else if has_parameter("previous") && !has_named_argument(arguments, "previous") {
+        let named = use_named || exception_position > arguments.len();
+        arguments.push(new_argument(arena, variable(arena, caught, true), "previous", named));
     } else if !changed {
         return false;
     }
 
     finish(arena, new);
     true
+}
+
+/// The integer default of a `$code` filled positionally right after the message.
+fn default_code_of(parameters: &[ConstructorParameter]) -> Option<&str> {
+    let position = parameters.iter().position(|parameter| parameter.name == "code")?;
+    if position != 1 {
+        return None;
+    }
+    parameters[position].default_int.as_deref()
 }
 
 /// Adds the missing commas and joins the arguments on one line.
@@ -435,7 +500,7 @@ mod tests {
     fn adds_code_and_previous_below_php_80() {
         assert_php74(
             "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\RuntimeException('ups');\n}",
-            "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\RuntimeException('ups', $throwable->getCode(), $throwable);\n}",
+            "<?php\ntry {\n} catch (\\Throwable $throwable) {\n    throw new \\RuntimeException('ups', 0, $throwable);\n}",
         );
     }
 
@@ -594,6 +659,50 @@ try {
     throw new CustomException('ups');
     throw new UnknownException('ups');
 }"#,
+        );
+    }
+
+    #[test]
+    fn reads_the_constructor_of_a_project_exception() {
+        let declarations = r#"<?php
+class PidException extends Exception
+{
+    public function __construct(string $message = '', mixed $pid = null, int $code = 0, ?Throwable $previous = null)
+    {
+    }
+}
+class NoPreviousException extends Exception
+{
+    public function __construct(string $message = '', int $code = 0, array $headers = [])
+    {
+    }
+}"#;
+        let source = r#"<?php
+try {
+} catch (Throwable $e) {
+    throw new PidException('ups', $pid);
+    throw new PidException('ups', $pid, 1, $other);
+    throw new NoPreviousException('ups');
+}"#;
+        let mut collector = Collector::new();
+        with_root(declarations, |_, root| collector.collect(root));
+        let collector = Arc::new(collector);
+        assert_rule(
+            &ThrowWithPreviousException::with_collector(None, collector.clone()),
+            source,
+            r#"<?php
+try {
+} catch (Throwable $e) {
+    throw new PidException('ups', $pid, previous: $e);
+    throw new PidException('ups', $pid, 1, $other);
+    throw new NoPreviousException('ups');
+}"#,
+        );
+        // a positional previous would have to fill $code first
+        assert_rule(
+            &ThrowWithPreviousException::with_collector(Some(Version::new(7, 4)), collector),
+            source,
+            source,
         );
     }
 }
