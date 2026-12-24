@@ -16,6 +16,7 @@ use php_parser::token::Token;
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::{Collector, Method};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::positional_arguments;
@@ -25,7 +26,7 @@ use rustor_base::rule::internal::nativetype::{Kind, Options, Resolver, non_empty
 use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk::{self, comment_text, leading_token, set_leading_trivia, token_comments};
-use rustor_base::rule::internal::phpunit::by_value_assert_calls;
+use rustor_base::rule::internal::phpunit::TestClasses;
 use rustor_base::rule::internal::precedence;
 use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::truthycall::truthy_repeated_calls;
@@ -36,6 +37,7 @@ use rustor_base::rule::internal::types::Types;
 pub struct RemoveRecasting {
     php_version: Option<Version>,
     signatures: Option<Arc<Collector>>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl RemoveRecasting {
@@ -56,13 +58,21 @@ impl RemoveRecasting {
         RemoveRecasting {
             php_version,
             signatures: Some(signatures),
+            class_registry: None,
         }
+    }
+
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 
     /// The casts, by address, whose operand provably has the cast's type.
     fn redundant_casts(&self, root: &Node<'_>, context: &FileContext<'_>) -> HashSet<usize> {
         // a variable passed to a PHPUnit assert or to a method taking every argument by value keeps its type
-        let by_value_asserts = by_value_assert_calls(root);
+        let by_value_asserts =
+            TestClasses::with_class_registry(root, self.class_registry.as_deref()).by_value_assert_calls(root);
         let by_value_calls = self.by_value_member_calls(root, context);
         // php 8.0 changed the return type of some native functions, e.g. substr() returned false before
         let before_php80 = self

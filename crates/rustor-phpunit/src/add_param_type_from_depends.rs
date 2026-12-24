@@ -8,11 +8,13 @@
 //! and a method an ancestor declares or a subclass may redeclare.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClassMethod};
 use php_parser::visitor::classresolver::Registry;
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classresolver;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::{inherits_method, may_be_overridden};
 use rustor_base::rule::internal::docblock::{doc_comment, method_leading_token, parse_tag_line};
@@ -22,7 +24,7 @@ use rustor_base::rule::internal::methodreturn::type_text;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::phpstring::decode;
-use rustor_base::rule::internal::phpunit::extends_test_case;
+use rustor_base::rule::internal::phpunit::TestClasses;
 
 const ATTRIBUTE_PREFIX: &str = "PHPUnit\\Framework\\Attributes\\";
 
@@ -30,7 +32,18 @@ const ATTRIBUTE_PREFIX: &str = "PHPUnit\\Framework\\Attributes\\";
 const PROVIDER_MARKERS: [&str; 4] = ["dataprovider", "testwith", "dataproviderexternal", "testwithjson"];
 
 /// Types the depending parameters.
-pub struct AddParamTypeFromDepends;
+#[derive(Default)]
+pub struct AddParamTypeFromDepends {
+    class_registry: Option<Arc<classresolver::Registry>>,
+}
+
+impl AddParamTypeFromDepends {
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<classresolver::Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for AddParamTypeFromDepends {
     fn name(&self) -> &'static str {
@@ -42,7 +55,8 @@ impl Rule for AddParamTypeFromDepends {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let types = parameter_types(root);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let types = parameter_types(root, &test_classes);
         if types.is_empty() {
             return false;
         }
@@ -67,7 +81,7 @@ impl Rule for AddParamTypeFromDepends {
 /// The type for the parameter of each depending method, known by the
 /// method's address, decided before any edit since the registry reads the
 /// whole tree.
-fn parameter_types(root: &Node<'_>) -> HashMap<usize, String> {
+fn parameter_types(root: &Node<'_>, test_classes: &TestClasses) -> HashMap<usize, String> {
     let mut registry = Registry::new();
     registry.collect_with_resolved_names(root);
     let mut types = HashMap::new();
@@ -75,7 +89,7 @@ fn parameter_types(root: &Node<'_>) -> HashMap<usize, String> {
         let Node::StmtClass(class) = node else {
             return true;
         };
-        if !extends_test_case(class) {
+        if !test_classes.is_test_case(class) {
             return false;
         }
         for statement in class.stmts.iter().flatten() {
@@ -222,7 +236,7 @@ final class SomeFileTest extends TestCase
     }
 }";
         assert_rule(
-            &AddParamTypeFromDepends,
+            &AddParamTypeFromDepends::default(),
             source,
             r"<?php
 
@@ -270,7 +284,7 @@ final class DependsWithBrackets extends TestCase
     }
 }";
         assert_rule(
-            &AddParamTypeFromDepends,
+            &AddParamTypeFromDepends::default(),
             source,
             r"<?php
 
@@ -317,7 +331,7 @@ final class SomeFileTest extends TestCase
     }
 }";
         assert_rule(
-            &AddParamTypeFromDepends,
+            &AddParamTypeFromDepends::default(),
             source,
             r"<?php
 
@@ -363,7 +377,7 @@ final class SkipKnownParam extends TestCase
     {
     }
 }";
-        assert_rule(&AddParamTypeFromDepends, source, source);
+        assert_rule(&AddParamTypeFromDepends::default(), source, source);
     }
 
     #[test]
@@ -385,7 +399,7 @@ final class SkipNoDepends extends TestCase
     {
     }
 }";
-        assert_rule(&AddParamTypeFromDepends, source, source);
+        assert_rule(&AddParamTypeFromDepends::default(), source, source);
     }
 
     #[test]
@@ -409,7 +423,7 @@ final class SkipDataProviderTest extends TestCase
     {
     }
 }";
-        assert_rule(&AddParamTypeFromDepends, source, source);
+        assert_rule(&AddParamTypeFromDepends::default(), source, source);
     }
 
     #[test]
@@ -432,7 +446,7 @@ final class SkipVoidTest extends TestCase
     {
     }
 }";
-        assert_rule(&AddParamTypeFromDepends, source, source);
+        assert_rule(&AddParamTypeFromDepends::default(), source, source);
     }
 
     #[test]
@@ -462,6 +476,6 @@ final class ChildTest extends SkipOpenTest
     {
     }
 }";
-        assert_rule(&AddParamTypeFromDepends, source, source);
+        assert_rule(&AddParamTypeFromDepends::default(), source, source);
     }
 }

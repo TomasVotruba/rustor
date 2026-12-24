@@ -1,15 +1,16 @@
 //! Moves the delta, canonicalize and ignore-case flags of assertEquals() and
 //! assertNotEquals(), deprecated in PHPUnit 8, onto the dedicated assertions.
 
+use std::sync::Arc;
+
 use php_parser::ast::Node;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::{is_constant, plain_string};
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::phpunit::{
-    call_name, call_of, call_positional_arguments, rename_call, test_case_calls,
-};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_name, call_of, call_positional_arguments, rename_call};
 
 const MESSAGE_INDEX: usize = 2;
 const DELTA_INDEX: usize = 3;
@@ -20,7 +21,18 @@ const FLAGS: [(usize, &str); 2] = [(5, "Canonicalizing"), (6, "IgnoringCase")];
 /// canonicalize and ignore-case flags to their own assertions; default flags
 /// and the max depth just go. A call setting more than one flag, or a flag
 /// that is not a literal bool, is left alone.
-pub struct AssertEqualsParameterToSpecificMethodsType;
+#[derive(Default)]
+pub struct AssertEqualsParameterToSpecificMethodsType {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AssertEqualsParameterToSpecificMethodsType {
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for AssertEqualsParameterToSpecificMethodsType {
     fn name(&self) -> &'static str {
@@ -28,7 +40,7 @@ impl Rule for AssertEqualsParameterToSpecificMethodsType {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let calls = test_case_calls(root);
+        let calls = TestClasses::with_class_registry(root, self.class_registry.as_deref()).calls(root);
         if calls.is_empty() {
             return false;
         }
@@ -134,12 +146,14 @@ mod tests {
     use super::AssertEqualsParameterToSpecificMethodsType;
     use rustor_base::testing::assert_rule;
 
-    const RULE: AssertEqualsParameterToSpecificMethodsType = AssertEqualsParameterToSpecificMethodsType;
+    fn rule() -> AssertEqualsParameterToSpecificMethodsType {
+        AssertEqualsParameterToSpecificMethodsType::default()
+    }
 
     #[test]
     fn moves_a_delta_onto_assertequalswithdelta() {
         assert_rule(
-            &RULE,
+            &rule(),
             r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -166,7 +180,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn drops_default_flags_and_the_max_depth() {
         assert_rule(
-            &RULE,
+            &rule(),
             r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -191,7 +205,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn moves_canonicalize_and_ignore_case_onto_their_assertions() {
         assert_rule(
-            &RULE,
+            &rule(),
             r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -216,7 +230,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn leaves_combined_or_unreadable_flags_untouched() {
         assert_rule(
-            &RULE,
+            &rule(),
             r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -243,7 +257,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn leaves_a_plain_call_untouched() {
         assert_rule(
-            &RULE,
+            &rule(),
             r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {

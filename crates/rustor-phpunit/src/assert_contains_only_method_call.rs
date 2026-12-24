@@ -1,13 +1,16 @@
 //! Replaces PHPUnit's assertContainsOnly() with the type-specific
 //! assertContainsOnly*() methods PHPUnit 11.5 added.
 
+use std::sync::Arc;
+
 use php_parser::ast::{Arena, Node};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg;
 use rustor_base::rule::internal::classscope::{self, Kind};
 use rustor_base::rule::internal::phpunit::{
-    argument, argument_mut, call_name, call_of, constant_name, extends_test_case, is_test_case_call, rename_call,
+    TestClasses, argument, argument_mut, call_name, call_of, constant_name, is_test_case_call, rename_call,
     wrap_arguments,
 };
 
@@ -33,7 +36,18 @@ const TYPE_TO_METHOD: [(&str, &str); 17] = [
 
 /// Turns `assertContainsOnly('string', $items)` into
 /// `assertContainsOnlyString($items)`.
-pub struct AssertContainsOnlyMethodCall;
+#[derive(Default)]
+pub struct AssertContainsOnlyMethodCall {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AssertContainsOnlyMethodCall {
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for AssertContainsOnlyMethodCall {
     fn name(&self) -> &'static str {
@@ -42,7 +56,8 @@ impl Rule for AssertContainsOnlyMethodCall {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
-        classscope::walk_mut(root, &|class| extends_test_case(class), &mut |node, scope| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        classscope::walk_mut(root, &|class| test_classes.is_test_case(class), &mut |node, scope| {
             let in_test_case = scope.kind == Kind::Class && scope.class == Some(true);
             if matches!(node, Node::ExprMethodCall(_) | Node::ExprStaticCall(_))
                 && is_test_case_call(node, in_test_case)
@@ -151,7 +166,11 @@ final class SomeTest extends TestCase
             ),
         ];
         for (source, expected) in cases {
-            assert_rule(&AssertContainsOnlyMethodCall, &test_case(source), &test_case(expected));
+            assert_rule(
+                &AssertContainsOnlyMethodCall::default(),
+                &test_case(source),
+                &test_case(expected),
+            );
         }
     }
 
@@ -164,9 +183,9 @@ final class SomeTest extends TestCase
         ];
         for body in bodies {
             let source = test_case(body);
-            assert_rule(&AssertContainsOnlyMethodCall, &source, &source);
+            assert_rule(&AssertContainsOnlyMethodCall::default(), &source, &source);
         }
         let source = r"<?php final class Service { public function run(): void { $this->assertContainsOnly('string', ['a']); } }";
-        assert_rule(&AssertContainsOnlyMethodCall, source, source);
+        assert_rule(&AssertContainsOnlyMethodCall::default(), source, source);
     }
 }

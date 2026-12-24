@@ -5,10 +5,12 @@
 //! under distinct keys that are valid property names.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprPropertyFetch, IntoNode, Node};
 use php_parser::token::TokenId;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::identifier;
 use rustor_base::rule::internal::nodeutil::node_id;
@@ -16,14 +18,25 @@ use rustor_base::rule::internal::nodewalk::{
     clone, comment_text, expression_statements, leading_token, rewrite_statements, token_comments,
 };
 use rustor_base::rule::internal::phpunit::{
-    call_name, call_positional_arguments, extends_test_case, is_test_case_call, new_this_call,
+    TestClasses, call_name, call_positional_arguments, is_test_case_call, new_this_call,
 };
 use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::{literalvalue, tokens};
 
 /// Splits an assert on an object cast to array into one assert per property.
-pub struct AssertArrayCastedObjectToAssertSame;
+#[derive(Default)]
+pub struct AssertArrayCastedObjectToAssertSame {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AssertArrayCastedObjectToAssertSame {
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for AssertArrayCastedObjectToAssertSame {
     fn name(&self) -> &'static str {
@@ -40,6 +53,7 @@ impl Rule for AssertArrayCastedObjectToAssertSame {
         {
             let tree: &Node<'a> = root;
             let resolver = context.file_object_types(tree);
+            let test_classes = TestClasses::with_class_registry(tree, self.class_registry.as_deref());
             scope::walk(tree, &mut |node, scope| {
                 let Node::StmtExpression(statement) = node else {
                     return;
@@ -47,7 +61,8 @@ impl Rule for AssertArrayCastedObjectToAssertSame {
                 let Some(call @ Node::ExprMethodCall(_)) = &statement.expr else {
                     return;
                 };
-                let in_test_case = matches!(scope.class_like, Some(Node::StmtClass(class)) if extends_test_case(class));
+                let in_test_case =
+                    matches!(scope.class_like, Some(Node::StmtClass(class)) if test_classes.is_test_case(class));
                 if !is_test_case_call(call, in_test_case)
                     || !call_name(call).is_some_and(|name| name.eq_ignore_ascii_case("assertSame"))
                 {
@@ -156,7 +171,7 @@ mod tests {
     use rustor_base::testing::assert_rule;
 
     fn check(source: &str, expected: &str) {
-        assert_rule(&AssertArrayCastedObjectToAssertSame, source, expected);
+        assert_rule(&AssertArrayCastedObjectToAssertSame::default(), source, expected);
     }
 
     #[test]

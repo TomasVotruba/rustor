@@ -15,6 +15,7 @@ use php_parser::ast::{Node, StmtClassMethod};
 use php_parser::visitor::classresolver::Registry;
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classresolver;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::may_be_overridden;
@@ -27,7 +28,7 @@ use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nativetype::{self, Kind};
 use rustor_base::rule::internal::nodeutil::{has_attribute, has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::phpunit::extends_test_case;
+use rustor_base::rule::internal::phpunit::TestClasses;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 const TEST_ATTRIBUTE: &str = "PHPUnit\\Framework\\Attributes\\Test";
@@ -42,6 +43,7 @@ const UNDECLARABLE_TYPES: [&str; 5] = ["void", "never", "null", "self", "static"
 #[derive(Default)]
 pub struct AddReturnTypeToDepended {
     signatures: Option<Arc<Collector>>,
+    class_registry: Option<Arc<classresolver::Registry>>,
 }
 
 impl AddReturnTypeToDepended {
@@ -53,7 +55,14 @@ impl AddReturnTypeToDepended {
     pub fn with_signatures(signatures: Arc<Collector>) -> Self {
         Self {
             signatures: Some(signatures),
+            class_registry: None,
         }
+    }
+
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<classresolver::Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 }
 
@@ -67,7 +76,8 @@ impl Rule for AddReturnTypeToDepended {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let types = return_types(root, context, self.signatures.as_deref());
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let types = return_types(root, context, self.signatures.as_deref(), &test_classes);
         if types.is_empty() {
             return false;
         }
@@ -92,6 +102,7 @@ fn return_types<'a>(
     root: &Node<'a>,
     context: &FileContext<'a>,
     signatures: Option<&Collector>,
+    test_classes: &TestClasses,
 ) -> HashMap<usize, String> {
     let mut registry = Registry::new();
     registry.collect_with_resolved_names(root);
@@ -101,7 +112,7 @@ fn return_types<'a>(
         let Node::StmtClass(class) = node else {
             return true;
         };
-        if !extends_test_case(class) {
+        if !test_classes.is_test_case(class) {
             return false;
         }
         for statement in class.stmts.iter().flatten() {
@@ -472,7 +483,25 @@ final class ChildTest extends SkipOpenTest
         return 1;
     }
 }",
-            r"",
+            r"<?php
+
+use PHPUnit\Framework\TestCase;
+
+class SkipOpenTest extends TestCase
+{
+    public function test()
+    {
+        return new \stdClass();
+    }
+}
+
+final class ChildTest extends SkipOpenTest
+{
+    public function test(): int
+    {
+        return 1;
+    }
+}",
         );
     }
 

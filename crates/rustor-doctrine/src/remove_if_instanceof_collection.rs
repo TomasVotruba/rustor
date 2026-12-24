@@ -13,7 +13,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtIf};
-use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
@@ -30,7 +29,6 @@ use rustor_base::rule::internal::precedence;
 use rustor_base::rule::internal::scope::{self, Scope};
 
 const BEHAT_CONTEXT_CLASS: &str = "Behat\\Behat\\Context\\Context";
-const TEST_CASE_CLASS: &str = "PHPUnit\\Framework\\TestCase";
 
 /// What an `if` turns into.
 #[derive(Clone, Copy)]
@@ -80,17 +78,13 @@ impl Rule for RemoveIfInstanceofCollection {
             if !types.names_collection_class(tree) {
                 return false;
             }
-            let test_classes = TestClasses::new(tree, None);
+            let test_classes = TestClasses::with_class_registry(tree, self.class_registry.as_deref());
             scope::walk(tree, &mut |node, scope| {
-                if let Some(Node::StmtClass(class)) = scope.class_like {
-                    let is_test_case = test_classes.is_test_case(class)
-                        || self.class_registry.as_deref().is_some_and(|registry| {
-                            attributes_resolved_name(&class.attributes)
-                                .is_some_and(|name| registry.is_subtype_of(name, TEST_CASE_CLASS))
-                        });
-                    if is_test_case || types.resolver().is_subtype(&scope.class_name, BEHAT_CONTEXT_CLASS) {
-                        return;
-                    }
+                if let Some(Node::StmtClass(class)) = scope.class_like
+                    && (test_classes.is_test_case(class)
+                        || types.resolver().is_subtype(&scope.class_name, BEHAT_CONTEXT_CLASS))
+                {
+                    return;
                 }
                 if let Node::StmtIf(if_node) = node {
                     if let Some(change) = decide_if(if_node, &types, scope) {

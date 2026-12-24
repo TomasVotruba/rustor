@@ -8,11 +8,13 @@
 //! or exposes any other way are declined.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass, StmtClassMethod};
 use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::for_each_child;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::docblock::{
@@ -21,7 +23,7 @@ use rustor_base::rule::internal::docblock::{
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::phpstring::decode;
-use rustor_base::rule::internal::phpunit::{MOCK_OBJECT_CLASS, extends_test_case};
+use rustor_base::rule::internal::phpunit::{MOCK_OBJECT_CLASS, TestClasses};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 /// The classes one call passes per argument position, empty where the
@@ -29,7 +31,18 @@ use rustor_base::rule::internal::variablescope::has_hidden_access;
 type CallSite = std::vec::Vec<String>;
 
 /// Adds the intersection @param tags.
-pub struct AddIntersectionParamToMockObjectParam;
+#[derive(Default)]
+pub struct AddIntersectionParamToMockObjectParam {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AddIntersectionParamToMockObjectParam {
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for AddIntersectionParamToMockObjectParam {
     fn name(&self) -> &'static str {
@@ -37,13 +50,14 @@ impl Rule for AddIntersectionParamToMockObjectParam {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if !extends_test_case(class) {
+            if !test_classes.is_test_case(class) {
                 return false;
             }
             let documented = class_tags(class);
@@ -842,7 +856,7 @@ final class SkipCallableTest extends TestCase
             ),
         ];
         for (source, expected) in cases {
-            assert_rule(&AddIntersectionParamToMockObjectParam, source, expected);
+            assert_rule(&AddIntersectionParamToMockObjectParam::default(), source, expected);
         }
     }
 }

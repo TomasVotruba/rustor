@@ -2,14 +2,17 @@
 //! comparison, `assertSame($b, $a)`, so a failure reports both values.
 //! assertFalse() takes the negated assert.
 
+use std::sync::Arc;
+
 use php_parser::ast::{Arena, Argument, IntoNode, Node};
 use php_parser::token::Token;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::literalvalue;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{comment_text, leading_token, set_leading_trivia, token_comments};
-use rustor_base::rule::internal::phpunit::{call_of, call_positional_arguments, inspect_assert_calls, rename_call};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_of, call_positional_arguments, rename_call};
 use rustor_base::rule::internal::tokens;
 
 /// The assert pair one comparison operator maps to.
@@ -21,7 +24,18 @@ struct Comparison {
 }
 
 /// Replaces assertTrue()/assertFalse() of a comparison with the specific assert.
-pub struct AssertComparisonToSpecificMethod;
+#[derive(Default)]
+pub struct AssertComparisonToSpecificMethod {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AssertComparisonToSpecificMethod {
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for AssertComparisonToSpecificMethod {
     fn name(&self) -> &'static str {
@@ -29,8 +43,9 @@ impl Rule for AssertComparisonToSpecificMethod {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut changed = false;
-        inspect_assert_calls(context.arena, root, &mut |call| {
+        test_classes.inspect_assert_calls(context.arena, root, &mut |call| {
             let is_true = call.is_name(&["assertTrue"]);
             if is_true || call.is_name(&["assertFalse"]) {
                 changed |= refactor(context.arena, call.node, is_true);
@@ -192,11 +207,13 @@ fn is_constant(expr: &Node<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::AssertComparisonToSpecificMethod;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::testing::{assert_rule, registry};
 
     fn check(source: &str, expected: &str) {
-        assert_rule(&AssertComparisonToSpecificMethod, source, expected);
+        assert_rule(&AssertComparisonToSpecificMethod::default(), source, expected);
     }
 
     #[test]
@@ -224,6 +241,19 @@ mod tests {
     #[test]
     fn keeps_a_call_outside_a_test_case() {
         let source = "<?php\nfinal class Checker\n{\n    public function some($param)\n    {\n        $this->assertTrue($param === 1);\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn applies_to_test_case_of_project_base_class() {
+        let base = "<?php\nabstract class Base_Test extends \\PHPUnit\\Framework\\TestCase {}";
+        let source = "<?php\nfinal class FooTest extends Base_Test\n{\n    public function test()\n    {\n        $this->assertTrue($actual === $expected);\n    }\n}";
+        let rule = AssertComparisonToSpecificMethod::default().with_class_registry(Arc::new(registry(&[base, source])));
+        assert_rule(
+            &rule,
+            source,
+            "<?php\nfinal class FooTest extends Base_Test\n{\n    public function test()\n    {\n        $this->assertSame($expected, $actual);\n    }\n}",
+        );
         check(source, source);
     }
 }

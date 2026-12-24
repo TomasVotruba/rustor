@@ -1,21 +1,35 @@
 //! Turns a static `Assert::assert*()` call in a test case method into
 //! `$this->assert*()`, the form the rest of the test uses.
 
+use std::sync::Arc;
+
 use php_parser::ast::{Arena, ExprMethodCall, ExprStaticCall, ExprVariable, IntoNode, Node};
 use php_parser::token::TokenId;
 use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk_mut::for_each_child_mut;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
-use rustor_base::rule::internal::phpunit::extends_test_case;
+use rustor_base::rule::internal::phpunit::TestClasses;
 use rustor_base::rule::internal::tokens;
 
 const ASSERT_CLASS: &str = "PHPUnit\\Framework\\Assert";
 
 /// Rewrites Assert::assert*() calls to $this->assert*() in test cases.
-pub struct AssertClassToThisAssert;
+#[derive(Default)]
+pub struct AssertClassToThisAssert {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AssertClassToThisAssert {
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for AssertClassToThisAssert {
     fn name(&self) -> &'static str {
@@ -23,13 +37,14 @@ impl Rule for AssertClassToThisAssert {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if !extends_test_case(class) {
+            if !test_classes.is_test_case(class) {
                 return true;
             }
             for statement in class.stmts.iter_mut().flatten() {
@@ -121,7 +136,7 @@ mod tests {
     #[test]
     fn rewrites_a_static_assert_call_to_this() {
         assert_rule(
-            &AssertClassToThisAssert,
+            &AssertClassToThisAssert::default(),
             r"<?php
 use PHPUnit\Framework\Assert;
 use PHPUnit\Framework\TestCase;
@@ -172,7 +187,7 @@ final class SkipTest extends TestCase
         };
     }
 }";
-        assert_rule(&AssertClassToThisAssert, source, source);
+        assert_rule(&AssertClassToThisAssert::default(), source, source);
     }
 
     #[test]
@@ -187,7 +202,7 @@ final class SkipStaticMethod extends TestCase
         Assert::assertSame(1, 1);
     }
 }";
-        assert_rule(&AssertClassToThisAssert, source, source);
+        assert_rule(&AssertClassToThisAssert::default(), source, source);
     }
 
     #[test]
@@ -210,6 +225,6 @@ final class SkipNonTestClass
         Assert::assertSame(1, 1);
     }
 }";
-        assert_rule(&AssertClassToThisAssert, source, source);
+        assert_rule(&AssertClassToThisAssert::default(), source, source);
     }
 }

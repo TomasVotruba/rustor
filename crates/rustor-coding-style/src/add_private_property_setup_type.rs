@@ -27,7 +27,7 @@ use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::methodreturn::file_registry;
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, name_text, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::phpunit::extends_test_case;
+use rustor_base::rule::internal::phpunit::TestClasses;
 use rustor_base::rule::internal::propertyinit::has_modifier;
 use rustor_base::rule::internal::propertywrite;
 use rustor_base::rule::internal::setupvartype::add_property_type;
@@ -111,11 +111,12 @@ impl Rule for AddPrivatePropertySetupType {
                 &file_wide
             }
         };
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let arena = context.arena;
         let mock_object = self.mock_object;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
-            if matches!(node, Node::StmtClass(class) if class.name.is_some() && extends_test_case(class)) {
+            if matches!(node, Node::StmtClass(class) if class.name.is_some() && test_classes.is_test_case(class)) {
                 if mock_object {
                     changed |= type_mock_properties(arena, node);
                 } else {
