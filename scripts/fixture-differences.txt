@@ -198,8 +198,6 @@ rector-symfony/rules-tests/Symfony73/Rector/Class_/InvokableCommandInputAttribut
 rector-symfony/rules-tests/Symfony80/Rector/MethodCall/ApplicationAddToAddCommandRector/Fixture/add_call_on_framework_bundle_application.php.inc
 rector-symfony/rules-tests/Symfony80/Rector/New_/AddRequireTldToUrlConstraintRector/Fixture/attribute_url.php.inc
 rector-symfony/rules-tests/Symfony80/Rector/New_/AddRequireTldToUrlConstraintRector/Fixture/new_url.php.inc
-rector-symfony/rules-tests/Symfony80/Rector/New_/RemoveRememberMeDetailsUserFqcnArgumentRector/Fixture/subclass_with_migrated_constructor.php.inc
-rector-symfony/rules-tests/Symfony80/Rector/New_/RemoveRememberMeDetailsUserFqcnArgumentRector/Fixture/subclass_with_old_constructor.php.inc
 rector-symfony/rules-tests/Symfony82/Rector/Class_/NarrowEventDispatcherAutowiringTypeRector/Fixture/constructor_param.php.inc
 rector-symfony/rules-tests/Symfony82/Rector/Class_/NarrowEventDispatcherAutowiringTypeRector/Fixture/promoted_property.php.inc
 rector-symfony/tests/ComposerBased/Fixture/authorization_checker_is_granted.php.inc
