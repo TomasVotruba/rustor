@@ -145,6 +145,7 @@ impl ClassStringToClassConstant {
                         plans.insert(key, Plan::Class { class, member: None });
                     }
                 } else if is_concatenable_slot(parent)
+                    && !is_invalid_member_reference(string)
                     && let Some(pieces) = self.embedded_pieces(string, enclosing, &facts.known_names)
                 {
                     plans.insert(key, Plan::Embedded(pieces));
@@ -699,6 +700,25 @@ fn qualified_class_name(string: &ScalarString<'_>) -> Option<String> {
     is_qualified_class_name(literal).then(|| literal.to_string())
 }
 
+/// Whether a literal opens with a class name and `::` but names no single method after it, like
+/// `'App\Order::run::twice'`: a member reference Rector leaves whole.
+fn is_invalid_member_reference(string: &ScalarString<'_>) -> bool {
+    let Some(literal) = literal_text(string) else {
+        return false;
+    };
+    let literal = literal.strip_prefix('\\').unwrap_or(&literal);
+    literal.split_once("::").is_some_and(|(class_name, member)| {
+        !is_identifier(member)
+            && class_name
+                .bytes()
+                .next()
+                .is_some_and(|first| first.is_ascii_alphabetic() || first == b'_' || first >= 0x80)
+            && class_name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'\\' || byte >= 0x80)
+    })
+}
+
 /// The text a single- or double-quoted literal holds, none for a
 /// double-quoted one with escapes beyond `\\`.
 fn literal_text(string: &ScalarString<'_>) -> Option<String> {
@@ -901,6 +921,12 @@ mod tests {
             "<?php namespace App; use App\\Basket; class Order { function run($name) { return ['App\\Basket::index', 'App\\Basket::' . $name]; } }",
             "<?php namespace App; use App\\Basket; class Order { function run($name) { return [\\App\\Basket::class . '::index', \\App\\Basket::class . '::' . $name]; } }",
         );
+    }
+
+    #[test]
+    fn leaves_a_member_reference_it_cannot_rewrite() {
+        let source = "<?php namespace App; class Order { function run($name) { return ['App\\Order::', 'App\\Order::run::twice', 'App\\Order::$property', 'App\\Order::run::' . $name, $name . 'App\\Order::']; } }";
+        check(source, source);
     }
 
     #[test]

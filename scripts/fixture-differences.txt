@@ -90,8 +90,6 @@ rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRe
 rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/FixtureGeneric/repository_generic.php.inc
 rector-src/rules-tests/DeadCode/Rector/If_/RemoveAlwaysTrueIfConditionRector/Fixture/variable_not_changed_in_loop.php.inc
 rector-src/rules-tests/DeadCode/Rector/If_/RemoveDeadIfBlockRector/Fixture/skip_multi_elseif_with_binaryop.php.inc
-rector-src/rules-tests/Php55/Rector/String_/StringClassNameToClassConstantRector/Fixture/other_class_method_reference_concat.php.inc
-rector-src/rules-tests/Php55/Rector/String_/StringClassNameToClassConstantRector/Fixture/skip_invalid_method_reference.php.inc
 rector-src/rules-tests/Php71/Rector/FuncCall/RemoveExtraParametersRector/Fixture/skip_phpstan_phar.php.inc
 rector-src/rules-tests/Php73/Rector/FuncCall/ArrayKeyFirstLastRector/Fixture/key_called_multiple_times.php.inc
 rector-src/rules-tests/Php73/Rector/FuncCall/ArrayKeyFirstLastRector/Fixture/multiple_usage.php.inc
