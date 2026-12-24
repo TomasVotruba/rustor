@@ -3,11 +3,8 @@
 //! condition, then an empty `if` with no other branch and a side-effect-free
 //! condition. An empty `if` followed only by an `else` becomes the negated `if`
 //! carrying the else body; one followed by a single `elseif` folds into
-//! `if (!a && b)`. An empty `elseif` with a later branch goes only when no else
-//! follows and the conditions are provably disjoint. Only brace-delimited
-//! blocks without comments are touched.
-
-use std::collections::HashSet;
+//! `if (!a && b)`. An empty `elseif` with a later branch stays, as it stops the
+//! later ones from running. Only brace-delimited blocks without comments are touched.
 
 use php_parser::ast::{
     Arena, ExprBinaryBooleanAnd, ExprBinaryEqual, ExprBinaryIdentical, ExprBinaryNotEqual, ExprBinaryNotIdentical,
@@ -16,8 +13,6 @@ use php_parser::ast::{
 use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::sideeffect;
 use rustor_base::rule::internal::tokens;
@@ -101,7 +96,6 @@ fn simplify<'a>(arena: &'a Arena, node: &mut Node<'a>, changed: &mut bool) -> bo
     }
     *changed |= drop_empty_else(if_node);
     *changed |= drop_empty_trailing_else_ifs(if_node);
-    *changed |= drop_empty_disjoint_else_ifs(if_node);
 
     let body_len = statement_count(if_node.stmt.as_ref());
     let else_if_len = if_node.else_if.as_ref().map_or(0, |else_ifs| else_ifs.len());
@@ -276,111 +270,6 @@ fn drop_empty_trailing_else_ifs(if_node: &mut StmtIf<'_>) -> bool {
         changed = true;
     }
     changed
-}
-
-/// Removes an empty elseif branch whose condition can never hold together
-/// with any later branch's, reporting whether it removed any. An if with an else is left alone.
-fn drop_empty_disjoint_else_ifs(if_node: &mut StmtIf<'_>) -> bool {
-    if if_node.r#else.is_some() {
-        return false;
-    }
-    let Some(else_ifs) = &mut if_node.else_if else {
-        return false;
-    };
-    let mut changed = false;
-    let mut index = 0;
-    while index + 1 < else_ifs.len() {
-        if is_disjoint_empty(&else_ifs[index], &else_ifs[index + 1..]) {
-            else_ifs.remove(index);
-            changed = true;
-        } else {
-            index += 1;
-        }
-    }
-    changed
-}
-
-fn is_disjoint_empty(branch: &Node<'_>, later_branches: &[Node<'_>]) -> bool {
-    let Node::StmtElseIf(else_if) = branch else {
-        return false;
-    };
-    if !is_empty_block(else_if.stmt.as_ref()) || !comment_text(branch).is_empty() {
-        return false;
-    }
-    let Some((variable, values)) = else_if.cond.as_ref().and_then(identical_literals) else {
-        return false;
-    };
-    later_branches.iter().all(|later| {
-        let Node::StmtElseIf(later) = later else {
-            return false;
-        };
-        later
-            .cond
-            .as_ref()
-            .and_then(identical_literals)
-            .is_some_and(|(later_variable, later_values)| {
-                later_variable == variable && values.is_disjoint(&later_values)
-            })
-    })
-}
-
-/// Reads `$var === literal`, or an `||` of such checks on one variable, giving
-/// the variable name and the literals' spellings.
-fn identical_literals(condition: &Node<'_>) -> Option<(String, HashSet<String>)> {
-    match condition {
-        Node::ExprBrackets(node) => identical_literals(node.expr.as_ref()?),
-        Node::ExprBinaryBooleanOr(node) => {
-            let (left_variable, mut left_values) = identical_literals(node.left.as_ref()?)?;
-            let (right_variable, right_values) = identical_literals(node.right.as_ref()?)?;
-            if left_variable != right_variable {
-                return None;
-            }
-            left_values.extend(right_values);
-            Some((left_variable, left_values))
-        }
-        Node::ExprBinaryIdentical(node) => {
-            let (mut variable, mut value) = (node.left.as_ref()?, node.right.as_ref()?);
-            if !matches!(variable, Node::ExprVariable(_)) {
-                (variable, value) = (value, variable);
-            }
-            let name = plain_variable_name(variable)?;
-            let spelling = literal_spelling(value)?;
-            Some((name.to_string(), HashSet::from([spelling])))
-        }
-        _ => None,
-    }
-}
-
-fn plain_variable_name<'a>(node: &Node<'a>) -> Option<&'a str> {
-    let Node::ExprVariable(variable) = node else {
-        return None;
-    };
-    match &variable.name {
-        Some(Node::Identifier(identifier)) => Some(text(identifier.value)),
-        _ => None,
-    }
-}
-
-/// A canonical spelling of a true, false or null constant, or of a decimal
-/// int literal without leading zeros or separators.
-fn literal_spelling(node: &Node<'_>) -> Option<String> {
-    match node {
-        Node::ExprConstFetch(_) => ["true", "false", "null"]
-            .into_iter()
-            .find(|name| funccall::is_constant(node, name))
-            .map(str::to_string),
-        Node::ScalarLnumber(literal) => {
-            let value = text(literal.value);
-            if value.is_empty()
-                || (value.len() > 1 && value.starts_with('0'))
-                || !value.bytes().all(|byte| byte.is_ascii_digit())
-            {
-                return None;
-            }
-            Some(format!("int:{value}"))
-        }
-        _ => None,
-    }
 }
 
 fn is_empty_block(node: Option<&Node<'_>>) -> bool {
@@ -604,35 +493,8 @@ class SomeClass
     }
 
     #[test]
-    fn drops_an_empty_elseif_whose_literal_never_matches_a_later_one() {
-        check(
-            "<?php\nif ($a) {\n    echo 1;\n} elseif ($value === 2) {\n} elseif ($value === 3 || null === $value) {\n    echo 3;\n}",
-            "<?php\nif ($a) {\n    echo 1;\n} elseif ($value === 3 || null === $value) {\n    echo 3;\n}",
-        );
-    }
-
-    #[test]
-    fn keeps_an_empty_elseif_whose_literal_a_later_one_also_checks() {
-        let source = "<?php\nif ($a) {\n    echo 1;\n} elseif ($value === 2) {\n} elseif ($value === 3 || $value === 2) {\n    echo 3;\n}";
-        check(source, source);
-    }
-
-    #[test]
-    fn keeps_an_empty_elseif_checking_another_variable_than_a_later_one() {
-        let source =
-            "<?php\nif ($a) {\n    echo 1;\n} elseif ($value === 2) {\n} elseif ($other === 3) {\n    echo 3;\n}";
-        check(source, source);
-    }
-
-    #[test]
-    fn keeps_an_empty_elseif_compared_loosely_or_to_a_non_canonical_literal() {
-        let source = "<?php\nif ($a) {\n    echo 1;\n} elseif ($value == 2) {\n} elseif ($value === 010) {\n} elseif ($value === 8) {\n    echo 3;\n}";
-        check(source, source);
-    }
-
-    #[test]
-    fn keeps_an_empty_disjoint_elseif_followed_by_an_else() {
-        let source = "<?php\nif ($a) {\n    echo 1;\n} elseif ($value === 2) {\n} elseif ($value === 3) {\n    echo 3;\n} else {\n    echo 4;\n}";
+    fn keeps_an_empty_elseif_whose_literal_never_matches_a_later_one() {
+        let source = "<?php\nif ($a) {\n    echo 1;\n} elseif ($value === 2) {\n} elseif ($value === 3 || null === $value) {\n    echo 3;\n}";
         check(source, source);
     }
 
