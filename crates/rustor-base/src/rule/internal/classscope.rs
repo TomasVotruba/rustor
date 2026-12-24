@@ -1,7 +1,7 @@
 //! Walks a tree telling each node which class-like body it sits in, so a rule
 //! can check that `self` or `static` resolves to the class it expects.
 
-use php_parser::ast::{Arena, IntoNode, Name, NamePart, Node, StmtClass, Vec};
+use php_parser::ast::{Arena, Identifier, IntoNode, Name, NamePart, Node, StmtClass, Vec};
 use php_parser::token::TokenId;
 use php_parser::visitor::walk::for_each_child;
 use php_parser::visitor::walk_mut::for_each_child_mut;
@@ -151,6 +151,31 @@ pub fn has_final_modifier(class: &StmtClass<'_>) -> bool {
 /// Whether the class is declared `abstract`.
 pub fn has_abstract_modifier(class: &StmtClass<'_>) -> bool {
     has_modifier_in(class.modifiers.as_deref(), "abstract")
+}
+
+/// Turns `class Foo` into `final class Foo`, moving the leading whitespace of
+/// the first keyword onto the new modifier.
+pub fn prepend_final<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
+    let mut final_token = tokens::token(arena, TokenId::T_FINAL, "final");
+    let leading = match class.modifiers.as_mut().and_then(|modifiers| modifiers.first_mut()) {
+        Some(Node::Identifier(identifier)) => identifier.identifier_tkn.as_mut(),
+        _ => class.class_tkn.as_mut(),
+    };
+    if let Some(leading) = leading {
+        final_token = tokens::with_trivia(arena, final_token, leading.free_floating);
+        *leading = tokens::with_trivia(arena, leading, tokens::whitespace(arena, " "));
+    }
+    let mut modifiers = Vec::new_in(arena);
+    modifiers.push(
+        Identifier {
+            identifier_tkn: Some(final_token),
+            value: final_token.value,
+            ..Default::default()
+        }
+        .node(arena),
+    );
+    modifiers.extend(class.modifiers.take().into_iter().flatten());
+    class.modifiers = Some(modifiers);
 }
 
 /// Builds the `self` or `static` class reference, its token carrying the

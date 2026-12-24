@@ -27,6 +27,7 @@ use crate::rectorskip::RuleSkips;
 use crate::registry::{ProjectCollector, ProjectData};
 use crate::rule::core::import_fully_qualified_names::ImportFullyQualifiedNames;
 use crate::rule::core::remove_unused_imports::RemoveUnusedImports;
+use crate::rule::fixture;
 use crate::set;
 use crate::typeguard;
 
@@ -390,6 +391,8 @@ fn config_rules(
             }
         }
     }
+    // a rule of Rector's own tests is in no rule list
+    configured.extend(rule_names.iter().filter_map(|name| fixture::rule(name)));
     // after the plain rules, as Rector registers them
     rule_names.extend(configured.iter().map(|rule| rule.name().to_string()));
     let configured_names: Vec<&'static str> = configured.iter().map(|rule| rule.name()).collect();
@@ -397,7 +400,14 @@ fn config_rules(
 
     // as in Rector, rules of other package versions are skipped without an error
     if rules.is_empty() && !config.only_version_bound && post_rules(config, data)?.is_empty() {
-        return Err("rector.php selects no rule rustor runs".to_string());
+        if !config.registers_no_rule {
+            return Err("rector.php selects no rule rustor runs".to_string());
+        }
+        // as in Rector, a config without rules changes nothing and is no error
+        if report {
+            eprintln!("warning: register rules or sets in your rector.php config");
+        }
+        return Ok(rules);
     }
     if report {
         eprintln!("rules: {} - from rector.php", rules.len());
@@ -736,6 +746,41 @@ mod tests {
             SOURCE
                 .replace("assertTrue(!$value)", "assertFalse($value)")
                 .into_bytes()
+        );
+    }
+
+    fn config_rule_names(config: &RectorConfig) -> Result<Vec<&'static str>, String> {
+        let mut data = ProjectCollector::default().finish();
+        let rules = config_rules(&[], &config.rules, config, &mut data, false)?;
+        Ok(rules.iter().map(|rule| rule.name()).collect())
+    }
+
+    #[test]
+    fn runs_the_rules_of_rectors_own_tests_in_config_order() {
+        let config = RectorConfig {
+            rules: vec!["remove-index1".to_string(), "change-last-index1".to_string()],
+            ..RectorConfig::default()
+        };
+        assert_eq!(
+            config_rule_names(&config),
+            Ok(vec!["remove-index1", "change-last-index1"])
+        );
+
+        // in no rule list
+        let data = ProjectCollector::default().finish();
+        assert!(set::rules(&[], &["remove-index1".to_string()], Vec::new(), &data).is_err());
+    }
+
+    #[test]
+    fn runs_a_config_without_rules_and_rejects_one_with_unported_rules_only() {
+        let config = RectorConfig {
+            registers_no_rule: true,
+            ..RectorConfig::default()
+        };
+        assert_eq!(config_rule_names(&config), Ok(Vec::new()));
+        assert_eq!(
+            config_rule_names(&RectorConfig::default()),
+            Err("rector.php selects no rule rustor runs".to_string())
         );
     }
 

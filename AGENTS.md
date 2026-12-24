@@ -18,6 +18,8 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
   Transform, ...), `rustor-dead-code` (DeadCode, Privatization, Visibility), `rustor-coding-style` (CodingStyle and
   the docblock cleanups), `rustor-php` (Php52 to Php86) and `rustor-carbon`.
   The struct implements `rustor_base::rector::Rule` and returns the same `name()` as Go's `Name()`.
+- `crates/rustor-fixture-rules` ports the rules Rector's own tests declare in their `Source` directories, so their
+  fixtures run. They are in no set and no rule list: only a rector.php naming the test class in full runs one.
 - Behavior must match Go exactly: same edge cases, same printed output.
   One exception: a changed call in a chain keeps its own line, never joined to the call before.
 - Port every case of `rule_test.go` verbatim into a `#[cfg(test)] mod tests` using `rustor_base::testing::assert_rule`.

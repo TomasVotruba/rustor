@@ -19,6 +19,7 @@ rustor-php = { path = "crates/rustor-php" }
 rustor-type-declaration = { path = "crates/rustor-type-declaration" }
 rustor-doctrine = { path = "crates/rustor-doctrine" }
 rustor-downgrade = { path = "crates/rustor-downgrade" }
+rustor-fixture-rules = { path = "crates/rustor-fixture-rules" }
 rustor-pest = { path = "crates/rustor-pest" }
 rustor-phpunit = { path = "crates/rustor-phpunit" }
 rustor-symfony = { path = "crates/rustor-symfony" }
@@ -51,6 +52,7 @@ rustor-php.workspace = true
 rustor-type-declaration.workspace = true
 rustor-doctrine.workspace = true
 rustor-downgrade.workspace = true
+rustor-fixture-rules.workspace = true
 rustor-pest.workspace = true
 rustor-phpunit.workspace = true
 rustor-symfony.workspace = true

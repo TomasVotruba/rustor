@@ -66,12 +66,6 @@ rector-src/tests/Issues/AutoImport/Fixture/do_not_add_cast_valid_int_type_from_n
 rector-src/tests/Issues/AutoImport/Fixture/do_not_add_cast_valid_int_type_from_name_aliased.php.inc
 rector-src/tests/Issues/ChangeSwitchTernary/Fixture/fixture.php.inc
 rector-src/tests/Issues/ClassAttributeStringClassName/Fixture/discriminator_map.php.inc
-rector-src/tests/Issues/ClassReflectionRefresh/Fixture/add_trait_once.php.inc
-rector-src/tests/Issues/ClassReflectionRefresh/Fixture/add_trait_with_imported_parent.php.inc
-rector-src/tests/Issues/ClassReflectionRefresh/Fixture/skip_already_used_imported_trait.php.inc
-rector-src/tests/Issues/ClassReflectionRefreshInPlace/Fixture/add_both_traits_once.php.inc
-rector-src/tests/Issues/ClassReflectionRefreshOnModifier/Fixture/refresh_on_class_change.php.inc
-rector-src/tests/Issues/ClassReflectionRefreshOnModifier/Fixture/refresh_on_class_change_with_imported_interface.php.inc
 rector-src/tests/Issues/DeadInstanceFlip/Fixture/fixture.php.inc
 rector-src/tests/Issues/EmptyLineNestedAnnotationToAttribute/Fixture/fixture.php.inc
 rector-src/tests/Issues/ImportCopiedPartialName/Fixture/inherited_constructor_param.php.inc
@@ -79,7 +73,6 @@ rector-src/tests/Issues/ImportFullyQualifiedIdentifierDocblock/Fixture/add_prope
 rector-src/tests/Issues/ImportFullyQualifiedIdentifierDocblock/Fixture/add_property_var2.php.inc
 rector-src/tests/Issues/ImportFullyQualifiedIdentifierDocblock/Fixture/add_property_var3.php.inc
 rector-src/tests/Issues/ImportFullyQualifiedIdentifierDocblock/Fixture/keep_import_used_in_param.php.inc
-rector-src/tests/Issues/IndexedStmt/Fixture/fixture.php.inc
 rector-src/tests/Issues/InfiniteLoop/FixtureDeadStmtUnusedVariable/fixture.php.inc
 rector-src/tests/Issues/InheritedConstructorFromOtherFile/Fixture/inherited_constructor_from_other_file.php.inc
 rector-src/tests/Issues/InlineTypedFromConstructorDefaultValue/Fixture/inlined_typed_property.php.inc
@@ -90,9 +83,6 @@ rector-src/tests/Issues/PartialImports/Fixture/imported_class.php.inc
 rector-src/tests/Issues/PartialImports/Fixture/nested_partial.php.inc
 rector-src/tests/Issues/PartialValueDocblockUpdate/Fixture/add_default_value_to_route.php.inc
 rector-src/tests/Issues/PartialValueDocblockUpdate/Fixture/add_default_value_to_route2.php.inc
-rector-src/tests/Issues/PrintAnonymousClassSpaced/Fixture/skip_space_changed.php.inc
-rector-src/tests/Issues/PrintAnonymousClassSpaced/Fixture/skip_space_changed_parenthesized.php.inc
-rector-src/tests/Issues/PrintStringNowDocUnderAttributeTarget/Fixture/fixture.php.inc
 rector-src/tests/Issues/ReturnEmptyNodes/Fixture/empty_if_stmts.php.inc
 rector-src/tests/Issues/ScopeNotAvailable/FixtureForeachValue/fixture.php.inc
 rector-src/tests/Issues/SplitMultiAssignRemovePrivate/Fixture/multi_assign_extract.php.inc

@@ -19,6 +19,7 @@ use crate::importnames;
 use crate::rectorphp::{self, Call, ConfiguredCall, Value};
 use crate::rectorskip::{self, Skips, normalize, short_name};
 use crate::registry::ProjectCollector;
+use crate::rule::fixture;
 use crate::set;
 
 /// The rules of each `with*Level()` in level order, `<set> <Rector class>` per line.
@@ -349,6 +350,8 @@ pub struct RectorConfig {
     pub service_map: Option<Arc<ServiceMap>>,
     /// Rules were picked, but every one needs a package version the project does not have.
     pub only_version_bound: bool,
+    /// The config registers no rule and no set at all, and all of it is read.
+    pub registers_no_rule: bool,
     /// What the config asks for and rustor does not do.
     pub warnings: Vec<String>,
 }
@@ -395,6 +398,7 @@ fn read_file(file: &Path, cwd: &Path) -> Result<RectorConfig, String> {
     let type_guarded_classes = rector_php.type_guarded_classes();
     let mut config = selection.resolve(rector_php.configured)?;
     config.file = file.to_path_buf();
+    config.registers_no_rule &= loading_warning.is_none();
     config.warnings.extend(loading_warning);
     config.type_guarded_classes = type_guarded_classes;
     config.skips = rector_php.skips;
@@ -770,6 +774,9 @@ impl Selection {
             php_version_source = Some("withPhpSets() in rector.php");
         }
 
+        // with a warning, the config may register rules in a way that is not read
+        let registers_no_rule =
+            self.rules.is_empty() && self.sets.is_empty() && configured_in_file.is_empty() && self.warnings.is_empty();
         let package_constraints = PackageConstraints::read(&self.root);
         let mut configured = Vec::new();
         let mut rules: Vec<&'static str> = Vec::new();
@@ -798,7 +805,9 @@ impl Selection {
         let ported = rectorskip::ported_ids();
         let mut rector_rules: Vec<(String, Vec<String>)> = Vec::new();
         for class_name in std::mem::take(&mut self.rules) {
-            let names = if class_name.starts_with(r"Rector\") {
+            let names = if let Some(name) = fixture::rule_name(&class_name) {
+                vec![name]
+            } else if class_name.starts_with(r"Rector\") {
                 rectorskip::rule_names(&class_name, &known_rules, &ported)
             } else {
                 Vec::new()
@@ -864,6 +873,7 @@ impl Selection {
             type_guarded_classes: Vec::new(),
             service_map: None,
             only_version_bound,
+            registers_no_rule,
             warnings: self.warnings,
         })
     }
@@ -1136,6 +1146,35 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
             config.warnings,
             [r"rule App\Rector\RemoveDeadLoopRector is not run, rustor has no port of it"]
         );
+    }
+
+    #[test]
+    fn reads_a_rule_of_rectors_own_tests_by_its_full_name() {
+        let config = configure(
+            "fixture-rules",
+            "->withRules([\\Rector\\Tests\\Issues\\IndexedStmt\\Source\\RemoveIndex1Rector::class, \\App\\RemoveIndex1Rector::class])",
+        )
+        .expect("reads");
+        assert_eq!(config.rules, ["remove-index1"]);
+        assert_eq!(
+            config.warnings,
+            [r"rule App\RemoveIndex1Rector is not run, rustor has no port of it"]
+        );
+        assert!(!config.registers_no_rule);
+    }
+
+    #[test]
+    fn tells_a_config_without_rules_and_sets() {
+        let config = configure("no-rules", "->withPaths([__DIR__ . '/src'])").expect("reads");
+        assert!(config.registers_no_rule);
+        assert_eq!(config.rules, Vec::<String>::new());
+
+        let config = configure(
+            "unported-rule",
+            "->withRules([\\App\\Rector\\RemoveDeadLoopRector::class])",
+        )
+        .expect("reads");
+        assert!(!config.registers_no_rule);
     }
 
     #[test]

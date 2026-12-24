@@ -12,6 +12,8 @@ pub mod core {
 }
 pub use rustor_doctrine as doctrine;
 pub use rustor_downgrade as downgrade;
+/// The rules of Rector's own tests, run only by a rector.php naming their test class.
+pub use rustor_fixture_rules as fixture;
 pub use rustor_pest as pest;
 pub use rustor_phpunit as phpunit;
 pub use rustor_symfony as symfony;

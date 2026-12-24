@@ -192,7 +192,7 @@ fn variable_name(node: Option<&Node<'_>>) -> Option<String> {
 
 /// Prints `readonly class`: the trivia before the `class` keyword moves onto
 /// the new modifier, and `class` gets a single space.
-fn add_readonly_modifier<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
+pub fn add_readonly_modifier<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
     let mut readonly = tokens::token(arena, TokenId::T_READONLY, "readonly");
     match class.class_tkn.as_mut() {
         Some(class_tkn) => {

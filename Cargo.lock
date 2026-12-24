@@ -334,6 +334,7 @@ dependencies = [
  "rustor-dead-code",
  "rustor-doctrine",
  "rustor-downgrade",
+ "rustor-fixture-rules",
  "rustor-pest",
  "rustor-php",
  "rustor-phpunit",
@@ -404,6 +405,14 @@ dependencies = [
  "php_parser",
  "rustor-base",
  "serde_json",
+]
+
+[[package]]
+name = "rustor-fixture-rules"
+version = "0.1.0"
+dependencies = [
+ "php_parser",
+ "rustor-base",
 ]
 
 [[package]]

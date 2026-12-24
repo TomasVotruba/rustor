@@ -4,17 +4,16 @@
 
 use std::sync::Arc;
 
-use php_parser::ast::{Arena, Identifier, IntoNode, Node, StmtClass, Vec};
-use php_parser::token::TokenId;
+use php_parser::ast::Node;
 use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::classscope::prepend_final;
 use rustor_base::rule::internal::doctrine;
 use rustor_base::rule::internal::mock::Collector;
 use rustor_base::rule::internal::nodeutil::has_modifier_in;
 use rustor_base::rule::internal::nodewalk;
-use rustor_base::rule::internal::tokens;
 
 /// Marks every leaf class - one that no collected class extends - as final.
 #[derive(Default)]
@@ -91,31 +90,6 @@ impl Rule for FinalizeClassesWithoutChildren {
         });
         changed
     }
-}
-
-/// Turns `class Foo` into `final class Foo`, moving the leading whitespace of
-/// the first keyword onto the new modifier.
-fn prepend_final<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) {
-    let mut final_token = tokens::token(arena, TokenId::T_FINAL, "final");
-    let leading = match class.modifiers.as_mut().and_then(|modifiers| modifiers.first_mut()) {
-        Some(Node::Identifier(identifier)) => identifier.identifier_tkn.as_mut(),
-        _ => class.class_tkn.as_mut(),
-    };
-    if let Some(leading) = leading {
-        final_token = tokens::with_trivia(arena, final_token, leading.free_floating);
-        *leading = tokens::with_trivia(arena, leading, tokens::whitespace(arena, " "));
-    }
-    let mut modifiers = Vec::new_in(arena);
-    modifiers.push(
-        Identifier {
-            identifier_tkn: Some(final_token),
-            value: final_token.value,
-            ..Default::default()
-        }
-        .node(arena),
-    );
-    modifiers.extend(class.modifiers.take().into_iter().flatten());
-    class.modifiers = Some(modifiers);
 }
 
 #[cfg(test)]
