@@ -115,8 +115,8 @@ calls are read, with the meaning they have in Rector dev-main:
 
 Any other call that changes the result, a rule rustor has no port of, or an argument rustor cannot
 read gives a `warning: rector.php: ...` line. Rules bound to a package version run only when
-`vendor/composer/installed.json` has that version. `scripts/generate_rector_config_data.py` updates the levels and
-package versions from Rector.
+`vendor/composer/installed.json` has that version. `scripts/generate_rector_config_data.py` updates the levels,
+package versions and sets of configured rules from Rector.
 
 With `--set` or `--rule`, the skips of the project's `rector.php` still apply, as Rector reads them: `withSkip()`,
 `skip()` and `withSkipPath()` with rule classes, rules scoped to paths, and paths or `*` patterns. The config is never

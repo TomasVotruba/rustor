@@ -17,10 +17,10 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
   (TypeDeclaration, TypeDeclarationDocblocks), `rustor-code-quality` (CodeQuality, EarlyReturn, Renaming, Removing,
   Transform, ...), `rustor-dead-code` (DeadCode, Privatization, Visibility), `rustor-coding-style` (CodingStyle and
   the docblock cleanups), `rustor-php` (Php52 to Php86) and `rustor-carbon`.
-  The struct implements `crate::rector::Rule` and returns the same `name()` as Go's `Name()`.
+  The struct implements `rustor_base::rector::Rule` and returns the same `name()` as Go's `Name()`.
 - Behavior must match Go exactly: same edge cases, same printed output.
   One exception: a changed call in a chain keeps its own line, never joined to the call before.
-- Port every case of `rule_test.go` verbatim into a `#[cfg(test)] mod tests` using `crate::testing::assert_rule`.
+- Port every case of `rule_test.go` verbatim into a `#[cfg(test)] mod tests` using `rustor_base::testing::assert_rule`.
 - Shared Go helpers from `rector/rule/internal/<pkg>/` live in `crates/rustor-base/src/rule/internal/<pkg>.rs`. Port only what is used,
   and reuse existing helpers before adding new ones.
 
@@ -33,8 +33,9 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
 - `context.object_types(root, registry)` gives the classes of an object, what a class name refers to and whether one
   class is a subtype of another. Where no exact type is known, it answers with the declared one.
 - `scope::walk` visits each node with its `Scope`: the class-like and the function around it.
-- Without a `vendor/` directory, class lookups fall back to the vendor stubs in `classsignature/stubs.php`. To add a
-  class there, edit and run `scripts/generate_vendor_stubs.php`.
+- Without a `vendor/` directory, class lookups fall back to the vendor stubs in
+  `crates/rustor-types/src/classsignature/stubs.php`. To add a class there, add its file to
+  `scripts/generate_vendor_stubs.php` and run it with the package checkouts its usage line names.
 
 ## Rust specifics
 
@@ -60,6 +61,7 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
 
 - `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` pass - CI runs
   the same checks. While iterating on one crate, `cargo test -p rustor-<package>` rebuilds only that crate.
-- CI runs every fixture of the Rector test suites. After a change that fixes some, or to accept a difference, run
+- CI runs every fixture of the Rector test suites, with the config of its test, and fails on a new difference and on
+  a listed fixture that matches now. After a change that fixes some, or to accept a difference, run
   `scripts/compare_fixtures.py --update target/release/rustor <rector repositories>`, which rewrites
   `scripts/fixture-differences.txt`. Add `--diff <part of the path>` to see a difference.

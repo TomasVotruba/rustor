@@ -26,8 +26,6 @@ COMPOSER_JSON = '{"require": {"php": "^8.5"}}'
 FIXTURE_DIRECTORY = re.compile(r"yieldFilesFromDirectory\(\s*__DIR__\s*\.\s*'/([^']+)'")
 CONFIG_FILE = re.compile(r"function provideConfigFilePath\(\).*?return __DIR__\s*\.\s*'/([^']+)'", re.S)
 COMPOSER_JSON_FILE = re.compile(r"function provideComposerJsonFilePath\(\).*?return __DIR__\s*\.\s*'/([^']+)'", re.S)
-
-
 SETS = re.compile(r"SetList::|withComposerBased|withAttributesSets|withPreparedSets")
 SET_FILE = re.compile(r"__DIR__\s*\.\s*'(/[^']*/config/sets/[^']+)'")
 # a Symfony container dump the config reads, e.g. `__DIR__ . '/../xml/services.xml'`
@@ -36,9 +34,11 @@ CLASS_LIKE = re.compile(r"^\s*((final|abstract|readonly)\s+)*(class|interface|tr
 
 
 def find_fixtures(repository):
-    """Yields each fixture with its config, the composer.json of its test, its directory and the autoloaded files."""
+    """Yields each fixture with its config, the composer.json and the directory of its test, and what its repository
+    gives every test: the autoloaded files, the required package versions and the class map."""
     composer = json.loads((repository / "composer.json").read_text()) if (repository / "composer.json").is_file() else {}
     required = required_versions(composer)
+    class_map = classmap(repository, composer)
     autoloaded = {
         (repository / file).resolve()
         for section in ("autoload", "autoload-dev")
@@ -54,12 +54,11 @@ def find_fixtures(repository):
             composer_json = test.parent / composer_json[1] if composer_json is not None else None
             for directory in FIXTURE_DIRECTORY.findall(code):
                 for fixture in sorted((test.parent / directory).rglob("*.php.inc")):
-                    yield fixture, test.parent / config[1], composer_json, test.parent, autoloaded, required
+                    yield fixture, test.parent / config[1], composer_json, test.parent, autoloaded, required, class_map
 
 
-def classmap(repository):
+def classmap(repository, composer):
     """Composer's autoload_classmap.php of the classes the repository autoloads by class map, like its stubs."""
-    composer = json.loads((repository / "composer.json").read_text()) if (repository / "composer.json").is_file() else {}
     entries = []
     for section in ("autoload", "autoload-dev"):
         for path in composer.get(section, {}).get("classmap", []):
@@ -72,10 +71,6 @@ def classmap(repository):
                     name = f"{namespace[1]}\\{name}" if namespace is not None else name
                     entries.append(f"    '{name.replace(chr(92), chr(92) * 2)}' => '{file}',\n")
     return "<?php\n\nreturn array(\n" + "".join(entries) + ");\n"
-
-
-# the class map of each repository, by its path
-CLASSMAPS = {}
 
 
 def is_autoloaded(file, autoloaded):
@@ -151,7 +146,7 @@ def normalize(code):
     return code.replace("\r\n", "\n").strip().removesuffix("?>").strip()
 
 
-def compare(binary, fixture, config, composer_json, test_directory, autoloaded, required):
+def compare(binary, fixture, config, composer_json, test_directory, autoloaded, required, class_map):
     """Returns None when rustor prints what Rector does, else the diff or the error."""
     parts = re.split(r"\n-----\r?\n", fixture.read_bytes().decode("utf-8", "surrogateescape"))
     source = parts[0]
@@ -162,19 +157,19 @@ def compare(binary, fixture, config, composer_json, test_directory, autoloaded, 
         project = Path(name) / "project"
         project.mkdir()
         (project / "composer.json").write_text(COMPOSER_JSON)
+        config_code = config.read_text()
         # a set file is loaded from the Rector repository, as in Rector's test
         (project / "rector.php").write_text(
-            SET_FILE.sub(lambda match: repr(os.path.normpath(f"{config.parent}{match[1]}")), config.read_text())
+            SET_FILE.sub(lambda match: repr(os.path.normpath(f"{config.parent}{match[1]}")), config_code)
         )
-        for path in CONTAINER_XML.findall(config.read_text()):
+        for path in CONTAINER_XML.findall(config_code):
             if (config.parent / path).is_file():
                 (project / path).resolve().parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(config.parent / path, (project / path).resolve())
         installed = project / "vendor/composer/installed.json"
         installed.parent.mkdir(parents=True)
         installed.write_text(installed_json(config, composer_json, required))
-        repository = next(repository for repository in CLASSMAPS if fixture.is_relative_to(repository))
-        (installed.parent / "autoload_classmap.php").write_text(CLASSMAPS[repository])
+        (installed.parent / "autoload_classmap.php").write_text(class_map)
         (installed.parent / "autoload_psr4.php").write_text("<?php\n\nreturn array(\n);\n")
         if (test_directory / "Source").is_dir():
             shutil.copytree(
@@ -223,10 +218,8 @@ def main():
     jobs = {}
     for repository in arguments.repositories:
         repository = repository.resolve()
-        CLASSMAPS[repository] = classmap(repository)
-        for fixture, config, composer_json, directory, autoloaded, required in find_fixtures(repository):
-            job = (fixture, config, composer_json, directory, autoloaded, required)
-            jobs[f"{repository.name}/{fixture.relative_to(repository)}"] = job
+        for job in find_fixtures(repository):
+            jobs[f"{repository.name}/{job[0].relative_to(repository)}"] = job
     if not jobs:
         sys.exit("no fixtures found")
 

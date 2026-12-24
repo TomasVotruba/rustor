@@ -42,7 +42,8 @@ def signatures(text):
 
 
 def changed(root):
-    names = subprocess.run(["git", "-C", root, "diff", "--name-only"], capture_output=True, text=True).stdout
+    command = ["git", "-C", root, "diff", "--name-only"]
+    names = subprocess.run(command, capture_output=True, text=True, check=True).stdout
     return {name for name in names.split() if name.startswith("src/")}
 
 
