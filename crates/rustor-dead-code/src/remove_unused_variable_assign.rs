@@ -1681,7 +1681,7 @@ function run()
     }
 
     #[test]
-    fn keeps_the_blank_line_before_a_dropped_assignment() {
+    fn drops_the_blank_line_before_a_dropped_assignment_as_php_parser_does() {
         check(
             "<?php
 function run(array $values)
@@ -1697,7 +1697,6 @@ function run(array $values)
 function run(array $values)
 {
     foo($values);
-
     $i = 0;
 
     return bar($values, $i);
@@ -1748,7 +1747,6 @@ function run()
     ?>
     <b></b>
     <?php
-
     $id = 0;
     foo($id);
 }",
