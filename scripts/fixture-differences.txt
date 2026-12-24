@@ -107,16 +107,9 @@ rector-src/tests/Issues/TernaryNarrowedScopeRefresh/Fixture/keep_args_of_narrowe
 rector-src/tests/Issues/WithPhpSets/Fixture/fixture.php.inc
 rector-src/tests/Testing/RectorRuleShouldNotBeApplied/Fixture/no_change.php.inc
 rector-symfony/rules-tests/CodeQuality/Rector/BinaryOp/ResponseStatusCodeRector/Fixture/test_assert_equals.php.inc
-rector-symfony/rules-tests/CodeQuality/Rector/Class_/EventListenerToEventSubscriberRector/Fixture/multiple_listeners.php.inc
-rector-symfony/rules-tests/CodeQuality/Rector/Class_/EventListenerToEventSubscriberRector/Fixture/multiple_listeners_called_once.php.inc
-rector-symfony/rules-tests/CodeQuality/Rector/Class_/EventListenerToEventSubscriberRector/Fixture/multiple_listeners_with_non_kernel.php.inc
-rector-symfony/rules-tests/CodeQuality/Rector/Class_/EventListenerToEventSubscriberRector/Fixture/some_listener.php.inc
-rector-symfony/rules-tests/CodeQuality/Rector/Class_/EventListenerToEventSubscriberRector/Fixture/with_priority_listener.php.inc
-rector-symfony/rules-tests/Configs/Rector/Closure/ServiceSetStringNameToClassNameRector/Fixture/some_class.php.inc
 rector-symfony/rules-tests/Symfony25/Rector/Array_/MaxLengthSymfonyFormOptionToAttrRector/Fixture/existing_attrs.php.inc
 rector-symfony/rules-tests/Symfony25/Rector/Array_/MaxLengthSymfonyFormOptionToAttrRector/Fixture/some_class.php.inc
 rector-symfony/rules-tests/Symfony25/Rector/Array_/MaxLengthSymfonyFormOptionToAttrRector/Fixture/some_form_factory.php.inc
-rector-symfony/rules-tests/Symfony28/Rector/MethodCall/GetToConstructorInjectionRector/Fixture/fixture.php.inc
 rector-symfony/rules-tests/Symfony30/Rector/MethodCall/FormTypeInstanceToClassConstRector/Fixture/form_add.php.inc
 rector-symfony/rules-tests/Symfony30/Rector/MethodCall/FormTypeInstanceToClassConstRector/Fixture/form_add_with_dependency.php.inc
 rector-symfony/rules-tests/Symfony30/Rector/MethodCall/OptionNameRector/Fixture/fixture2.php.inc
@@ -124,8 +117,6 @@ rector-symfony/rules-tests/Symfony30/Rector/MethodCall/ReadOnlyOptionToAttribute
 rector-symfony/rules-tests/Symfony30/Rector/MethodCall/ReadOnlyOptionToAttributeRector/Fixture/fixture2.php.inc
 rector-symfony/rules-tests/Symfony30/Rector/MethodCall/StringFormTypeToClassRector/Fixture/fixture.php.inc
 rector-symfony/rules-tests/Symfony30/Rector/MethodCall/StringFormTypeToClassRector/FixtureWithContainer/fixture.php.inc
-rector-symfony/rules-tests/Symfony34/Rector/Closure/ContainerGetNameToTypeInTestsRector/Fixture/some_class.php.inc
-rector-symfony/rules-tests/Symfony62/Rector/Class_/MessageHandlerInterfaceToAttributeRector/Fixture/manual-service_messagehandler.php.inc
 rector-symfony/rules-tests/Symfony80/Rector/MethodCall/ApplicationAddToAddCommandRector/Fixture/add_call_on_framework_bundle_application.php.inc
 rector-symfony/tests/ComposerBased/Fixture/authorization_checker_is_granted.php.inc
 rector-symfony/tests/ComposerBased/Fixture/symfony70_attribute_renames.php.inc
