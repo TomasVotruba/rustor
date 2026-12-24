@@ -16,6 +16,7 @@ SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 # the sets whose configured rules rustor reads: rustor set, repository, set file
 CONFIGURING_SETS = [
     ("annotations-to-attributes", "rector-phpunit", "config/sets/annotations-to-attributes.php"),
+    ("doctrine-annotations-to-attributes", "rector-doctrine", "config/sets/attributes/doctrine.php"),
     ("doctrine-composer-based", "rector-doctrine", "config/sets/composer-based.php"),
     ("php-version-based", "rector-src", "config/set/php-version-based.php"),
     ("phpunit-composer-based", "rector-phpunit", "config/sets/composer-based.php"),

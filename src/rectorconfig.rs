@@ -67,7 +67,10 @@ const SET_CONSTANTS: &[(&str, &str)] = &[
         "typed-collections-docblocks",
     ),
     ("DoctrineSetList::DOCTRINE_CODE_QUALITY", "doctrine-code-quality"),
-    ("DoctrineSetList::ANNOTATIONS_TO_ATTRIBUTES", ""),
+    (
+        "DoctrineSetList::ANNOTATIONS_TO_ATTRIBUTES",
+        "doctrine-annotations-to-attributes",
+    ),
     ("DoctrineSetList::GEDMO_ANNOTATIONS_TO_ATTRIBUTES", ""),
     ("DoctrineSetList::MONGODB_ANNOTATIONS_TO_ATTRIBUTES", ""),
     ("PestSetList::COMPOSER_BASED", "pest-composer-based"),
@@ -79,6 +82,12 @@ pub(crate) const CONFIGURING_SETS: &[(&str, &[&str])] = &[
     (
         "annotations-to-attributes",
         &[include_str!("../scripts/rector-sets/annotations-to-attributes.php")],
+    ),
+    (
+        "doctrine-annotations-to-attributes",
+        &[include_str!(
+            "../scripts/rector-sets/doctrine-annotations-to-attributes.php"
+        )],
     ),
     (
         "doctrine-composer-based",
@@ -110,6 +119,10 @@ const SET_FILES: &[(&str, &str)] = &[
     (
         "rector-doctrine/config/sets/composer-based.php",
         "DoctrineSetList::COMPOSER_BASED",
+    ),
+    (
+        "rector-doctrine/config/sets/attributes/doctrine.php",
+        "DoctrineSetList::ANNOTATIONS_TO_ATTRIBUTES",
     ),
     (
         "rector-doctrine/config/sets/typed-collections.php",
@@ -1252,6 +1265,27 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
     }
 
     #[test]
+    fn reads_the_rules_the_doctrine_attributes_set_configures() {
+        let config = configure(
+            "doctrine-attributes-set",
+            "->withSets([\\Rector\\Doctrine\\Set\\DoctrineSetList::ANNOTATIONS_TO_ATTRIBUTES])",
+        )
+        .expect("reads");
+        let rules: Vec<&str> = config
+            .configured
+            .iter()
+            .filter_map(|call| call.class.as_deref())
+            .map(short_name)
+            .collect();
+        assert_eq!(
+            rules,
+            ["NestedAnnotationToAttributeRector", "AnnotationToAttributeRector"]
+        );
+        assert!(config.configured.iter().all(|call| call.configuration.is_ok()));
+        assert!(config.warnings.is_empty(), "{:?}", config.warnings);
+    }
+
+    #[test]
     fn reads_partial_imports() {
         let config = configure(
             "partial-imports",
@@ -1368,7 +1402,7 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
         assert!(!picked.configured.is_empty());
         let all = project("attributes-all", "->withAttributesSets()");
         assert_eq!(all.rules, picked.rules);
-        assert_eq!(all.warnings.len(), 8);
+        assert_eq!(all.warnings.len(), 7);
         assert_eq!(
             project("attributes-flag", "->withAttributesSets(all: true)").rules,
             all.rules
