@@ -211,8 +211,13 @@ fn read_chain(mut expr: &Node<'_>, calls: &CallSet) -> Option<Chain> {
     let mut depth = 0;
     while let Node::ExprMethodCall(call) = expr {
         let name = call_name(expr)?;
-        let arguments = call_positional_arguments(expr)?;
-        match name.to_lowercase().as_str() {
+        let lowercase = name.to_lowercase();
+        let arguments = match call_positional_arguments(expr) {
+            Some(arguments) => arguments,
+            None if lowercase == "withconsecutive" && spread_argument(expr).is_some() => std::vec::Vec::new(),
+            None => return None,
+        };
+        match lowercase.as_str() {
             "expects" => {
                 if expects.is_some() || arguments.len() != 1 {
                     return None;
@@ -230,7 +235,7 @@ fn read_chain(mut expr: &Node<'_>, calls: &CallSet) -> Option<Chain> {
                 method = Some(depth);
             }
             "withconsecutive" => {
-                if consecutive.is_some() || arguments.is_empty() {
+                if consecutive.is_some() || (arguments.is_empty() && spread_argument(expr).is_none()) {
                     return None;
                 }
                 consecutive = Some(depth);
@@ -239,6 +244,7 @@ fn read_chain(mut expr: &Node<'_>, calls: &CallSet) -> Option<Chain> {
             | "willreturnonconsecutivecalls"
             | "willreturnself"
             | "willreturnargument"
+            | "willreturnreference"
             | "willthrowexception" => {
                 if will.is_some() {
                     return None;
@@ -259,6 +265,21 @@ fn read_chain(mut expr: &Node<'_>, calls: &CallSet) -> Option<Chain> {
         consecutive: consecutive?,
         will,
     })
+}
+
+/// The array of `->withConsecutive(...$items)`, its only argument spread.
+fn spread_argument<'t, 'a>(call: &'t Node<'a>) -> Option<&'t Node<'a>> {
+    let Node::ExprMethodCall(call) = call else {
+        return None;
+    };
+    match call.args.as_deref() {
+        Some([Node::Argument(argument)])
+            if argument.variadic_tkn.is_some() && argument.name.is_none() && argument.ampersand_tkn.is_none() =>
+        {
+            argument.expr.as_ref()
+        }
+        _ => None,
+    }
 }
 
 /// The method call node at depth in the chain.
@@ -384,10 +405,32 @@ fn build<'a>(
     };
     let chain_root = expression.expr.as_ref()?;
     let consecutive = chain_call(chain_root, chain.consecutive)?;
-    let consecutive_arguments = call_positional_arguments(consecutive)?;
+    let spread = spread_argument(consecutive);
+    let consecutive_arguments = call_positional_arguments(consecutive).unwrap_or_default();
     let mut sets = std::vec::Vec::with_capacity(consecutive_arguments.len());
     let mut used = UsedVariables::default();
-    for argument in &consecutive_arguments {
+    if let Some(spread) = spread {
+        used.collect(spread);
+    }
+    let spread = spread.map(source);
+    // a lone `$this->callback(fn ($item) => $item === 5)` asserts the first parameter directly, as in Rector
+    let direct = match consecutive_arguments.as_slice() {
+        [argument] => argument
+            .expr
+            .as_ref()
+            .and_then(|value| callback_assert(value, "$parameters[0]"))
+            .filter(|assert| assert.starts_with("$this->assertSame(")),
+        _ => None,
+    };
+    if let (Some(_), Some(value)) = (
+        &direct,
+        consecutive_arguments
+            .first()
+            .and_then(|argument| argument.expr.as_ref()),
+    ) {
+        used.collect(value);
+    }
+    for argument in consecutive_arguments.iter().filter(|_| direct.is_none()) {
         let Some(Node::ExprArray(array)) = &argument.expr else {
             return None;
         };
@@ -415,6 +458,7 @@ fn build<'a>(
 
     let mut per_call_returns = std::vec::Vec::new();
     let mut final_statement = String::new();
+    let mut reference = None;
     if let Some(will_depth) = chain.will {
         let will = chain_call(chain_root, will_depth)?;
         let will_name = call_name(will)?.to_lowercase();
@@ -430,7 +474,7 @@ fn build<'a>(
                 used.collect(value);
             }
             "willreturnonconsecutivecalls" => {
-                if will_arguments.len() != sets.len() {
+                if spread.is_some() || will_arguments.len() != sets.len() {
                     return None;
                 }
                 for argument in &will_arguments {
@@ -456,6 +500,15 @@ fn build<'a>(
                     return None;
                 }
                 final_statement = format!("return $parameters[{}];", source(value));
+            }
+            "willreturnreference" => {
+                if will_arguments.len() != 1 {
+                    return None;
+                }
+                let value = first_argument()?;
+                final_statement = format!("return {};", source(value));
+                used.collect(value);
+                reference = Some(variable_name(value).map(str::to_string));
             }
             "willthrowexception" => {
                 if will_arguments.len() != 1 {
@@ -485,9 +538,23 @@ fn build<'a>(
         indent.to_string()
     };
 
+    // a reference returned points to the outer variable, not to a copy
+    let referenced = reference.clone().flatten();
     let mut uses = vec!["$matcher".to_string()];
-    uses.extend(used.names);
-    let mut code = format!("function (...$parameters) use ({}) {{\n", uses.join(", "));
+    uses.extend(used.names.into_iter().map(|name| match &referenced {
+        Some(referenced) if *referenced == name => format!("&{name}"),
+        _ => name,
+    }));
+    let by_reference = if reference.is_some() { "&" } else { "" };
+    let mut code = format!("function {by_reference}(...$parameters) use ({}) {{\n", uses.join(", "));
+    if let Some(direct) = &direct {
+        code.push_str(&format!("{closure_indent}    {direct}\n"));
+    }
+    if let Some(spread) = &spread {
+        code.push_str(&format!(
+            "{closure_indent}    $this->assertSame({spread}[$matcher->numberOfInvocations() - 1], $parameters);\n"
+        ));
+    }
     for (index, assertions) in sets.iter().enumerate() {
         code.push_str(&format!(
             "{closure_indent}    if ($matcher->numberOfInvocations() === {}) {{\n",
@@ -613,6 +680,58 @@ fn set_argument_trivia<'a>(arena: &'a Arena, statement: &mut Node<'a>, depth: us
     }
 }
 
+/// The direct assert of `$this->callback(fn ($item) => $item === 5)`, a comparison of the parameter or an
+/// `empty()` check of it, as Rector unwraps it.
+fn callback_assert(value: &Node<'_>, parameter: &str) -> Option<String> {
+    let Node::ExprMethodCall(call) = value else {
+        return None;
+    };
+    if !is_this_variable(call.var.as_ref()) || !call_name(value)?.eq_ignore_ascii_case("callback") {
+        return None;
+    }
+    let arguments = call_positional_arguments(value)?;
+    let [argument] = arguments.as_slice() else {
+        return None;
+    };
+    let Some(Node::ExprArrowFunction(arrow)) = &argument.expr else {
+        return None;
+    };
+    let [Node::Parameter(item)] = arrow.params.as_deref().unwrap_or_default() else {
+        return None;
+    };
+    let item_name = item.var.as_ref().and_then(variable_name)?;
+    let is_item = |expr: Option<&Node<'_>>| expr.and_then(variable_name) == Some(item_name);
+    match arrow.expr.as_ref()? {
+        Node::ExprBinaryIdentical(identical) => {
+            let compared = if is_item(identical.left.as_ref()) {
+                identical.right.as_ref()?
+            } else if is_item(identical.right.as_ref()) {
+                identical.left.as_ref()?
+            } else {
+                return None;
+            };
+            let mut mentions_item = false;
+            inspect(compared, &mut |node| {
+                mentions_item |= variable_name(node) == Some(item_name);
+                !mentions_item
+            });
+            (!mentions_item).then(|| format!("$this->assertSame({}, {parameter});", source(compared)))
+        }
+        Node::ExprBooleanNot(not) => match not.expr.as_ref()? {
+            Node::ExprEmpty(empty) if is_item(empty.expr.as_ref()) => {
+                Some(format!("$this->assertNotEmpty({parameter});"))
+            }
+            _ => None,
+        },
+        Node::ExprEmpty(empty) if is_item(empty.expr.as_ref()) => Some(format!("$this->assertEmpty({parameter});")),
+        _ => None,
+    }
+}
+
+fn is_this_variable(expr: Option<&Node<'_>>) -> bool {
+    expr.and_then(variable_name) == Some("$this")
+}
+
 /// The assertion for the parameter at index.
 fn assert_item(value: &Node<'_>, index: usize, calls: &CallSet, scalars: &HashSet<usize>) -> Option<String> {
     let parameter = format!("$parameters[{index}]");
@@ -623,6 +742,9 @@ fn assert_item(value: &Node<'_>, index: usize, calls: &CallSet, scalars: &HashSe
             let name = call_name(value)?;
             if !calls.contains(value) || !CONSTRAINT_FACTORIES.contains(&name.to_lowercase().as_str()) {
                 return None;
+            }
+            if let Some(assert) = callback_assert(value, &parameter) {
+                return Some(assert);
             }
             if let Some(arguments) = call_positional_arguments(value)
                 && name.eq_ignore_ascii_case("equalTo")
@@ -932,7 +1054,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     }
 
     #[test]
-    fn leaves_will_willreturnmap_and_spread_arguments_untouched() {
+    fn leaves_will_and_willreturnmap_untouched() {
         let source = r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -940,10 +1062,137 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     {
         $this->mock->expects($this->exactly(2))->method('run')->withConsecutive([1], [2])->will($this->returnValue(5));
         $this->mock->expects($this->exactly(2))->method('run')->withConsecutive([1], [2])->willReturnMap([[1, 5]]);
-        $this->mock->expects($this->exactly(2))->method('run')->withConsecutive(...$items);
     }
 }"#;
         check(source, source);
+    }
+
+    #[test]
+    fn asserts_the_parameters_of_each_call_from_a_spread_array() {
+        check(
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($items)
+    {
+        $this->personServiceMock->method('prepare')
+            ->expects($this->exactly(count($items)))
+            ->withConsecutive(
+                ...$items
+            );
+    }
+}"#,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($items)
+    {
+        $matcher = $this->exactly(count($items));
+        $this->personServiceMock->method('prepare')
+            ->expects($matcher)
+            ->willReturnCallback(
+                function (...$parameters) use ($matcher, $items) {
+                    $this->assertSame($items[$matcher->numberOfInvocations() - 1], $parameters);
+                }
+            );
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn unwraps_callbacks_comparing_the_parameter() {
+        check(
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $this->someMock->expects($this->exactly(2))
+            ->method('prepare')
+            ->withConsecutive(
+                [
+                    $this->callback(fn ($item): bool => $item === 5),
+                    $this->callback(fn ($item): bool => 5 === $item),
+                    $this->callback(fn ($item): bool => ! empty($item)),
+                    $this->callback(fn ($item): bool => empty($item))
+                ]
+            );
+        $this->otherMock->expects($this->exactly(2))
+            ->method('prepare')
+            ->withConsecutive(
+                $this->callback(fn ($item): bool => $item === 5),
+            );
+    }
+}"#,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $matcher = $this->exactly(2);
+        $this->someMock->expects($matcher)
+            ->method('prepare')
+            ->willReturnCallback(
+                function (...$parameters) use ($matcher) {
+                    if ($matcher->numberOfInvocations() === 1) {
+                        $this->assertSame(5, $parameters[0]);
+                        $this->assertSame(5, $parameters[1]);
+                        $this->assertNotEmpty($parameters[2]);
+                        $this->assertEmpty($parameters[3]);
+                    }
+                }
+            );
+        $matcher = $this->exactly(2);
+        $this->otherMock->expects($matcher)
+            ->method('prepare')
+            ->willReturnCallback(
+                function (...$parameters) use ($matcher) {
+                    $this->assertSame(5, $parameters[0]);
+                },
+            );
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn returns_a_reference_from_the_callback() {
+        check(
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $value = 42;
+        $this->userServiceMock->expects(self::exactly(2))
+            ->method('prepare')
+            ->withConsecutive(
+                [1],
+            )
+            ->willReturnReference($value);
+    }
+}"#,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $value = 42;
+        $matcher = self::exactly(2);
+        $this->userServiceMock->expects($matcher)
+            ->method('prepare')
+            ->willReturnCallback(
+                function &(...$parameters) use ($matcher, &$value) {
+                    if ($matcher->numberOfInvocations() === 1) {
+                        $this->assertSame(1, $parameters[0]);
+                    }
+                    return $value;
+                },
+            );
+    }
+}"#,
+        );
     }
 
     #[test]
