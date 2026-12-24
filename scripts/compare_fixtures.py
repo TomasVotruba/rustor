@@ -35,10 +35,11 @@ CLASS_LIKE = re.compile(r"^\s*((final|abstract|readonly)\s+)*(class|interface|tr
 
 def find_fixtures(repository):
     """Yields each fixture with its config, the composer.json and the directory of its test, and what its repository
-    gives every test: the autoloaded files, the required package versions and the class map."""
+    gives every test: the autoloaded files, the required package versions, the class map and the PSR-4 prefixes."""
     composer = json.loads((repository / "composer.json").read_text()) if (repository / "composer.json").is_file() else {}
     required = required_versions(composer)
     class_map = classmap(repository, composer)
+    psr4 = psr4_prefixes(repository, composer)
     autoloaded = {
         (repository / file).resolve()
         for section in ("autoload", "autoload-dev")
@@ -54,7 +55,16 @@ def find_fixtures(repository):
             composer_json = test.parent / composer_json[1] if composer_json is not None else None
             for directory in FIXTURE_DIRECTORY.findall(code):
                 for fixture in sorted((test.parent / directory).rglob("*.php.inc")):
-                    yield fixture, test.parent / config[1], composer_json, test.parent, autoloaded, required, class_map
+                    yield (
+                        fixture,
+                        test.parent / config[1],
+                        composer_json,
+                        test.parent,
+                        autoloaded,
+                        required,
+                        class_map,
+                        psr4,
+                    )
 
 
 def classmap(repository, composer):
@@ -71,6 +81,29 @@ def classmap(repository, composer):
                     name = f"{namespace[1]}\\{name}" if namespace is not None else name
                     entries.append(f"    '{name.replace(chr(92), chr(92) * 2)}' => '{file}',\n")
     return "<?php\n\nreturn array(\n" + "".join(entries) + ");\n"
+
+
+def psr4_prefixes(repository, composer):
+    """Composer's autoload_psr4.php of the classes of the repository and of the rector-src next to it, which every
+    Rector test autoloads."""
+    prefixes = {}
+    for root, autoload in ((repository, composer.get("autoload", {})), rector_src_autoload(repository)):
+        for prefix, paths in autoload.get("psr-4", {}).items():
+            paths = [paths] if isinstance(paths, str) else paths
+            prefixes.setdefault(prefix, []).extend(str(root / path) for path in paths)
+    entries = []
+    for prefix, paths in sorted(prefixes.items()):
+        directories = ", ".join(f"'{path}'" for path in paths)
+        entries.append(f"    '{prefix.replace(chr(92), chr(92) * 2)}' => array({directories}),\n")
+    return "<?php\n\nreturn array(\n" + "".join(entries) + ");\n"
+
+
+def rector_src_autoload(repository):
+    """The rector-src clone next to another repository, with the autoload section of its composer.json."""
+    rector_src = repository.parent / "rector-src"
+    if repository.name == "rector-src" or not (rector_src / "composer.json").is_file():
+        return rector_src, {}
+    return rector_src, json.loads((rector_src / "composer.json").read_text()).get("autoload", {})
 
 
 def is_autoloaded(file, autoloaded):
@@ -146,7 +179,7 @@ def normalize(code):
     return code.replace("\r\n", "\n").strip().removesuffix("?>").strip()
 
 
-def compare(binary, fixture, config, composer_json, test_directory, autoloaded, required, class_map):
+def compare(binary, fixture, config, composer_json, test_directory, autoloaded, required, class_map, psr4):
     """Returns None when rustor prints what Rector does, else the diff or the error."""
     parts = re.split(r"\n-----\r?\n", fixture.read_bytes().decode("utf-8", "surrogateescape"))
     source = parts[0]
@@ -170,7 +203,7 @@ def compare(binary, fixture, config, composer_json, test_directory, autoloaded, 
         installed.parent.mkdir(parents=True)
         installed.write_text(installed_json(config, composer_json, required))
         (installed.parent / "autoload_classmap.php").write_text(class_map)
-        (installed.parent / "autoload_psr4.php").write_text("<?php\n\nreturn array(\n);\n")
+        (installed.parent / "autoload_psr4.php").write_text(psr4)
         if (test_directory / "Source").is_dir():
             shutil.copytree(
                 test_directory / "Source",
