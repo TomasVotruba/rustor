@@ -7,7 +7,6 @@ Usage: scripts/generate_rector_config_data.py <rector-src> [<rector-phpunit> <re
 
 import os
 import re
-import shutil
 import sys
 
 from compare_sets import level_rules, set_rules
@@ -15,7 +14,23 @@ from compare_sets import level_rules, set_rules
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 
 # the sets whose configured rules rustor reads: rustor set, repository, set file
-CONFIGURING_SETS = [("doctrine-composer-based", "rector-doctrine", "config/sets/composer-based.php")]
+CONFIGURING_SETS = [
+    ("annotations-to-attributes", "rector-phpunit", "config/sets/annotations-to-attributes.php"),
+    ("doctrine-composer-based", "rector-doctrine", "config/sets/composer-based.php"),
+    ("php-version-based", "rector-src", "config/set/php-version-based.php"),
+    ("phpunit-composer-based", "rector-phpunit", "config/sets/composer-based.php"),
+    ("symfony-composer-based", "rector-symfony", "config/sets/symfony/composer-based.php"),
+    ("twig-composer-based", "rector-symfony", "config/sets/twig/composer-based.php"),
+]
+
+# code of a set that rustor, which reads the set without running it, takes as plain values: set, code, replacement
+READABLE = [
+    (
+        "symfony-composer-based",
+        "$unionTypeReflectionClass->newInstanceWithoutConstructor()",
+        "new UnionType($scalarArrayObjectUnionedTypes)",
+    ),
+]
 
 LEVELS = {
     "type-declaration": "TypeDeclarationLevel",
@@ -65,7 +80,19 @@ def main():
     for set_name, repository_name, file in CONFIGURING_SETS:
         for repository in sys.argv[1:]:
             if os.path.basename(os.path.normpath(repository)) == repository_name:
-                shutil.copyfile(os.path.join(repository, file), os.path.join(SCRIPTS, "rector-sets", f"{set_name}.php"))
+                copy_set(set_name, os.path.join(repository, file))
+
+
+def copy_set(set_name, file):
+    with open(file, encoding="utf-8") as handle:
+        code = handle.read()
+    for readable_set, unreadable, readable in READABLE:
+        if readable_set == set_name:
+            if unreadable not in code:
+                sys.exit(f"{file}: {unreadable} is gone, update READABLE")
+            code = code.replace(unreadable, readable)
+    with open(os.path.join(SCRIPTS, "rector-sets", f"{set_name}.php"), "w", encoding="utf-8") as handle:
+        handle.write(code)
 
 
 if __name__ == "__main__":

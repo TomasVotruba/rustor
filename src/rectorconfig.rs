@@ -73,11 +73,37 @@ const SET_CONSTANTS: &[(&str, &str)] = &[
     ("PestSetList::COMPOSER_BASED", "pest-composer-based"),
 ];
 
-/// The Rector sets that configure rules rustor runs, with their config file, which is read as a rector.php.
-const CONFIGURING_SETS: &[(&str, &str)] = &[(
-    "doctrine-composer-based",
-    include_str!("../scripts/rector-sets/doctrine-composer-based.php"),
-)];
+/// The Rector sets that configure rules rustor runs, with their config files, each read as a rector.php. A set
+/// another one loads comes first, as Rector registers it.
+pub(crate) const CONFIGURING_SETS: &[(&str, &[&str])] = &[
+    (
+        "annotations-to-attributes",
+        &[include_str!("../scripts/rector-sets/annotations-to-attributes.php")],
+    ),
+    (
+        "doctrine-composer-based",
+        &[include_str!("../scripts/rector-sets/doctrine-composer-based.php")],
+    ),
+    (
+        "php-version-based",
+        &[include_str!("../scripts/rector-sets/php-version-based.php")],
+    ),
+    (
+        "phpunit-composer-based",
+        &[
+            include_str!("../scripts/rector-sets/annotations-to-attributes.php"),
+            include_str!("../scripts/rector-sets/phpunit-composer-based.php"),
+        ],
+    ),
+    (
+        "symfony-composer-based",
+        &[include_str!("../scripts/rector-sets/symfony-composer-based.php")],
+    ),
+    (
+        "twig-composer-based",
+        &[include_str!("../scripts/rector-sets/twig-composer-based.php")],
+    ),
+];
 
 /// The set files of Rector extensions, from the package directory, with their set constants.
 const SET_FILES: &[(&str, &str)] = &[
@@ -142,26 +168,6 @@ const CONFIGURED_IN_SETS: &[(&str, &str)] = &[
         "RemoveFuncCallArgRector, RenameFunctionRector, RenameCastRector, StaticCallToFuncCallRector, \
          ArgumentAdderRector, RenameMethodRector, RenameClassConstFetchRector, RemoveFuncCallRector, \
          RenameConstantRector",
-    ),
-    (
-        "annotations-to-attributes",
-        "AnnotationToAttributeRector, AnnotationWithValueToAttributeRector",
-    ),
-    (
-        "phpunit-composer-based",
-        "AddParamTypeDeclarationRector, AddReturnTypeDeclarationRector, AnnotationToAttributeRector, \
-         AnnotationWithValueToAttributeRector, RenameClassRector, RenameMethodRector",
-    ),
-    (
-        "symfony-composer-based",
-        "AddParamTypeDeclarationRector, AddReturnTypeDeclarationRector, AnnotationToAttributeRector, \
-         ArgumentAdderRector, ArgumentRemoverRector, ChangeMethodVisibilityRector, RenameAttributeRector, \
-         RenameClassConstFetchRector, RenameClassRector, RenameFunctionRector, RenameMethodRector, \
-         RenamePropertyRector",
-    ),
-    (
-        "twig-composer-based",
-        "AddReturnTypeDeclarationRector, RenameClassRector, RenameMethodRector",
     ),
     (
         "downgrade-php80",
@@ -781,15 +787,21 @@ impl Selection {
         let mut configured = Vec::new();
         let mut rules: Vec<&'static str> = Vec::new();
         let sets = std::mem::take(&mut self.sets);
+        let mut read_sources: Vec<&str> = Vec::new();
         for set_name in sets {
             let set_rules = set::SETS
                 .iter()
                 .find(|(name, _)| *name == set_name)
                 .map_or(&[][..], |(_, rules)| *rules);
             match CONFIGURING_SETS.iter().find(|(name, _)| *name == set_name) {
-                Some((_, source)) => {
-                    let set_php = rectorphp::parse_source(source.as_bytes(), &self.root);
-                    configured.extend(set_php.configured);
+                Some((_, sources)) => {
+                    // once, also when two sets load the file
+                    for source in *sources {
+                        if !read_sources.contains(source) {
+                            configured.extend(rectorphp::parse_source(source.as_bytes(), &self.root).configured);
+                            read_sources.push(source);
+                        }
+                    }
                 }
                 None if set_rules.iter().any(|rule| package_constraints.allow(rule)) => {
                     self.warn_configured_rules(set_name);
@@ -837,10 +849,17 @@ impl Selection {
         }
         let only_version_bound = selected > 0 && rules.is_empty();
         configured.extend(configured_in_file);
+        // the version picked in withPhpSets() is the target of its rules, even above the one of the project
+        let target_php_id = ceiling
+            .or(php_version)
+            .map(|version| version.major * 10000 + version.minor * 100);
         configured.retain(|call| {
             call.package
                 .as_ref()
                 .is_none_or(|(package, constraint)| package_constraints.installs(package, constraint))
+                && call
+                    .php_version
+                    .is_none_or(|id| target_php_id.is_none_or(|target| id <= target))
         });
         let mut seen = HashSet::new();
         rules.retain(|rule| seen.insert(*rule));
@@ -1337,10 +1356,11 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
         };
         let picked = project("attributes-picked", "->withAttributesSets(phpunit: true)");
         assert!(picked.rules.contains(&"covers-annotation-to-attribute".to_string()));
-        assert_eq!(picked.warnings.len(), 1);
+        assert!(picked.warnings.is_empty(), "{:?}", picked.warnings);
+        assert!(!picked.configured.is_empty());
         let all = project("attributes-all", "->withAttributesSets()");
         assert_eq!(all.rules, picked.rules);
-        assert_eq!(all.warnings.len(), 9);
+        assert_eq!(all.warnings.len(), 8);
         assert_eq!(
             project("attributes-flag", "->withAttributesSets(all: true)").rules,
             all.rules
@@ -1433,6 +1453,81 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
                 .as_ref()
                 .is_some_and(|(package, _)| package == "doctrine/dbal")
         }));
+    }
+
+    #[test]
+    fn reads_the_rules_every_set_configures() {
+        for (set_name, sources) in CONFIGURING_SETS {
+            for source in *sources {
+                let set_php = rectorphp::parse_source(source.as_bytes(), Path::new("/project"));
+                assert!(!set_php.has_errors, "{set_name}");
+                assert!(!set_php.configured.is_empty(), "{set_name}");
+                for call in &set_php.configured {
+                    assert!(call.class.is_some(), "{set_name}:{}", call.line);
+                    assert!(call.configuration.is_ok(), "{set_name}:{}", call.line);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn takes_the_configured_rules_of_php_sets_up_to_the_version() {
+        let versions = |name: &str, calls: &str| -> Vec<u64> {
+            let config = configure(name, calls).expect("reads");
+            assert!(config.warnings.is_empty(), "{:?}", config.warnings);
+            config.configured.iter().filter_map(|call| call.php_version).collect()
+        };
+        let from_composer = versions("php-sets-configured", "->withPhpSets()");
+        assert!(from_composer.contains(&80000));
+        assert!(from_composer.iter().all(|id| *id <= 80200), "{from_composer:?}");
+        // the picked version is the target, even above the one of composer.json
+        assert!(versions("php-sets-configured-higher", "->withPhpSets(php85: true)").contains(&80500));
+        let lower = versions("php-sets-configured-lower", "->withPhpSets(php74: true)");
+        assert!(lower.iter().all(|id| *id <= 70400), "{lower:?}");
+    }
+
+    #[test]
+    fn takes_the_configured_rules_of_the_phpunit_sets_of_the_installed_version() {
+        let read = |name: &str, version: &str| {
+            let installed =
+                format!(r#"{{"packages": [{{"name": "phpunit/phpunit", "version_normalized": "{version}"}}]}}"#);
+            Project::new(
+                name,
+                &[
+                    (
+                        "rector.php",
+                        "<?php return \\Rector\\Config\\RectorConfig::configure()\n\
+                         ->withSets([\\Rector\\PHPUnit\\Set\\PHPUnitSetList::COMPOSER_BASED])\n\
+                         ->withAttributesSets(phpunit: true);",
+                    ),
+                    ("vendor/composer/installed.json", &installed),
+                ],
+            )
+            .read()
+            .expect("reads")
+        };
+        let constraints = |config: &RectorConfig| -> Vec<String> {
+            let packages = config.configured.iter().filter_map(|call| call.package.clone());
+            packages.map(|(_, constraint)| constraint).collect()
+        };
+        let old = read("phpunit-composer-based-9", "9.6.0.0");
+        assert!(old.warnings.is_empty(), "{:?}", old.warnings);
+        assert!(constraints(&old).contains(&">=9.1".to_string()));
+        assert!(!constraints(&old).contains(&">=10.0".to_string()));
+        // the annotation set it loads is configured first, and once
+        let new = read("phpunit-composer-based-10", "10.5.0.0");
+        assert_eq!(
+            new.configured[0].class.as_deref().map(short_name),
+            Some("AnnotationWithValueToAttributeRector")
+        );
+        assert!(constraints(&new).contains(&">=10.0".to_string()));
+        let annotation_rules = |config: &RectorConfig| {
+            let classes = config.configured.iter().filter_map(|call| call.class.as_deref());
+            classes
+                .filter(|class| short_name(class) == "AnnotationToAttributeRector")
+                .count()
+        };
+        assert_eq!(annotation_rules(&new), 2);
     }
 
     #[test]

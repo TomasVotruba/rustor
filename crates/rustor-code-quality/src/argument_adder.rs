@@ -92,6 +92,10 @@ impl ArgumentAdder {
             let Some(position) = position else {
                 return Err(format!("incomplete argument addition {item}"));
             };
+            // one without an argument name adds nothing, as in Rector
+            if !class_name.is_empty() && !method_name.is_empty() && item.get("argumentName") == Some(&Value::Null) {
+                continue;
+            }
             if class_name.is_empty() || method_name.is_empty() || argument_name.is_empty() {
                 return Err(format!("incomplete argument addition {item}"));
             }
@@ -1226,6 +1230,15 @@ function run(\Source\SomeContainerBuilder $known)
             source,
             "<?php class A { public function one(?\\App\\B $x = null) {} public function two($x = 1) {} public function three(null|string $x = null) {} public function four(?int $x) {} }",
         );
+    }
+
+    #[test]
+    fn configure_leaves_out_an_addition_without_a_name() {
+        let mut rule = ArgumentAdder::new();
+        let configuration = r#"[{"@class": "Rector\\Arguments\\ValueObject\\ArgumentAdder", "class": "A", "method": "b", "position": 0, "argumentName": null, "argumentDefaultValue": null, "argumentType": null, "scope": "method_call"}]"#;
+        rule.configure(configuration).expect("configure");
+        let source = "<?php function f(A $a) { $a->b(); }";
+        assert_rule(&rule, source, source);
     }
 
     #[test]

@@ -144,8 +144,11 @@ version, is an error, never applied in part. So is a rule that needs configurati
 without it, unless `--rule` names the rule too. A run of the whole `rector.php` warns about a rule it cannot run as
 configured and runs the others.
 
-Only `rector.php` itself is read. Rules configured in a file it loads with `import()`, `sets()` or `withSets()`, or in
-one of Rector's sets, are not. A file that is not a set constant of Rector gets a warning.
+Only `rector.php` itself is read, rules configured in a file it loads with `import()`, `sets()` or `withSets()` are
+not, and a file that is not a set of Rector gets a warning. The PHP sets, the PHPUnit annotation set and the
+composer-based sets of PHPUnit, Symfony, Twig and Doctrine run the rules they configure too, each for the PHP version
+or the installed package version it is bound to. The other sets of Rector that configure rules run without them, with
+a warning.
 
 Why the changes are safe
 ------------------------

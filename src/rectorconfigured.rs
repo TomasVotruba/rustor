@@ -150,6 +150,7 @@ const OBJECTS: &[(&str, &[&str])] = &[
     (r"PHPStan\Type\ArrayType", &["keyType", "itemType"]),
     (r"PHPStan\Type\BooleanType", &[]),
     (r"PHPStan\Type\CallableType", &[]),
+    (r"PHPStan\Type\Constant\ConstantBooleanType", &["value"]),
     (r"PHPStan\Type\FloatType", &[]),
     (r"PHPStan\Type\IntegerType", &[]),
     (r"PHPStan\Type\IterableType", &["keyType", "itemType"]),
@@ -657,6 +658,7 @@ fn constant(class: &str, name: &str) -> Option<Json> {
         (r"Rector\Arguments\NodeAnalyzer\ArgumentAddingScope", "SCOPE_PARENT_CALL") => json!("parent_call"),
         (r"Rector\Arguments\NodeAnalyzer\ArgumentAddingScope", "SCOPE_METHOD_CALL") => json!("method_call"),
         (r"Rector\Arguments\NodeAnalyzer\ArgumentAddingScope", "SCOPE_CLASS_METHOD") => json!("class_method"),
+        (r"Rector\ValueObject\MethodName", "CONSTRUCT") => json!("__construct"),
         (r"PhpParser\Node\Expr\Cast\Bool_", "KIND_BOOL")
         | (r"PhpParser\Node\Expr\Cast\Double", "KIND_DOUBLE")
         | (r"PhpParser\Node\Expr\Cast\Int_", "KIND_INT")
@@ -1153,6 +1155,22 @@ return $config->withConfiguredRule(SomeRector::class, $a);",
             panic!("a rule without a port is reported");
         };
         assert!(unrunnable.reason.contains(r"App\OwnRector"));
+    }
+
+    #[test]
+    fn builds_the_rules_every_set_configures() {
+        for (set_name, sources) in crate::rectorconfig::CONFIGURING_SETS {
+            for source in *sources {
+                let project = Project::new(&format!("set-{set_name}"), source);
+                let rules = project.configured_rules();
+                assert!(!rules.is_empty(), "{set_name}");
+                for rule in rules {
+                    if let Err(unrunnable) = rule {
+                        panic!("{set_name}: {}", unrunnable.reason);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

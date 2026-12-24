@@ -93,6 +93,8 @@ pub(crate) struct ConfiguredCall {
     pub configuration: Result<Value, &'static str>,
     /// The package and the version constraint of `withComposerBasedRule()`.
     pub package: Option<(String, String)>,
+    /// The PHP version id of `ruleWithConfigurationPhpVersionBound()`, the lowest the rule is registered for.
+    pub php_version: Option<u64>,
     pub line: i32,
 }
 
@@ -522,7 +524,13 @@ impl Reader {
             }
             _ => None,
         };
-        let configuration = if version_bound && package.is_none() {
+        let php_version = match argument(2, "phpVersion") {
+            Some(Value::Constant(class, name)) if method == "ruleWithConfigurationPhpVersionBound" => {
+                php_version_id(&class, &name)
+            }
+            _ => None,
+        };
+        let configuration = if version_bound && package.is_none() && php_version.is_none() {
             Err("it is bound to a PHP or package version")
         } else if self.place.is_some() {
             Err("it is registered in a condition or a loop of unknown length")
@@ -533,6 +541,7 @@ impl Reader {
             class,
             configuration,
             package,
+            php_version,
             line: line(call),
         });
     }

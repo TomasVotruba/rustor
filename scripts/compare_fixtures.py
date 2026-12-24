@@ -21,12 +21,15 @@ from pathlib import Path
 
 DIFFERENCES = Path(__file__).with_name("fixture-differences.txt")
 PACKAGE_CONSTRAINTS = Path(__file__).with_name("rector-package-constraints.txt")
+# the copies of the Rector sets that configure rules by the installed package versions
+CONFIGURING_SETS = Path(__file__).with_name("rector-sets")
+SET_PACKAGE = re.compile(r"\], '([\w.-]+/[\w.-]+)', '")
 # the version Rector tests run with, unless their config sets one
 COMPOSER_JSON = '{"require": {"php": "^8.5"}}'
 FIXTURE_DIRECTORY = re.compile(r"yieldFilesFromDirectory\(\s*__DIR__\s*\.\s*'/([^']+)'")
 CONFIG_FILE = re.compile(r"function provideConfigFilePath\(\).*?return __DIR__\s*\.\s*'/([^']+)'", re.S)
 COMPOSER_JSON_FILE = re.compile(r"function provideComposerJsonFilePath\(\).*?return __DIR__\s*\.\s*'/([^']+)'", re.S)
-SETS = re.compile(r"SetList::|withComposerBased|withAttributesSets|withPreparedSets")
+SETS = re.compile(r"SetList::|withComposerBased|withAttributesSets|withPreparedSets|/config/sets/")
 SET_FILE = re.compile(r"__DIR__\s*\.\s*'(/[^']*/config/sets/[^']+)'")
 # a Symfony container dump the config reads, e.g. `__DIR__ . '/../xml/services.xml'`
 CONTAINER_XML = re.compile(r"__DIR__\s*\.\s*'/([^']+\.xml)'")
@@ -127,8 +130,11 @@ PACKAGE_VERSIONS = read_package_versions()
 
 
 def required_versions(composer):
-    """The lowest version of each package the repository requires that a rule is bound to, as its tests install it."""
+    """The lowest version of each package the repository requires that a rule or the configuration of a set is bound
+    to, as its tests install it."""
     bound = {package for bindings in PACKAGE_VERSIONS.values() for package, _ in bindings}
+    for set_file in CONFIGURING_SETS.glob("*.php"):
+        bound.update(SET_PACKAGE.findall(set_file.read_text()))
     versions = {}
     for section in ("require", "require-dev"):
         for package, constraint in composer.get(section, {}).items():

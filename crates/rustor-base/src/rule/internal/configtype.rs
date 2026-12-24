@@ -15,6 +15,7 @@ const PHP71: u64 = 701;
 const PHP72: u64 = 702;
 const PHP80: u64 = 800;
 const PHP81: u64 = 801;
+const PHP82: u64 = 802;
 
 /// The native type a PHPStan type class renders as.
 fn builtin_type(class: &str) -> Option<&'static str> {
@@ -110,6 +111,13 @@ pub fn parse(raw: &Value) -> Option<Type> {
             }
             return (!union.members.is_empty()).then_some(union);
         }
+        "PHPStan\\Type\\Constant\\ConstantBooleanType" => {
+            let value = raw.get("value").and_then(Value::as_bool)?;
+            return Some(Type {
+                members: vec![value.to_string()],
+                nullable: false,
+            });
+        }
         _ => {}
     }
 
@@ -202,6 +210,10 @@ impl Type {
         }
 
         if let [member] = self.members.as_slice() {
+            // only read as a member of a union
+            if matches!(member.as_str(), "false" | "true") {
+                return None;
+            }
             let node = member_node(arena, member);
             if !self.nullable {
                 return Some(node);
@@ -311,6 +323,7 @@ fn supports(member: &str, position: Position, php_version: Option<Version>) -> b
         "mixed" => at_least(php_version, PHP80),
         "iterable" | "null" => at_least(php_version, PHP71),
         "object" => at_least(php_version, PHP72),
+        "true" => at_least(php_version, PHP82),
         _ => true,
     }
 }
@@ -346,7 +359,7 @@ mod tests {
     #[test]
     fn node() {
         let php74 = Some(Version::new(7, 4));
-        let cases: [(&str, Position, Option<Version>, &str); 12] = [
+        let cases: [(&str, Position, Option<Version>, &str); 14] = [
             (
                 r#"{"@class": "PHPStan\\Type\\StringType"}"#,
                 Position::Param,
@@ -412,6 +425,18 @@ mod tests {
                 r#"{"@class": "PHPStan\\Type\\Constant\\ConstantBooleanType", "value": false}"#,
                 Position::Param,
                 None,
+                "",
+            ),
+            (
+                r#"{"@class": "PHPStan\\Type\\UnionType", "types": [{"@class": "PHPStan\\Type\\StringType"}, {"@class": "PHPStan\\Type\\Constant\\ConstantBooleanType", "value": false}]}"#,
+                Position::Return,
+                None,
+                "string|false",
+            ),
+            (
+                r#"{"@class": "PHPStan\\Type\\UnionType", "types": [{"@class": "PHPStan\\Type\\StringType"}, {"@class": "PHPStan\\Type\\Constant\\ConstantBooleanType", "value": true}]}"#,
+                Position::Return,
+                Some(Version::new(8, 1)),
                 "",
             ),
         ];
