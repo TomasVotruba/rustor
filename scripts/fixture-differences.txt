@@ -19,7 +19,6 @@ rector-phpunit/rules-tests/PHPUnit100/Rector/StmtsAwareInterface/WithConsecutive
 rector-phpunit/rules-tests/PHPUnit100/Rector/StmtsAwareInterface/WithConsecutiveRector/Fixture/combine_with_will_return_on_consecutive_calls_variable.php.inc
 rector-phpunit/rules-tests/PHPUnit100/Rector/StmtsAwareInterface/WithConsecutiveRector/Fixture/compare_new_with_equals.php.inc
 rector-phpunit/rules-tests/PHPUnit100/Rector/StmtsAwareInterface/WithConsecutiveRector/Fixture/merge_with_return_callback.php.inc
-rector-phpunit/rules-tests/PHPUnit90/Rector/Class_/TestListenerToHooksRector/Fixture/before_list_hook.php.inc
 rector-phpunit/tests/AnnotationsToAttributes/Fixture/pre_post_condition.php.inc
 rector-phpunit/tests/AnnotationsToAttributes/Fixture/small_fixture.php.inc
 rector-phpunit/tests/ComposerBased/Fixture/backup_static_properties.php.inc

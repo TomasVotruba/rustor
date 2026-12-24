@@ -6,6 +6,7 @@ use php_parser::token::TokenId;
 use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::blankline;
 use rustor_base::rule::internal::methodparam::add_type;
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier, identifier_name, move_leading_trivia};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, remove_statements, set_leading_trivia};
@@ -217,6 +218,7 @@ fn variable_name<'a>(parameter: &Parameter<'a>) -> Option<&'a str> {
 
 fn refactor<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, hooks: &[&'static Hook]) {
     if let Some(statements) = &mut class.stmts {
+        let count = statements.len();
         remove_statements(
             arena,
             statements,
@@ -228,6 +230,10 @@ fn refactor<'a>(arena: &'a Arena, class: &mut StmtClass<'a>, hooks: &[&'static H
             {
                 to_hook_method(arena, method, hook);
             }
+        }
+        // Rector prints the members afresh once one is gone
+        if statements.len() != count {
+            blankline::collapse(arena, statements, &mut class.close_curly_bracket_tkn);
         }
     }
     rewrite_implements(arena, class, hooks);
@@ -388,7 +394,6 @@ final class BeforeListHook implements \PHPUnit\Runner\BeforeTestHook, \PHPUnit\R
     {
         echo 'start test!';
     }
-
     public function executeAfterTest(string $test, float $time): void
     {
         dump($time);
