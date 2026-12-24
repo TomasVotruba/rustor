@@ -31,6 +31,11 @@ impl<'a> Flow<'a, '_> {
     pub(super) fn expression(&mut self, expr: &Node<'a>) -> Option<Type> {
         self.env.as_ref()?;
         let found = self.infer(expr);
+        self.record(expr, found)
+    }
+
+    /// Records the type of a walked expression and returns it.
+    fn record(&mut self, expr: &Node<'a>, found: Option<Type>) -> Option<Type> {
         if self.aside {
             let bound = found.clone().or_else(|| self.bound(expr));
             self.record_bound(expr, bound);
@@ -96,10 +101,7 @@ impl<'a> Flow<'a, '_> {
             Node::ExprCastInt(_) => self.children(expr, Atom::Int.into()),
             Node::ExprCastDouble(_) => self.children(expr, Atom::Float.into()),
             Node::ExprCastString(_) => self.children(expr, Atom::String.into()),
-            Node::ExprBinaryConcat(binary) => {
-                let (left, right) = self.operands(binary.left.as_ref(), binary.right.as_ref());
-                concat(left.as_ref(), right.as_ref())
-            }
+            Node::ExprBinaryConcat(_) => self.concat_chain(expr),
             Node::ExprCastBool(_)
             | Node::ExprInstanceOf(_)
             | Node::ExprBinaryEqual(_)
@@ -471,6 +473,31 @@ impl<'a> Flow<'a, '_> {
             }
         });
         Some(value)
+    }
+
+    /// Walks nested concats on the left without recursion, a long chain of them would overflow the stack.
+    fn concat_chain(&mut self, expr: &Node<'a>) -> Option<Type> {
+        let mut spine = vec![expr];
+        while let Some(Node::ExprBinaryConcat(binary)) = spine.last()
+            && let Some(left @ Node::ExprBinaryConcat(_)) = binary.left.as_ref()
+        {
+            spine.push(left);
+        }
+        let mut value = match spine.last() {
+            Some(Node::ExprBinaryConcat(innermost)) => self.optional(innermost.left.as_ref()),
+            _ => None,
+        };
+        for (depth, node) in spine.iter().enumerate().rev() {
+            let Node::ExprBinaryConcat(binary) = node else {
+                continue;
+            };
+            let right = self.optional(binary.right.as_ref());
+            value = concat(value.as_ref(), right.as_ref());
+            if depth > 0 {
+                value = self.record(node, value);
+            }
+        }
+        value
     }
 
     fn operands(&mut self, left: Option<&Node<'a>>, right: Option<&Node<'a>>) -> (Option<Type>, Option<Type>) {
