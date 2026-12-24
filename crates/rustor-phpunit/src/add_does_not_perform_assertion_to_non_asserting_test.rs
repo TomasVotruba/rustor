@@ -43,6 +43,8 @@ const ASSERTING_PREFIXES: [&str; 5] = ["assert", "expect", "setexpectedexception
 /// Hint at a mock whose expectations count as assertions.
 const MOCKING_NAMES: [&str; 4] = ["mock", "prophe", "stub", "spy"];
 
+/// How deep Rector follows the calls of a test into the methods they reach.
+const MAX_NESTED_METHOD_CALL_LEVEL: usize = 5;
 const HOOK_NAMES: [&str; 4] = ["setup", "teardown", "assertpreconditions", "assertpostconditions"];
 const HOOK_ATTRIBUTES: [&str; 4] = ["Before", "After", "PreCondition", "PostCondition"];
 const HOOK_TAGS: [&str; 4] = ["@before", "@after", "@preCondition", "@postCondition"];
@@ -113,6 +115,10 @@ pub struct ParentCollector {
     classes: HashMap<String, ProjectClass>,
     /// Lowercased class name to its declaration count
     seen: HashMap<String, usize>,
+    /// Lowercased trait name to its methods, none for a trait using traits itself
+    traits: HashMap<String, Option<Vec<Arc<MethodInfo>>>>,
+    /// Lowercased trait name to its declaration count
+    seen_traits: HashMap<String, usize>,
     next_id: usize,
 }
 
@@ -128,9 +134,13 @@ impl ParentCollector {
         Self::default()
     }
 
-    /// Records the abstract classes declared under root, names resolved.
+    /// Records the abstract classes and the traits declared under root, names resolved.
     pub fn collect(&mut self, root: &Node<'_>) {
         inspect(root, &mut |node| {
+            if let Node::StmtTrait(r#trait) = node {
+                self.collect_trait(node, r#trait);
+                return true;
+            }
             let Node::StmtClass(class) = node else {
                 return true;
             };
@@ -157,22 +167,47 @@ impl ParentCollector {
         });
     }
 
+    fn collect_trait(&mut self, node: &Node<'_>, r#trait: &StmtTrait<'_>) {
+        let Some(name) = resolved_name(node) else {
+            return;
+        };
+        let key = lowered_name(name);
+        *self.seen_traits.entry(key.clone()).or_insert(0) += 1;
+        let mut methods = Some(Vec::new());
+        for statement in r#trait.stmts.iter().flatten() {
+            match statement {
+                Node::StmtTraitUse(_) => methods = None,
+                Node::StmtClassMethod(method) => {
+                    self.next_id += 1;
+                    let info = Arc::new(MethodInfo::read(method, MethodKey::Project(self.next_id)));
+                    if let Some(methods) = &mut methods {
+                        methods.push(info);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.traits.insert(key, methods);
+    }
+
     /// Folds in a collector of files that come after the ones collected here, renumbering its methods after these.
     pub fn merge(&mut self, other: ParentCollector) {
+        let offset = self.next_id;
         for (key, mut class) in other.classes {
-            for method in &mut class.methods {
-                if let Some(MethodInfo {
-                    key: MethodKey::Project(id),
-                    ..
-                }) = Arc::get_mut(method)
-                {
-                    *id += self.next_id;
-                }
-            }
+            renumber(&mut class.methods, offset);
             self.classes.insert(key, class);
+        }
+        for (key, mut methods) in other.traits {
+            if let Some(methods) = &mut methods {
+                renumber(methods, offset);
+            }
+            self.traits.insert(key, methods);
         }
         for (key, count) in other.seen {
             *self.seen.entry(key).or_default() += count;
+        }
+        for (key, count) in other.seen_traits {
+            *self.seen_traits.entry(key).or_default() += count;
         }
         self.next_id += other.next_id;
     }
@@ -183,6 +218,27 @@ impl ParentCollector {
             return None;
         }
         self.classes.get(name)
+    }
+
+    /// The methods of the recorded trait of the name, when declared once and using no traits itself.
+    fn trait_methods(&self, name: &str) -> Option<&[Arc<MethodInfo>]> {
+        if self.seen_traits.get(name) != Some(&1) {
+            return None;
+        }
+        self.traits.get(name)?.as_deref()
+    }
+}
+
+/// Moves the ids of collected methods past the offset.
+fn renumber(methods: &mut [Arc<MethodInfo>], offset: usize) {
+    for method in methods {
+        if let Some(MethodInfo {
+            key: MethodKey::Project(id),
+            ..
+        }) = Arc::get_mut(method)
+        {
+            *id += offset;
+        }
     }
 }
 
@@ -457,7 +513,22 @@ fn with_trait_methods(class: &StmtClass<'_>, declared: &Declarations<'_, '_, '_>
         }
         for trait_name in trait_use.traits.iter().flatten() {
             let key = lowered_name(resolved_name(trait_name).unwrap_or_default());
-            let r#trait = declared.traits.get(&key)?;
+            let Some(r#trait) = declared.traits.get(&key) else {
+                // a trait another file declares
+                let trait_methods = declared.project?.trait_methods(&key)?;
+                methods.extend(
+                    trait_methods
+                        .iter()
+                        .filter(|method| {
+                            method
+                                .name
+                                .as_deref()
+                                .is_none_or(|name| localcallee::method(class, name).is_none())
+                        })
+                        .cloned(),
+                );
+                continue;
+            };
             for trait_statement in r#trait.stmts.iter().flatten() {
                 let method = match trait_statement {
                     Node::StmtTraitUse(_) => return None,
@@ -540,7 +611,8 @@ fn is_candidate(method: &StmtClassMethod<'_>) -> bool {
 /// calls through the chain of the class and its parents.
 struct Analyzer {
     chain: Vec<Vec<Arc<MethodInfo>>>,
-    verdicts: HashMap<MethodKey, bool>,
+    /// By method and nesting level, as a method reached deeper has less of the budget left
+    verdicts: HashMap<(MethodKey, usize), bool>,
 }
 
 impl Analyzer {
@@ -583,38 +655,49 @@ impl Analyzer {
             .unwrap_or(0)
     }
 
+    /// Whether a test or hook may assert, as Rector's AssertCallAnalyzer judges it from the first nesting level.
     fn may_assert(&mut self, method: &MethodInfo) -> bool {
-        if let Some(verdict) = self.verdicts.get(&method.key) {
+        self.may_assert_at(method, 1)
+    }
+
+    /// Whether the method, reached at the nesting level, may assert; past the last level it is taken to not.
+    fn may_assert_at(&mut self, method: &MethodInfo, nesting: usize) -> bool {
+        if nesting > MAX_NESTED_METHOD_CALL_LEVEL {
+            return false;
+        }
+        if let Some(verdict) = self.verdicts.get(&(method.key, nesting)) {
             return *verdict;
         }
-        // a recursive call reaches nothing new
-        self.verdicts.insert(method.key, false);
         let level = self.level_of(method);
         let verdict = method.calls.iter().any(|call| match call {
             Call::Asserts => true,
-            Call::Virtual(name) => self.may_assert_virtual_call(name.as_deref()),
-            Call::Own(name, parent) => self.may_assert_own_call(name.as_deref(), level + usize::from(*parent)),
+            Call::Virtual(name) => self.may_assert_virtual_call(name.as_deref(), method, nesting),
+            Call::Own(name, parent) => {
+                self.may_assert_own_call(name.as_deref(), level + usize::from(*parent), method, nesting)
+            }
         });
-        self.verdicts.insert(method.key, verdict);
+        self.verdicts.insert((method.key, nesting), verdict);
         verdict
     }
 
     /// Judges a call on the test case itself by its name, and by the body of
     /// the method the chain declares from the given level on; past the chain it
     /// reaches the framework base, which asserts only by name.
-    fn may_assert_own_call(&mut self, name: Option<&str>, from: usize) -> bool {
+    fn may_assert_own_call(&mut self, name: Option<&str>, from: usize, caller: &MethodInfo, nesting: usize) -> bool {
         let Some(name) = name.filter(|name| !is_asserting_name(name)) else {
             return true;
         };
         match self.lookup(name, from) {
-            Some(method) => self.may_assert(&method),
+            // a method calling itself reaches nothing new
+            Some(method) if method.key == caller.key => false,
+            Some(method) => self.may_assert_at(&method, nesting + 1),
             None => false,
         }
     }
 
     /// Judges a `$this->` or `static::` call, which may reach the declaration
     /// of any class in the chain.
-    fn may_assert_virtual_call(&mut self, name: Option<&str>) -> bool {
+    fn may_assert_virtual_call(&mut self, name: Option<&str>, caller: &MethodInfo, nesting: usize) -> bool {
         let Some(name) = name.filter(|name| !is_asserting_name(name)) else {
             return true;
         };
@@ -622,8 +705,11 @@ impl Analyzer {
             .chain
             .iter()
             .filter_map(|class| declared_method(class, name))
+            .filter(|method| method.key != caller.key)
             .collect();
-        declarations.iter().any(|method| self.may_assert(method))
+        declarations
+            .iter()
+            .any(|method| self.may_assert_at(method, nesting + 1))
     }
 }
 
@@ -1832,6 +1918,161 @@ final class InheritsAssertingHookTest extends AbstractAssertingTest
     public function testSomething()
     {
         $value = 1;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn follows_traits_other_files_declare() {
+        let mut parents = ParentCollector::new();
+        with_root(
+            r#"<?php
+namespace App;
+trait AssertingSetUpTrait
+{
+    protected function setUp(): void
+    {
+        $this->assertTrue(true);
+    }
+}"#,
+            |_, root| parents.collect(root),
+        );
+        let rule = AddDoesNotPerformAssertionToNonAssertingTest::with_parents(None, Arc::new(parents));
+        assert_rule(
+            &rule,
+            r#"<?php
+use App\AssertingSetUpTrait;
+final class OverridesTraitSetUpTest extends \PHPUnit\Framework\TestCase
+{
+    use AssertingSetUpTrait;
+
+    protected function setUp(): void
+    {
+        $value = 1;
+    }
+
+    public function testSomething()
+    {
+        $value = 5;
+    }
+}
+final class UsesTraitSetUpTest extends \PHPUnit\Framework\TestCase
+{
+    use AssertingSetUpTrait;
+
+    public function testSomething()
+    {
+        $value = 5;
+    }
+}"#,
+            r#"<?php
+use App\AssertingSetUpTrait;
+final class OverridesTraitSetUpTest extends \PHPUnit\Framework\TestCase
+{
+    use AssertingSetUpTrait;
+
+    protected function setUp(): void
+    {
+        $value = 1;
+    }
+
+    #[\PHPUnit\Framework\Attributes\DoesNotPerformAssertions]
+    public function testSomething()
+    {
+        $value = 5;
+    }
+}
+final class UsesTraitSetUpTest extends \PHPUnit\Framework\TestCase
+{
+    use AssertingSetUpTrait;
+
+    public function testSomething()
+    {
+        $value = 5;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn takes_an_assert_past_the_nesting_limit_as_none() {
+        check(
+            r#"<?php
+final class SharedHelperTest extends \PHPUnit\Framework\TestCase
+{
+    public function testDeepCall(): void
+    {
+        $this->firstStep();
+    }
+
+    public function testShallowCall(): void
+    {
+        $this->sharedHelper();
+    }
+
+    private function firstStep(): void
+    {
+        $this->secondStep();
+    }
+
+    private function secondStep(): void
+    {
+        $this->thirdStep();
+    }
+
+    private function thirdStep(): void
+    {
+        $this->sharedHelper();
+    }
+
+    private function sharedHelper(): void
+    {
+        $this->checkResult();
+    }
+
+    private function checkResult(): void
+    {
+        self::assertTrue(true);
+    }
+}"#,
+            r#"<?php
+final class SharedHelperTest extends \PHPUnit\Framework\TestCase
+{
+    #[\PHPUnit\Framework\Attributes\DoesNotPerformAssertions]
+    public function testDeepCall(): void
+    {
+        $this->firstStep();
+    }
+
+    public function testShallowCall(): void
+    {
+        $this->sharedHelper();
+    }
+
+    private function firstStep(): void
+    {
+        $this->secondStep();
+    }
+
+    private function secondStep(): void
+    {
+        $this->thirdStep();
+    }
+
+    private function thirdStep(): void
+    {
+        $this->sharedHelper();
+    }
+
+    private function sharedHelper(): void
+    {
+        $this->checkResult();
+    }
+
+    private function checkResult(): void
+    {
+        self::assertTrue(true);
     }
 }"#,
         );

@@ -61,9 +61,6 @@ rector-phpunit/rules-tests/PHPUnit120/Rector/CallLike/CreateStubOverCreateMockAr
 rector-phpunit/rules-tests/PHPUnit120/Rector/Class_/AllowMockObjectsForDataProviderRector/Fixture/skip_mock_with_expectations_and_stubs.php.inc
 rector-phpunit/rules-tests/PHPUnit120/Rector/Class_/AllowMockObjectsForDataProviderRector/Fixture/skip_mock_with_parameters_rule.php.inc
 rector-phpunit/rules-tests/PHPUnit120/Rector/Class_/AllowMockObjectsForDataProviderRector/Fixture/skip_property_mock_with_expects_in_set_up.php.inc
-rector-phpunit/rules-tests/PHPUnit60/Rector/ClassMethod/AddDoesNotPerformAssertionToNonAssertingTestRector/Fixture/shared_helper_deep_first.php.inc
-rector-phpunit/rules-tests/PHPUnit60/Rector/ClassMethod/AddDoesNotPerformAssertionToNonAssertingTestRector/Fixture/shared_helper_shallow_first.php.inc
-rector-phpunit/rules-tests/PHPUnit60/Rector/ClassMethod/AddDoesNotPerformAssertionToNonAssertingTestRector/Fixture/trait_set_up_overridden_in_class.php.inc
 rector-phpunit/rules-tests/PHPUnit60/Rector/MethodCall/GetMockBuilderGetMockToCreateMockRector/Fixture/skip_unknown_class.php.inc
 rector-phpunit/rules-tests/PHPUnit90/Rector/Class_/TestListenerToHooksRector/Fixture/before_list_hook.php.inc
 rector-phpunit/tests/AnnotationsToAttributes/Fixture/pre_post_condition.php.inc
