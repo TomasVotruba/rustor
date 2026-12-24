@@ -148,6 +148,21 @@ mod tests {
     }
 
     #[test]
+    fn leaves_a_generator_untouched() {
+        let body = "yield 1;\n        return 5;";
+        assert_rule(
+            &AddPrivateMethodIntFloatReturnType::new(),
+            &returns(body),
+            &returns(body),
+        );
+        assert_rule(
+            &AddPrivateMethodIntFloatReturnType::public_protected(None, None),
+            &returns(body).replace("private function", "public function"),
+            &returns(body).replace("private function", "public function"),
+        );
+    }
+
+    #[test]
     fn types_a_float_return_from_a_float_literal() {
         assert_rule(
             &AddPrivateMethodIntFloatReturnType::new(),
