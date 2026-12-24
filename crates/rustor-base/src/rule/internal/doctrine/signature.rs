@@ -36,9 +36,9 @@ pub fn signature_locked(
                 let Some(parent_name) = resolved_name(extends) else {
                     return true;
                 };
-                let (found, resolvable) =
-                    class_registry.inherits_visible_method(parent_name.trim_start_matches('\\'), method_name);
-                if found || !resolvable {
+                let parent_name = parent_name.trim_start_matches('\\');
+                let (found, resolvable) = class_registry.inherits_visible_method(parent_name, method_name);
+                if found || !resolvable && vendor_may_declare(parent_name, method_name, class_registry) {
                     return true;
                 }
             }
@@ -46,6 +46,16 @@ pub fn signature_locked(
         }
         _ => true,
     }
+}
+
+/// Whether the first ancestor outside the registry, a vendor class, declares the method or cannot be read whole.
+fn vendor_may_declare(parent_name: &str, method_name: &str, class_registry: &Registry) -> bool {
+    let outside = class_registry
+        .parent_names(parent_name)
+        .last()
+        .copied()
+        .unwrap_or(parent_name);
+    class_registry.vendor_declares_method(outside, method_name) != Some(false)
 }
 
 /// Whether changing a property's native type may break a redeclaration in an

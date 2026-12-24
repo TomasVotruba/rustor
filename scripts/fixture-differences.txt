@@ -1,10 +1,5 @@
-rector-doctrine/rules-tests/TypedCollections/Rector/ClassMethod/CollectionSetterParamNativeTypeRector/Fixture/keep_nullable_in_tests.php.inc
 rector-doctrine/tests/ComposerBased/Fixture/version_bound_migrations.php.inc
 rector-doctrine/tests/ComposerBased/Fixture/version_bound_odm_renames.php.inc
-rector-doctrine/tests/Set/TypedCollections/Fixture/param_type_position.php.inc
-rector-doctrine/tests/Set/TypedCollections/Fixture/remove_nullable_on_param_array.php.inc
-rector-doctrine/tests/Set/TypedCollectionsWithoutImportNames/Fixture/param_type_position.php.inc
-rector-doctrine/tests/Set/TypedCollectionsWithoutImportNames/Fixture/remove_nullable_on_param_array.php.inc
 rector-downgrade-php/rules-tests/DowngradePhp80/Rector/MethodCall/DowngradeNamedArgumentRector/Fixture/rector_configuration.php.inc
 rector-downgrade-php/rules-tests/DowngradePhp84/Rector/FuncCall/DowngradeExitNamedArgumentRector/Fixture/fixture.php.inc
 rector-downgrade-php/tests/Issues/DowngradeAttributeSameLineWithPromotion/Fixture/fixture.php.inc

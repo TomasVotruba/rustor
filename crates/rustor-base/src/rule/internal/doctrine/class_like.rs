@@ -69,13 +69,21 @@ pub fn is_doc_class_spelled(name: &str, class_name: &str, imports: &Imports) -> 
 }
 
 /// Puts a type on an untyped parameter node, taking over the parameter's leading trivia and leaving one space before
-/// what follows.
+/// what follows. After an attribute or a modifier, as on a promoted property, the type follows it by one space.
 pub fn set_parameter_type<'a>(arena: &'a Arena, parameter: &mut Node<'a>, class_name: &str) {
-    let leading = leading_token(parameter).map(|token| token.free_floating);
-    if leading.is_some() {
-        set_leading_trivia(arena, parameter, tokens::whitespace(arena, " "));
-    }
-    let type_node = fully_qualified_name(arena, class_name, leading.flatten());
+    let follows = matches!(&*parameter, Node::Parameter(parameter)
+        if parameter.attr_groups.as_ref().is_some_and(|groups| !groups.is_empty())
+            || parameter.modifiers.as_ref().is_some_and(|modifiers| !modifiers.is_empty()));
+    let leading = if follows {
+        tokens::whitespace(arena, " ")
+    } else {
+        let leading = leading_token(parameter).map(|token| token.free_floating);
+        if leading.is_some() {
+            set_leading_trivia(arena, parameter, tokens::whitespace(arena, " "));
+        }
+        leading.flatten()
+    };
+    let type_node = fully_qualified_name(arena, class_name, leading);
     if let Node::Parameter(parameter) = parameter {
         parameter.r#type = Some(type_node);
     }

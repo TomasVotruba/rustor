@@ -1356,10 +1356,14 @@ pub fn rules(
             rule.name() != "finalize-test-case-class",
             USELESS_TAG_RULES.contains(&rule.name()),
             CALL_REWRITE_RULES.contains(&rule.name()),
+            rule.name() == DOCBLOCK_PARAM_TYPE_RULE,
         )
     });
     Ok(rules)
 }
+
+/// Runs after the rules narrowing the `@param` docblock it reads, as Rector's next pass over the changed file does.
+const DOCBLOCK_PARAM_TYPE_RULE: &str = "doctrine-collection-setter-param-native-type";
 
 /// Run after the rules typing the methods around the call they rewrite, as Rector visits a method before its
 /// calls: they read `get_class()` as PHPStan types it, not the `::class` it becomes.
