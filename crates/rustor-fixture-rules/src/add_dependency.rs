@@ -1,5 +1,5 @@
-//! Adds a NodeFinder constructor dependency to a class without a constructor, as the AddDependencyRector of
-//! Rector's copied partial name import test does.
+//! Adds a constructor dependency to a class without a constructor, as the AddDependencyRector of Rector's copied
+//! partial name import test and the AddConstructorDependencyRector of its inherited constructor test do.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -16,23 +16,52 @@ use rustor_base::rule::internal::nodewalk::inspect_mut;
 use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::symfony::member_indent;
 
-const DEPENDENCY: &str = r"private readonly \PhpParser\NodeFinder $nodeFinder";
+const NODE_FINDER: &str = r"private readonly \PhpParser\NodeFinder $nodeFinder";
+const SOME_SERVICE: &str =
+    r"private readonly \Rector\Tests\Issues\InheritedConstructorFromOtherFile\Source\SomeService $someService";
+
+/// The modifiers of a promoted parameter, in the order Rector prints them.
+const MODIFIER_ORDER: [&str; 7] = [
+    "public",
+    "protected",
+    "private",
+    "public(set)",
+    "protected(set)",
+    "private(set)",
+    "readonly",
+];
 
 /// Adds the constructor with the promoted dependency, after the parameters of the nearest parent constructor,
 /// which it calls, as Rector's ClassDependencyManipulator.
 pub struct AddDependency {
+    name: &'static str,
+    dependency: &'static str,
     signatures: Arc<Collector>,
 }
 
 impl AddDependency {
+    /// The rule of the copied partial name import test.
     pub fn with_collector(signatures: Arc<Collector>) -> Self {
-        AddDependency { signatures }
+        AddDependency {
+            name: "add-dependency",
+            dependency: NODE_FINDER,
+            signatures,
+        }
+    }
+
+    /// The rule of the inherited constructor test.
+    pub fn some_service(signatures: Arc<Collector>) -> Self {
+        AddDependency {
+            name: "add-constructor-dependency",
+            dependency: SOME_SERVICE,
+            signatures,
+        }
     }
 }
 
 impl Rule for AddDependency {
     fn name(&self) -> &'static str {
-        "add-dependency"
+        self.name
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
@@ -46,7 +75,7 @@ impl Rule for AddDependency {
                 })
             {
                 let parent = self.signatures.parent_method(&scope.class_name, "__construct");
-                if let Some(code) = constructor(parent, &member_indent(class)) {
+                if let Some(code) = constructor(parent, self.dependency, &member_indent(class)) {
                     constructors.insert(node_address(node), code);
                 }
             }
@@ -85,7 +114,7 @@ impl Rule for AddDependency {
 }
 
 /// The constructor source; none when the parent one is private or a default of it cannot be copied.
-fn constructor(parent: Option<&Method>, indent: &str) -> Option<String> {
+fn constructor(parent: Option<&Method>, dependency: &str, indent: &str) -> Option<String> {
     let mut visibility = "public";
     let mut parameters = std::vec::Vec::new();
     let mut body = String::new();
@@ -97,6 +126,12 @@ fn constructor(parent: Option<&Method>, indent: &str) -> Option<String> {
                 return None;
             }
             let mut code = String::new();
+            for modifier in MODIFIER_ORDER {
+                if parameter.modifiers.split(' ').any(|written| written == modifier) {
+                    code.push_str(modifier);
+                    code.push(' ');
+                }
+            }
             if !parameter.r#type.source.is_empty() {
                 code.push_str(&parameter.r#type.source);
                 code.push(' ');
@@ -112,7 +147,7 @@ fn constructor(parent: Option<&Method>, indent: &str) -> Option<String> {
         }
         body = format!("{indent}    parent::__construct({});\n", arguments.join(", "));
     }
-    parameters.push(DEPENDENCY.to_string());
+    parameters.push(dependency.to_string());
     Some(format!(
         "\n{indent}{visibility} function __construct({})\n{indent}{{\n{body}{indent}}}",
         parameters.join(", ")
@@ -140,6 +175,19 @@ mod tests {
             &rule(),
             "<?php\nnamespace App;\n\nuse App\\Source\\ParentWithPartialName;\n\nfinal class Child extends ParentWithPartialName\n{\n}\n",
             "<?php\nnamespace App;\n\nuse App\\Source\\ParentWithPartialName;\n\nfinal class Child extends ParentWithPartialName\n{\n    public function __construct(\\App\\Source\\Sub\\SomeDependency $someDependency, private readonly \\PhpParser\\NodeFinder $nodeFinder)\n    {\n        parent::__construct($someDependency);\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn copies_the_promoted_parameters_of_a_parent_in_another_file() {
+        let rule = AddDependency::some_service(Arc::new(collector(&[
+            "<?php\nnamespace App\\Source;\n\nabstract class Deep\n{\n    public function __construct(protected string $name, readonly private int $age = 5)\n    {\n    }\n}\n",
+            "<?php\nnamespace App;\n\nuse App\\Source\\Deep;\n\nfinal class Child extends Deep\n{\n}\n",
+        ])));
+        assert_rule(
+            &rule,
+            "<?php\nnamespace App;\n\nuse App\\Source\\Deep;\n\nfinal class Child extends Deep\n{\n}\n",
+            "<?php\nnamespace App;\n\nuse App\\Source\\Deep;\n\nfinal class Child extends Deep\n{\n    public function __construct(protected string $name, private readonly int $age = 5, private readonly \\Rector\\Tests\\Issues\\InheritedConstructorFromOtherFile\\Source\\SomeService $someService)\n    {\n        parent::__construct($name, $age);\n    }\n}\n",
         );
     }
 

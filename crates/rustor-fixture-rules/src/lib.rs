@@ -27,7 +27,7 @@ use remove_index1::RemoveIndex1;
 use some_attribute_target::SomeAttributeTarget;
 
 /// The Rector test class of each rule.
-const RECTOR_CLASSES: [(&str, &str); 10] = [
+const RECTOR_CLASSES: [(&str, &str); 11] = [
     (
         r"Rector\Tests\Issues\ClassReflectionRefresh\Source\AddTraitByReflectionRector",
         "add-trait-by-reflection",
@@ -51,6 +51,10 @@ const RECTOR_CLASSES: [(&str, &str); 10] = [
     (
         r"Rector\Tests\Issues\ImportFullyQualifiedIdentifierDocblock\Source\AddFullyQualifiedIdentifierDocblockRector",
         "add-fully-qualified-identifier-docblock",
+    ),
+    (
+        r"Rector\Tests\Issues\InheritedConstructorFromOtherFile\Source\AddConstructorDependencyRector",
+        "add-constructor-dependency",
     ),
     (
         r"Rector\Tests\Issues\IndexedStmt\Source\ChangeLastIndex1Rector",
@@ -82,6 +86,7 @@ pub fn rule_name(rector_class: &str) -> Option<&'static str> {
 /// The rule of the name [`rule_name`] gives, with the signatures of the project when it reads them.
 pub fn rule(name: &str, signatures: &dyn Fn() -> Arc<Collector>) -> Option<Box<dyn Rule>> {
     Some(match name {
+        "add-constructor-dependency" => Box::new(AddDependency::some_service(signatures())),
         "add-dependency" => Box::new(AddDependency::with_collector(signatures())),
         "add-fully-qualified-identifier-docblock" => Box::new(AddFullyQualifiedIdentifierDocblock),
         "add-trait-by-reflection" => Box::new(AddTraitByReflection::some_trait()),

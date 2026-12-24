@@ -73,6 +73,8 @@ pub struct Parameter {
     /// The `@param` type of a parameter without a native type, union members fully qualified and generics
     /// dropped; empty otherwise.
     pub doc_type: String,
+    /// The modifiers of a promoted parameter, lower case and space separated; empty otherwise.
+    pub modifiers: String,
 }
 
 /// A declared type as normalised text. A type naming self or parent means a
@@ -1445,6 +1447,7 @@ fn parameters(params: &[Node<'_>]) -> Option<Vec<Parameter>> {
             default: Literal::default(),
             default_source: String::new(),
             doc_type: String::new(),
+            modifiers: modifiers_of(parameter.modifiers.as_deref()),
         };
         if let Some(default) = &parameter.default_value {
             declared.default = literal_of(default);
@@ -1453,6 +1456,15 @@ fn parameters(params: &[Node<'_>]) -> Option<Vec<Parameter>> {
         declared_params.push(declared);
     }
     Some(declared_params)
+}
+
+fn modifiers_of(modifiers: Option<&[Node<'_>]>) -> String {
+    let names = modifiers.unwrap_or_default().iter();
+    let names: Vec<String> = names
+        .filter_map(|modifier| identifier_name(Some(modifier)))
+        .map(str::to_ascii_lowercase)
+        .collect();
+    names.join(" ")
 }
 
 /// By position, the (class, constant) pair of each parameter default fetching

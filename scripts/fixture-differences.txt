@@ -3,7 +3,6 @@ rector-phpunit/tests/Issues/PHPUnit10DataProvider/Fixture/some_test.php.inc
 rector-src/rules-tests/DeadCode/Rector/ClassMethod/RemoveUselessReturnTagRector/Fixture/return_static_on_return_self_final_class.php.inc
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_arg_value.php.inc
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_attribute_value.php.inc
-rector-src/tests/Issues/InheritedConstructorFromOtherFile/Fixture/inherited_constructor_from_other_file.php.inc
 rector-src/tests/Issues/Issue9388/Fixture/fixture.php.inc
 rector-src/tests/Issues/ReturnEmptyNodes/Fixture/empty_if_stmts.php.inc
 rector-src/tests/Issues/ScopeNotAvailable/FixtureForeachValue/fixture.php.inc
