@@ -4,22 +4,28 @@
 //!
 //! A short ternary on anything but a variable is assigned first, then checked: returned, it lands in `$result` when
 //! the file has no such variable. A coalesce on anything but a variable, property or array fetch is assigned first
-//! too, then checked against null: into the assigned variable, or into `$result` when returned. Unlike Rector it
-//! declines where the rewrite would evaluate a call twice or out of turn: such a coalesce assigned to a property or
-//! array item, or nested deeper in the statement, stays, and so does every throw after it in that statement.
+//! too, then checked against null: into the assigned variable, into `$result` when returned, and anywhere else in
+//! a statement into `$result`, `$result2`... - a name the function has not used so far - which takes its place. Such
+//! a coalesce stays when a call, an assignment or the like runs ahead of it in the statement, as moving it up would
+//! run them out of turn. Unlike Rector it also declines where the rewrite would evaluate a call twice: a coalesce on
+//! a property or array fetch holding a call stays. Every throw after a coalesce that stays, stays too.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use php_parser::ast::{Arena, ExprAssign, ExprBinaryCoalesce, ExprTernary, Node, Vec as ArenaVec};
+use php_parser::ast::{Arena, ExprAssign, ExprBinaryCoalesce, ExprTernary, Node, StmtExpression, Vec as ArenaVec};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::blankline;
 use rustor_base::rule::internal::downgrade::{each_slot, line_indentation, use_variables, uses_variable};
+use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{
-    comment_text, indentation, leading_token, rewrite_statements, set_leading_trivia,
+    comment_text, indentation, inspect, leading_token, rewrite_statements, set_leading_trivia,
 };
 use rustor_base::rule::internal::sideeffect::free;
 use rustor_base::rule::internal::snippet::{parse_expression, parse_statements, print};
+
+/// The `$result...` variables a function mentions ahead of an expression statement, by the address of the statement.
+type ResultNames<'a> = HashMap<usize, Vec<&'a str>>;
 
 /// Turns throw expressions into throw statements.
 pub struct ThrowExpr;
@@ -39,6 +45,8 @@ impl Rule for ThrowExpr {
         convert_arrow_functions(arena, root, "", &mut changed);
         let arg_name_taken = uses_variable(root, "$arg");
         let result_name_taken = uses_variable(root, "$result");
+        let mut result_names = ResultNames::new();
+        collect_result_names(root, &mut result_names);
         rewrite_statements(root, &mut |statements| {
             let all = std::mem::replace(statements, ArenaVec::new_in(arena));
             let mut collapse_next = false;
@@ -47,7 +55,7 @@ impl Rule for ThrowExpr {
                     blankline::collapse_before(arena, &mut statement);
                 }
                 let mut reprinted = false;
-                let names = (arg_name_taken, result_name_taken);
+                let names = (arg_name_taken, result_name_taken, &result_names);
                 match downgrade_statement(arena, &mut statement, names, &mut reprinted, &mut changed) {
                     Some(mut replacement) => {
                         if reprinted && index == 0 {
@@ -134,14 +142,17 @@ fn closure_from_arrow<'a>(arena: &'a Arena, node: &Node<'a>, indent: &str) -> Op
 fn downgrade_statement<'a>(
     arena: &'a Arena,
     statement: &mut Node<'a>,
-    (arg_name_taken, result_name_taken): (bool, bool),
+    (arg_name_taken, result_name_taken, result_names): (bool, bool, &ResultNames<'_>),
     reprinted: &mut bool,
     changed: &mut bool,
 ) -> Option<ArenaVec<'a, Node<'a>>> {
     let indent = indentation(statement);
     let lines = match statement {
         Node::StmtReturn(_) => return_lines(statement, &indent, result_name_taken, reprinted),
-        Node::StmtExpression(_) => expression_lines(arena, statement, &indent, arg_name_taken, reprinted),
+        Node::StmtExpression(expression) => {
+            let taken = result_names.get(&address(expression)).map_or(&[][..], Vec::as_slice);
+            expression_lines(arena, statement, &indent, (arg_name_taken, taken), reprinted)
+        }
         _ => None,
     }?;
     *changed = true;
@@ -223,7 +234,7 @@ fn expression_lines<'a>(
     arena: &'a Arena,
     statement: &mut Node<'a>,
     indent: &str,
-    arg_name_taken: bool,
+    (arg_name_taken, taken): (bool, &[&str]),
     reprinted: &mut bool,
 ) -> Option<Vec<String>> {
     let Node::StmtExpression(expression) = &*statement else {
@@ -236,11 +247,7 @@ fn expression_lines<'a>(
                 return lines;
             }
         }
-        Some(Node::ExprBinaryCoalesce(coalesce)) => {
-            if let Some(lines) = coalesce_lines(coalesce, None, indent, reprinted) {
-                return lines;
-            }
-        }
+        Some(Node::ExprBinaryCoalesce(coalesce)) => return coalesce_lines(coalesce, None, indent, reprinted).flatten(),
         Some(Node::ExprTernary(expr)) => {
             let (condition, throw, kept) = split_ternary(expr)?;
             if kept.is_some_and(|kept| expr.if_true.is_some() && !free(kept)) {
@@ -253,7 +260,7 @@ fn expression_lines<'a>(
     if let Some(lines) = argument_lines(arena, statement, indent, arg_name_taken) {
         return Some(lines);
     }
-    direct_coalesce_lines(statement, indent)
+    direct_coalesce_lines(arena, statement, indent, taken)
 }
 
 /// Handles `$x = ... ?? throw`, `$x = ... ?: throw` and `$x = throw ...`; the outer option tells whether the
@@ -412,51 +419,218 @@ fn argument_lines<'a>(
     Some(lines)
 }
 
+/// Records, for every expression statement, the `$result...` variables its function mentions ahead of it.
+fn collect_result_names<'a>(scope: &Node<'a>, result_names: &mut ResultNames<'a>) {
+    let mut seen = Vec::new();
+    let mut entered = false;
+    inspect(scope, &mut |node| {
+        let nested = std::mem::replace(&mut entered, true);
+        match node {
+            Node::StmtFunction(_) | Node::StmtClassMethod(_) | Node::ExprClosure(_) if nested => {
+                collect_result_names(node, result_names);
+                return false;
+            }
+            Node::StmtExpression(expression) if !seen.is_empty() => {
+                result_names.insert(address(expression), seen.clone());
+            }
+            Node::ExprVariable(variable) => {
+                if let Some(name) = identifier_name(variable.name.as_ref())
+                    && name.starts_with("$result")
+                {
+                    seen.push(name);
+                }
+            }
+            _ => {}
+        }
+        true
+    });
+}
+
+/// Where the parser keeps the statement, which stays put while the tree around it changes.
+fn address(expression: &StmtExpression<'_>) -> usize {
+    std::ptr::from_ref(expression) as usize
+}
+
+/// What the walk over one statement gathers.
+struct DirectCoalesces<'a, 's> {
+    arena: &'a Arena,
+    indent: &'s str,
+    /// The `$result...` variables the function mentions ahead of the statement.
+    taken: &'s [&'s str],
+    /// The variables of the statement, the added ones included.
+    used: Vec<String>,
+    lines: Vec<String>,
+    /// Whether a call, an assignment or the like ran ahead of where the walk stands.
+    side_effect_before: bool,
+    stopped: bool,
+}
+
 /// Handles `... ($value ?? throw ...) ...` anywhere the statement always evaluates it: the checks move ahead, each
-/// coalesce leaves its left side in place.
-fn direct_coalesce_lines(statement: &mut Node<'_>, indent: &str) -> Option<Vec<String>> {
-    let mut found = Vec::new();
-    find_direct_coalesces(statement, &mut found, &mut false);
-    if found.is_empty() {
+/// coalesce leaves its left side, or the variable now holding it, in place.
+fn direct_coalesce_lines<'a>(
+    arena: &'a Arena,
+    statement: &mut Node<'a>,
+    indent: &str,
+    taken: &[&str],
+) -> Option<Vec<String>> {
+    let mut used = Vec::new();
+    inspect(statement, &mut |node| {
+        if let Node::ExprVariable(variable) = node
+            && let Some(name) = identifier_name(variable.name.as_ref())
+        {
+            used.push(name.to_string());
+        }
+        true
+    });
+    let mut found = DirectCoalesces {
+        arena,
+        indent,
+        taken,
+        used,
+        lines: Vec::new(),
+        side_effect_before: false,
+        stopped: false,
+    };
+    find_direct_coalesces(statement, &mut found);
+    if found.lines.is_empty() {
         return None;
     }
-    let mut lines = Vec::new();
-    for (left, throw) in found {
-        lines.push(format!("if ({left} === null) {{"));
-        lines.push(format!("{}{throw}", indent_unit(indent)));
-        lines.push("}".to_string());
-    }
+    let mut lines = found.lines;
     lines.push(print(statement));
     Some(lines)
 }
 
-/// Finds the coalesces ending in a throw the statement always evaluates and puts the left side of each in its
-/// place, recording the printed side and throw line. It stops at the first whose left side is not free to read
-/// twice.
-fn find_direct_coalesces<'a>(node: &mut Node<'a>, found: &mut Vec<(String, String)>, stopped: &mut bool) {
+/// Finds the coalesces ending in a throw the statement always evaluates and writes the check of each. A variable,
+/// property or array fetch takes the place of its coalesce; any other left side is assigned to a variable first,
+/// which does. It stops at the first whose fetch is not free to read twice, or whose left side would move ahead of
+/// a side effect.
+fn find_direct_coalesces<'a>(node: &mut Node<'a>, found: &mut DirectCoalesces<'a, '_>) {
     each_slot(node, &mut |child| {
-        if *stopped {
+        if found.stopped {
             return;
         }
         if let Node::ExprBinaryCoalesce(coalesce) = child
             && let Some(throw @ Node::ExprThrow(_)) = &coalesce.right
         {
-            if !is_free(coalesce.left.as_ref()) {
-                *stopped = true;
-                return;
-            }
             let throw = throw_line(throw);
-            if let Some(left) = coalesce.left.take() {
-                *child = left;
-            }
-            found.push((print(child), throw));
+            let checked = if matches!(
+                coalesce.left,
+                Some(
+                    Node::ExprVariable(_)
+                        | Node::ExprArrayDimFetch(_)
+                        | Node::ExprPropertyFetch(_)
+                        | Node::ExprStaticPropertyFetch(_)
+                )
+            ) {
+                if !is_free(coalesce.left.as_ref()) {
+                    found.stopped = true;
+                    return;
+                }
+                if let Some(left) = coalesce.left.take() {
+                    *child = left;
+                }
+                print(child)
+            } else {
+                if found.side_effect_before {
+                    found.stopped = true;
+                    return;
+                }
+                let name = result_name(found.taken, &found.used);
+                let assignment = format!("{name} = {};", print_opt(coalesce.left.as_ref()));
+                let Some(mut variable) = parse_expression(found.arena, &name) else {
+                    found.stopped = true;
+                    return;
+                };
+                if let Some(from) = leading_token(child) {
+                    set_leading_trivia(found.arena, &mut variable, from.free_floating);
+                }
+                found.lines.push(assignment);
+                *child = variable;
+                found.used.push(name.clone());
+                name
+            };
+            found.lines.push(format!("if ({checked} === null) {{"));
+            found.lines.push(format!("{}{throw}", indent_unit(found.indent)));
+            found.lines.push("}".to_string());
             return;
         }
         if may_not_run(child) {
+            found.side_effect_before |= has_side_effect(child);
             return;
         }
-        find_direct_coalesces(child, found, stopped);
+        find_direct_coalesces(child, found);
+        found.side_effect_before |= is_side_effect(child);
     });
+}
+
+/// Names the variable as Rector does: `$result`, then `$result2`, `$result3`... while the statement uses the name,
+/// each counted up first while the function mentions it ahead of the statement.
+fn result_name(taken: &[&str], used: &[String]) -> String {
+    let mut count = 1;
+    loop {
+        let base = if count == 1 {
+            "$result".to_string()
+        } else {
+            format!("$result{count}")
+        };
+        let mut name = base.clone();
+        let mut suffix = 2;
+        while taken.contains(&name.as_str()) {
+            name = format!("{base}{suffix}");
+            suffix += 1;
+        }
+        if !used.contains(&name) {
+            return name;
+        }
+        count += 1;
+    }
+}
+
+fn has_side_effect(node: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(node, &mut |child| {
+        found = found || is_side_effect(child);
+        !found
+    });
+    found
+}
+
+/// A node that does more than compute a value, so another expression cannot move ahead of it.
+fn is_side_effect(node: &Node<'_>) -> bool {
+    is_call(node)
+        || matches!(
+            node,
+            Node::ExprNew(_)
+                | Node::ExprAssign(_)
+                | Node::ExprAssignReference(_)
+                | Node::ExprAssignBitwiseAnd(_)
+                | Node::ExprAssignBitwiseOr(_)
+                | Node::ExprAssignBitwiseXor(_)
+                | Node::ExprAssignCoalesce(_)
+                | Node::ExprAssignConcat(_)
+                | Node::ExprAssignDiv(_)
+                | Node::ExprAssignMinus(_)
+                | Node::ExprAssignMod(_)
+                | Node::ExprAssignMul(_)
+                | Node::ExprAssignPlus(_)
+                | Node::ExprAssignPow(_)
+                | Node::ExprAssignShiftLeft(_)
+                | Node::ExprAssignShiftRight(_)
+                | Node::ExprPreInc(_)
+                | Node::ExprPreDec(_)
+                | Node::ExprPostInc(_)
+                | Node::ExprPostDec(_)
+                | Node::ExprInclude(_)
+                | Node::ExprIncludeOnce(_)
+                | Node::ExprRequire(_)
+                | Node::ExprRequireOnce(_)
+                | Node::ExprYield(_)
+                | Node::ExprYieldFrom(_)
+                | Node::ExprEval(_)
+                | Node::ExprPrint(_)
+                | Node::ExprShellExec(_)
+                | Node::ExprExit(_)
+        )
 }
 
 /// A node whose operands PHP may skip, or that runs in a scope of its own.
@@ -675,18 +849,64 @@ mod tests {
     }
 
     #[test]
-    fn stops_guarding_an_array_at_a_call_evaluated_twice() {
+    fn checks_a_call_of_an_array_through_a_variable_between_the_other_guards() {
         check(
             "<?php\nfunction run($a, $b)\n{\n    $items = [$a ?? throw new LogicException(), create() ?? throw new LogicException(), $b ?? throw new RuntimeException()];\n}",
-            "<?php\nfunction run($a, $b)\n{\n    if ($a === null) {\n        throw new LogicException();\n    }\n    $items = [$a, create() ?? throw new LogicException(), $b ?? throw new RuntimeException()];\n}",
+            "<?php\nfunction run($a, $b)\n{\n    if ($a === null) {\n        throw new LogicException();\n    }\n    $result = create();\n    if ($result === null) {\n        throw new LogicException();\n    }\n    if ($b === null) {\n        throw new RuntimeException();\n    }\n    $items = [$a, $result, $b];\n}",
         );
     }
 
     #[test]
-    fn keeps_a_call_coalesce_assigned_to_a_property_and_a_throw_behind_and() {
+    fn stops_guarding_an_array_at_a_fetch_holding_a_call() {
         check(
-            "<?php\nfunction run($enum, $value, $ready)\n{\n    $this->first = $enum::tryFrom($value) ?? throw new RuntimeException();\n    $second = $ready && ($value ?? throw new RuntimeException());\n}",
-            "<?php\nfunction run($enum, $value, $ready)\n{\n    $this->first = $enum::tryFrom($value) ?? throw new RuntimeException();\n    $second = $ready && ($value ?? throw new RuntimeException());\n}",
+            "<?php\nfunction run($a, $b)\n{\n    $items = [$a ?? throw new LogicException(), create()->id ?? throw new LogicException(), $b ?? throw new RuntimeException()];\n}",
+            "<?php\nfunction run($a, $b)\n{\n    if ($a === null) {\n        throw new LogicException();\n    }\n    $items = [$a, create()->id ?? throw new LogicException(), $b ?? throw new RuntimeException()];\n}",
+        );
+    }
+
+    #[test]
+    fn assigns_a_call_once_ahead_of_a_property_an_array_item_and_a_static_property() {
+        check(
+            "<?php\nclass Some\n{\n    public function run($key)\n    {\n        $this->id = $this->resolveId() ?? throw new RuntimeException();\n        $this->items[$key] = $this->resolveId() ?? throw new RuntimeException();\n        self::$id = $this->resolveId() ?? throw new RuntimeException();\n    }\n}",
+            "<?php\nclass Some\n{\n    public function run($key)\n    {\n        $result = $this->resolveId();\n        if ($result === null) {\n            throw new RuntimeException();\n        }\n        $this->id = $result;\n        $result = $this->resolveId();\n        if ($result === null) {\n            throw new RuntimeException();\n        }\n        $this->items[$key] = $result;\n        $result = $this->resolveId();\n        if ($result === null) {\n            throw new RuntimeException();\n        }\n        self::$id = $result;\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn assigns_a_nested_call_once_ahead_of_the_statement() {
+        check(
+            "<?php\nfunction run($a)\n{\n    save(resolve_id() ?? throw new RuntimeException());\n    save($a ?? throw new RuntimeException());\n    $name = 'some ' . (resolve_id() ?? throw new RuntimeException());\n}",
+            "<?php\nfunction run($a)\n{\n    $result = resolve_id();\n    if ($result === null) {\n        throw new RuntimeException();\n    }\n    save($result);\n    if ($a === null) {\n        throw new RuntimeException();\n    }\n    save($a);\n    $result = resolve_id();\n    if ($result === null) {\n        throw new RuntimeException();\n    }\n    $name = 'some ' . ($result);\n}",
+        );
+    }
+
+    #[test]
+    fn counts_the_result_variable_up_past_the_names_in_use() {
+        check(
+            "<?php\nfunction run()\n{\n    $items = [first() ?? throw new LogicException(), second() ?? throw new RuntimeException()];\n    $result = [first() ?? throw new LogicException()];\n    $last = [first() ?? throw new LogicException()];\n}",
+            "<?php\nfunction run()\n{\n    $result = first();\n    if ($result === null) {\n        throw new LogicException();\n    }\n    $result2 = second();\n    if ($result2 === null) {\n        throw new RuntimeException();\n    }\n    $items = [$result, $result2];\n    $result2 = first();\n    if ($result2 === null) {\n        throw new LogicException();\n    }\n    $result = [$result2];\n    $result2 = first();\n    if ($result2 === null) {\n        throw new LogicException();\n    }\n    $last = [$result2];\n}",
+        );
+    }
+
+    #[test]
+    fn reuses_the_result_variable_another_function_mentions() {
+        check(
+            "<?php\nfunction first($result)\n{\n}\nfunction run()\n{\n    save(resolve_id() ?? throw new RuntimeException());\n}",
+            "<?php\nfunction first($result)\n{\n}\nfunction run()\n{\n    $result = resolve_id();\n    if ($result === null) {\n        throw new RuntimeException();\n    }\n    save($result);\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_coalesce_behind_a_side_effect_and_one_that_is_the_statement() {
+        let source = "<?php\nfunction run($key)\n{\n    save(first(), resolve_id() ?? throw new RuntimeException());\n    $this->items[first()] = resolve_id() ?? throw new RuntimeException();\n    first()->save(resolve_id() ?? throw new RuntimeException());\n    $items = [$key++, resolve_id() ?? throw new RuntimeException()];\n    $items = [$key ? first() : 1, resolve_id() ?? throw new RuntimeException()];\n    resolve_id() ?? throw new RuntimeException();\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_throw_behind_and() {
+        check(
+            "<?php\nfunction run($value, $ready)\n{\n    $second = $ready && ($value ?? throw new RuntimeException());\n}",
+            "<?php\nfunction run($value, $ready)\n{\n    $second = $ready && ($value ?? throw new RuntimeException());\n}",
         );
     }
 }
