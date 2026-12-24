@@ -79,5 +79,6 @@ pub mod narrow_array_collection_union_return_tag;
 pub mod narrow_bool_return_tag;
 pub mod narrow_object_return_type;
 pub mod own_class_type_to_self;
+pub mod return_static_docblock_to_native_static;
 pub mod safe_declare_strict_types;
 pub mod widen_datetime_property_type;
