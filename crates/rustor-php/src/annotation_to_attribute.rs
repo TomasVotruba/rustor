@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use php_parser::ast::{IntoNode, Name, Node, Vec as ArenaVec};
 use php_parser::version::Version;
+use php_parser::visitor::nsresolver::resolve_names;
 use serde_json::Value;
 
 use rustor_base::classresolver::Registry;
@@ -218,6 +219,10 @@ impl Rule for AnnotationToAttribute {
             }
             true
         });
+        if changed {
+            // the rules after this one read the names of the new attributes
+            resolve_names(arena, root);
+        }
         changed
     }
 }
@@ -722,6 +727,7 @@ fn closing_parenthesis(text: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use php_parser::visitor::nsresolver::resolved_name;
     use rustor_base::testing::{assert_rule, with_root};
 
     /// Stands in for attribute classes declared in another scanned file.
@@ -760,6 +766,24 @@ final class NotAnAttribute {}
 
     fn check(source: &str, expected: &str) {
         assert_rule(&rule(Version::new(8, 1)), source, expected);
+    }
+
+    #[test]
+    fn resolves_the_names_of_the_attributes_it_adds() {
+        let source = "<?php\nuse Doctrine\\ORM\\Mapping as ORM;\n\n/**\n * @ORM\\Entity\n */\nclass Some\n{\n}\n";
+        let resolved = with_root(source, |arena, root| {
+            let context = FileContext::new(arena, root);
+            assert!(rule(Version::new(8, 1)).apply(root, &context));
+            let mut resolved = Vec::new();
+            inspect(root, &mut |node| {
+                if matches!(node, Node::Name(_)) {
+                    resolved.extend(resolved_name(node).map(str::to_string));
+                }
+                true
+            });
+            resolved
+        });
+        assert_eq!(resolved, ["Doctrine\\ORM\\Mapping\\Entity"]);
     }
 
     #[test]

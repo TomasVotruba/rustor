@@ -10,14 +10,9 @@ rector-src/rules-tests/Php74/Rector/ArrayDimFetch/CurlyToSquareBracketArrayStrin
 rector-src/rules-tests/Renaming/Rector/Cast/RenameCastRector/Fixture/fixture.php.inc
 rector-src/rules-tests/Renaming/Rector/Name/RenameClassRector/FixtureAutoImportNames/do_not_rename_class_with_same_name_inside_different_namespace_class_not_exists.php.inc
 rector-src/rules-tests/Renaming/Rector/Name/RenameClassRector/FixtureAutoImportNames/rename_class_from_inner_namespace.php.inc
-rector-src/tests/Issues/AnnotationToAttributeRenameAutoImport/Fixture/fixture.php.inc
-rector-src/tests/Issues/AnnotationToAttributeRenameAutoImport/Fixture/not_imported_yet.php.inc
-rector-src/tests/Issues/AnnotationToAttributeRenameAutoImport/Fixture/not_imported_yet2.php.inc
-rector-src/tests/Issues/AnnotationToAttributeRenameAutoImport/Fixture/with_existing_attribute.php.inc
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_arg_value.php.inc
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_attribute_value.php.inc
 rector-src/tests/Issues/ChangeSwitchTernary/Fixture/fixture.php.inc
-rector-src/tests/Issues/ClassAttributeStringClassName/Fixture/discriminator_map.php.inc
 rector-src/tests/Issues/DeadInstanceFlip/Fixture/fixture.php.inc
 rector-src/tests/Issues/EmptyLineNestedAnnotationToAttribute/Fixture/fixture.php.inc
 rector-src/tests/Issues/ImportFullyQualifiedIdentifierDocblock/Fixture/add_property_var.php.inc

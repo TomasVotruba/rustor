@@ -1353,7 +1353,7 @@ pub fn rules(
     // stable, so the other rules keep their order
     rules.sort_by_key(|rule| {
         (
-            rule.name() != "finalize-test-case-class",
+            rule.name() != "finalize-test-case-class" && !ANNOTATION_TO_ATTRIBUTE_RULES.contains(&rule.name()),
             USELESS_TAG_RULES.contains(&rule.name()),
             CALL_REWRITE_RULES.contains(&rule.name()),
             rule.name() == DOCBLOCK_PARAM_TYPE_RULE,
@@ -1364,6 +1364,9 @@ pub fn rules(
 
 /// Runs after the rules narrowing the `@param` docblock it reads, as Rector's next pass over the changed file does.
 const DOCBLOCK_PARAM_TYPE_RULE: &str = "doctrine-collection-setter-param-native-type";
+
+/// Run first, so the other rules read the attributes they add, as Rector visits a node before its attributes.
+const ANNOTATION_TO_ATTRIBUTE_RULES: [&str; 2] = ["annotation-to-attribute", "nested-annotation-to-attribute"];
 
 /// Run after the rules typing the methods around the call they rewrite, as Rector visits a method before its
 /// calls: they read `get_class()` as PHPStan types it, not the `::class` it becomes.
@@ -1456,6 +1459,19 @@ mod tests {
             printed,
             "<?php\n\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    private $item;\n}\n"
         );
+    }
+
+    #[test]
+    fn runs_annotation_to_attribute_before_the_rules_reading_its_attributes() {
+        let data = ProjectCollector::default().finish();
+        let configured: Vec<Box<dyn Rule>> = vec![
+            Box::new(crate::rule::core::rename_class::RenameClass::new()),
+            Box::new(crate::rule::core::annotation_to_attribute::AnnotationToAttribute::default()),
+        ];
+        let rule_names = ["rename-class".to_string(), "annotation-to-attribute".to_string()];
+        let picked = rules(&[], &rule_names, configured, &data).expect("known rules");
+        let names: Vec<&str> = picked.iter().map(|rule| rule.name()).collect();
+        assert_eq!(names, ["annotation-to-attribute", "rename-class"]);
     }
 
     #[test]
