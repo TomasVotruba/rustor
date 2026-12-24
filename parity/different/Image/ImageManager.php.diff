@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Image/ImageManager.php
++++ b/src/Illuminate/Image/ImageManager.php
+@@ -81,7 +81,7 @@
+      */
+     public function fromUpload(UploadedFile $file): Image
+     {
+-        return new Image(fn () => $file->getContent(), $file);
++        return new Image(fn (): string => $file->getContent(), $file);
+     }
+ 
+     /**

@@ -9,24 +9,6 @@
      {
          return (new Logger(
              $this->createStackDriver(['channels' => $channels, 'name' => $channel]),
-@@ -260,7 +260,7 @@
-      *
-      * @return \Psr\Log\LoggerInterface
-      */
--    protected function createStackDriver(array $config): \Monolog\Logger
-+    protected function createStackDriver(array $config)
-     {
-         if (is_string($config['channels'])) {
-             $config['channels'] = explode(',', $config['channels']);
-@@ -294,7 +294,7 @@
-      *
-      * @return \Psr\Log\LoggerInterface
-      */
--    protected function createSingleDriver(array $config): \Monolog\Logger
-+    protected function createSingleDriver(array $config)
-     {
-         return new Monolog($this->parseChannel($config), [
-             $this->prepareHandler(
 @@ -311,7 +311,7 @@
       *
       * @return \Psr\Log\LoggerInterface
@@ -45,51 +27,6 @@
      {
          return $this->createRotatingDriver(
              $config,
-@@ -340,7 +340,7 @@
-      * @param  int  $maxFiles
-      * @return \Psr\Log\LoggerInterface
-      */
--    protected function createRotatingDriver(array $config, string $dateFormat, $maxFiles): \Monolog\Logger
-+    protected function createRotatingDriver(array $config, string $dateFormat, $maxFiles)
-     {
-         return new Monolog($this->parseChannel($config), [
-             $this->prepareHandler(new RotatingFileHandler(
-@@ -356,7 +356,7 @@
-      *
-      * @return \Psr\Log\LoggerInterface
-      */
--    protected function createSlackDriver(array $config): \Monolog\Logger
-+    protected function createSlackDriver(array $config)
-     {
-         return new Monolog($this->parseChannel($config), [
-             $this->prepareHandler(new SlackWebhookHandler(
-@@ -379,7 +379,7 @@
-      *
-      * @return \Psr\Log\LoggerInterface
-      */
--    protected function createSyslogDriver(array $config): \Monolog\Logger
-+    protected function createSyslogDriver(array $config)
-     {
-         return new Monolog($this->parseChannel($config), [
-             $this->prepareHandler(new SyslogHandler(
-@@ -394,7 +394,7 @@
-      *
-      * @return \Psr\Log\LoggerInterface
-      */
--    protected function createErrorlogDriver(array $config): \Monolog\Logger
-+    protected function createErrorlogDriver(array $config)
-     {
-         return new Monolog($this->parseChannel($config), [
-             $this->prepareHandler(new ErrorLogHandler(
-@@ -411,7 +411,7 @@
-      * @throws \InvalidArgumentException
-      * @throws \Illuminate\Contracts\Container\BindingResolutionException
-      */
--    protected function createMonologDriver(array $config): \Monolog\Logger
-+    protected function createMonologDriver(array $config)
-     {
-         if (! is_a($config['handler'], HandlerInterface::class, true)) {
-             throw new InvalidArgumentException(
 @@ -419,7 +419,7 @@
              );
          }
@@ -99,25 +36,20 @@
              $processor = $processor['processor'] ?? $processor;
  
              if (! is_a($processor, ProcessorInterface::class, true)) {
-@@ -467,7 +467,7 @@
-      *
-      * @return \Monolog\Handler\HandlerInterface
-      */
+@@ -464,10 +464,8 @@
+ 
+     /**
+      * Prepare the handler for usage by Monolog.
+-     *
+-     * @return \Monolog\Handler\HandlerInterface
+-     */
 -    protected function prepareHandler(HandlerInterface $handler, array $config = [])
-+    protected function prepareHandler(HandlerInterface $handler, array $config = []): \Monolog\Handler\HandlerInterface|\Monolog\Handler\FingersCrossedHandler
++     */
++    protected function prepareHandler(HandlerInterface $handler, array $config = []): \Monolog\Handler\HandlerInterface
      {
          if (isset($config['action_level'])) {
              $handler = new FingersCrossedHandler(
-@@ -497,7 +497,7 @@
-      *
-      * @return \Monolog\Formatter\FormatterInterface
-      */
--    protected function formatter(): \Monolog\Formatter\LineFormatter
-+    protected function formatter()
-     {
-         return new LineFormatter(null, $this->dateFormat, true, true, true);
-     }
-@@ -782,6 +782,7 @@
+@@ -782,6 +780,7 @@
      /**
       * Dynamically call the default driver instance.
       *

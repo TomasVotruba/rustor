@@ -22,25 +22,12 @@
      {
          return $this->secure();
      }
-@@ -1000,7 +1002,7 @@
- 
+@@ -1001,7 +1003,7 @@
          return is_string($missing) &&
              Str::startsWith($missing, [
--                'O:47:"' . \Laravel\SerializableClosure\SerializableClosure::class,
-+                'O:47:"Laravel\\SerializableClosure\\SerializableClosure',
-                 'O:55:"Laravel\\SerializableClosure\\UnsignedSerializableClosure',
+                 'O:47:"' . \Laravel\SerializableClosure\SerializableClosure::class,
+-                'O:55:"Laravel\\SerializableClosure\\UnsignedSerializableClosure',
++                'O:55:"' . \Laravel\SerializableClosure\UnsignedSerializableClosure::class,
              ]) ? unserialize($missing, ['allowed_classes' => [
                  SerializableClosure::class,
-@@ -1430,8 +1432,10 @@
- 
-     /**
-      * Convert the route to a Symfony route.
--     */
--    public function toSymfonyRoute(): \Symfony\Component\Routing\Route
-+     *
-+     * @return \Symfony\Component\Routing\Route
-+     */
-+    public function toSymfonyRoute()
-     {
-         return new SymfonyRoute(
-             preg_replace('/\{(\w+?)\?\}/', '{$1}', $this->uri()),
+                 \Laravel\SerializableClosure\UnsignedSerializableClosure::class,

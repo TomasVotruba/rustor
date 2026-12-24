@@ -32,7 +32,19 @@
      {
          $only = ['store', 'show', 'update', 'destroy'];
  
-@@ -937,12 +940,11 @@
+@@ -880,9 +883,8 @@
+      *
+      * @param  \Symfony\Component\HttpFoundation\Request  $request
+      * @param  mixed  $response
+-     * @return \Symfony\Component\HttpFoundation\Response
+-     */
+-    public static function toResponse($request, $response)
++     */
++    public static function toResponse($request, $response): \Symfony\Component\HttpFoundation\Response
+     {
+         if ($response instanceof Responsable) {
+             $response = $response->toResponse($request);
+@@ -937,12 +939,11 @@
       * Substitute the implicit route bindings for the given route.
       *
       * @param  \Illuminate\Routing\Route  $route
@@ -46,7 +58,7 @@
      {
          $default = fn () => ImplicitRouteBinding::resolveForRoute($this->container, $route);
  
-@@ -1279,8 +1281,9 @@
+@@ -1279,8 +1280,9 @@
       * Alias for the "currentRouteNamed" method.
       *
       * @param  mixed  ...$patterns
@@ -58,7 +70,7 @@
      {
          return $this->currentRouteNamed(...$patterns);
      }
-@@ -1426,6 +1429,7 @@
+@@ -1426,6 +1428,7 @@
      /**
       * Dynamically handle calls into the router instance.
       *
@@ -66,7 +78,7 @@
       * @return mixed
       */
      public function __call(string $method, array $parameters)
-@@ -1446,6 +1450,6 @@
+@@ -1446,6 +1449,6 @@
              return (new RouteRegistrar($this))->{$method}(...$parameters);
          }
  

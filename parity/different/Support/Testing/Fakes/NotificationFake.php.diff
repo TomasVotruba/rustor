@@ -9,12 +9,3 @@
  
          PHPUnit::assertSame(
              $expectedCount, $actualCount,
-@@ -266,7 +266,7 @@
-             return new Collection;
-         }
- 
--        $callback = $this->resolveTruthTest($callback) ?: fn (): bool => true;
-+        $callback = $this->resolveTruthTest($callback) ?: fn (): true => true;
- 
-         $notifications = new Collection($this->notificationsFor($notifiable, $notification));
- 

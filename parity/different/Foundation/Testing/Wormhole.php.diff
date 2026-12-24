@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Foundation/Testing/Wormhole.php
++++ b/src/Illuminate/Foundation/Testing/Wormhole.php
+@@ -276,7 +276,7 @@
+      *
+      * @return \DateTimeInterface
+      */
+-    public static function back()
++    public static function back(): \Carbon\Carbon
+     {
+         Carbon::setTestNow();
+ 

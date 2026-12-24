@@ -9,15 +9,3 @@
                  $namespace = $this->laravel->getNamespace();
  
                  return $namespace.str_replace(
-@@ -181,8 +181,10 @@
- 
-     /**
-      * Determine if the given model is prunable.
-+     *
-+     * @return bool
-      */
--    protected function isPrunable(string $model): bool
-+    protected function isPrunable(string $model)
-     {
-         return class_exists($model)
-             && is_a($model, Model::class, true)

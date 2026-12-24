@@ -1,15 +1,11 @@
 --- a/src/Illuminate/Queue/Console/WorkCommand.php
 +++ b/src/Illuminate/Queue/Console/WorkCommand.php
-@@ -151,8 +151,10 @@
- 
-     /**
-      * Gather all of the queue worker options as a single object.
--     */
--    protected function gatherWorkerOptions(): \Illuminate\Queue\WorkerOptions
-+     *
-+     * @return \Illuminate\Queue\WorkerOptions
-+     */
-+    protected function gatherWorkerOptions()
+@@ -398,7 +398,7 @@
+      *
+      * @return \Illuminate\Support\Carbon
+      */
+-    protected function now()
++    protected function now(): \Carbon\Carbon
      {
-         return new WorkerOptions(
-             $this->option('name'),
+         $queueTimezone = $this->laravel['config']->get('queue.output_timezone');
+ 

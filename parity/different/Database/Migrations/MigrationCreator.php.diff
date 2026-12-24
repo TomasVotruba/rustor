@@ -1,0 +1,15 @@
+--- a/src/Illuminate/Database/Migrations/MigrationCreator.php
++++ b/src/Illuminate/Database/Migrations/MigrationCreator.php
+@@ -223,10 +223,8 @@
+ 
+     /**
+      * Get the date prefix for the migration.
+-     *
+-     * @return string
+-     */
+-    protected function getDatePrefix()
++     */
++    protected function getDatePrefix(): string
+     {
+         $path = $this->currentMigrationPath;
+ 

@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Database/Console/Migrations/BaseCommand.php
++++ b/src/Illuminate/Database/Console/Migrations/BaseCommand.php
+@@ -40,10 +40,8 @@
+ 
+     /**
+      * Get the path to the migration directory.
+-     *
+-     * @return string
+      */
+-    protected function getMigrationPath()
++    protected function getMigrationPath(): string
+     {
+         return $this->laravel->databasePath().DIRECTORY_SEPARATOR.'migrations';
+     }

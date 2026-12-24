@@ -4,7 +4,7 @@
  
          return (new Collection($results['Items']))
              ->sortByDesc(fn ($result): int => (int) $result['failed_at']['N'])
--            ->map(function ($result): object {
+-            ->map(function ($result): \stdClass {
 +            ->map(function (array $result): \stdClass {
                  return (object) [
                      'id' => $result['uuid']['S'],

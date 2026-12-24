@@ -47,44 +47,19 @@
          ];
      }
  
-@@ -2010,8 +2012,9 @@
-      * @param  string  $attribute
-      * @param  mixed  $value
-      * @param  array<int, int|string>  $parameters
--     */
--    public function validateMax($attribute, $value, array $parameters): bool
-+     * @return bool
-+     */
-+    public function validateMax($attribute, $value, array $parameters)
-     {
-         $this->requireParameterCount(1, $parameters, 'max');
- 
-@@ -2120,8 +2123,9 @@
-      * @param  string  $attribute
-      * @param  mixed  $value
-      * @param  array<int, int|string>  $parameters
--     */
--    public function validateMin($attribute, $value, array $parameters): bool
-+     * @return bool
-+     */
-+    public function validateMin($attribute, $value, array $parameters)
-     {
-         $this->requireParameterCount(1, $parameters, 'min');
- 
-@@ -2250,10 +2254,11 @@
-      * @param  string  $attribute
-      * @param  mixed  $value
-      * @param  array<int, int|string>  $parameters
-+     * @return bool
+@@ -1271,9 +1273,8 @@
+      * Extract the distinct values from the data.
       *
-      * @throws \Illuminate\Support\Exceptions\MathException
-      */
--    public function validateMultipleOf($attribute, $value, array $parameters): bool
-+    public function validateMultipleOf($attribute, $value, array $parameters)
+      * @param  string  $attribute
+-     * @return array
+-     */
+-    protected function extractDistinctValues($attribute)
++     */
++    protected function extractDistinctValues($attribute): array
      {
-         $this->requireParameterCount(1, $parameters, 'multiple_of');
- 
-@@ -2304,13 +2309,7 @@
+         $attributeData = ValidationData::extractDataFromPath(
+             ValidationData::getLeadingExplicitAttributePath($attribute), $this->data
+@@ -2304,13 +2305,7 @@
       */
      public function validateNotIn($attribute, $value, $parameters): bool
      {
@@ -99,19 +74,28 @@
      }
  
      /**
-@@ -2941,8 +2940,9 @@
+@@ -2360,9 +2355,8 @@
+      *
       * @param  string  $attribute
       * @param  mixed  $value
-      * @param  array<int, int|string>  $parameters
+-     * @return bool
 -     */
--    public function validateSize($attribute, $value, array $parameters): bool
-+     * @return bool
+-    public function validatePresent($attribute, $value)
 +     */
-+    public function validateSize($attribute, $value, array $parameters)
++    public function validatePresent($attribute, $value): bool
      {
-         $this->requireParameterCount(1, $parameters, 'size');
+         return Arr::has($this->data, $attribute);
+     }
+@@ -2498,7 +2492,7 @@
+         } elseif (is_countable($value) && count($value) < 1) {
+             return false;
+         } elseif ($value instanceof File) {
+-            return (string) $value->getPath() !== '';
++            return $value->getPath() !== '';
+         }
  
-@@ -3170,9 +3170,9 @@
+         return true;
+@@ -3170,9 +3164,9 @@
       * @param  array<int, int|string>  $parameters
       * @return array
       */

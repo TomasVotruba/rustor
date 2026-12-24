@@ -9,15 +9,6 @@
                  if (empty($parent['prefix'])) {
                      $parent['prefix'] = $config['prefix'];
                  } else {
-@@ -395,7 +395,7 @@
-      *
-      * @return \League\Flysystem\FilesystemOperator
-      */
--    protected function createFlysystem(FlysystemAdapter $adapter, array $config): \League\Flysystem\Filesystem
-+    protected function createFlysystem(FlysystemAdapter $adapter, array $config)
-     {
-         if ($config['read-only'] ?? false) {
-             $adapter = new ReadOnlyFilesystemAdapter($adapter);
 @@ -529,6 +529,7 @@
      /**
       * Dynamically call the default driver instance.

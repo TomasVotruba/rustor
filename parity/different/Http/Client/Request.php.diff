@@ -1,6 +1,43 @@
 --- a/src/Illuminate/Http/Client/Request.php
 +++ b/src/Illuminate/Http/Client/Request.php
-@@ -147,7 +147,7 @@
+@@ -45,10 +45,8 @@
+ 
+     /**
+      * Get the request method.
+-     *
+-     * @return string
+-     */
+-    public function method()
++     */
++    public function method(): string
+     {
+         return $this->request->getMethod();
+     }
+@@ -108,19 +106,16 @@
+      * Get the values for the header with the given name.
+      *
+      * @param  string  $key
+-     * @return array
+-     */
+-    public function header($key)
++     */
++    public function header($key): array
+     {
+         return $this->request->getHeader($key);
+     }
+ 
+     /**
+      * Get the request headers.
+-     *
+-     * @return array
+-     */
+-    public function headers()
++     */
++    public function headers(): array
+     {
+         return $this->request->getHeaders();
+     }
+@@ -147,7 +142,7 @@
              return false;
          }
  
@@ -9,7 +46,7 @@
              return $file['name'] == $name &&
                  (! $value || $file['contents'] == $value) &&
                  (! $filename || $file['filename'] == $filename);
-@@ -202,8 +202,10 @@
+@@ -202,8 +197,10 @@
  
      /**
       * Determine if the request is simple form data.

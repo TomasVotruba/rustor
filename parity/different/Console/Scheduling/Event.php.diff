@@ -35,14 +35,7 @@
       */
      protected function execute(array $container): int
      {
-@@ -213,13 +214,13 @@
-         );
- 
-         if (! laravel_cloud() || $this->runInBackground) {
--            return $process->run(fn (): bool => true);
-+            return $process->run(fn (): true => true);
-         }
- 
+@@ -219,7 +220,7 @@
          $socket = @stream_socket_client(CloudBootstrapper::socket(), timeout: 2) ?: STDOUT;
  
          try {
@@ -51,20 +44,7 @@
          } finally {
              if ($socket !== STDOUT) {
                  fclose($socket);
-@@ -310,8 +311,10 @@
- 
-     /**
-      * Determine if the Cron expression passes.
--     */
--    protected function expressionPasses(): bool
-+     *
-+     * @return bool
-+     */
-+    protected function expressionPasses()
-     {
-         $date = Date::now();
- 
-@@ -850,7 +853,7 @@
+@@ -850,7 +851,7 @@
       */
      public function createMutexNameUsing(Closure|string $mutexName): static
      {

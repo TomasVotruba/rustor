@@ -45,12 +45,3 @@
          )));
  
          sort($shifted);
-@@ -387,7 +387,7 @@
- 
-         $steps = (new Collection($values))
-             ->sliding(2)
--            ->map(fn ($pair) => $pair->last() - $pair->first())
-+            ->map(fn ($pair): int|float => $pair->last() - $pair->first())
-             ->unique();
- 
-         if (count($values) < 3 || $steps->count() > 1) {

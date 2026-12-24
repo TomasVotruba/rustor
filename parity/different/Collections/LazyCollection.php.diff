@@ -574,3 +574,16 @@
      {
          return $this->passthru(__FUNCTION__, []);
      }
+@@ -1914,10 +1922,8 @@
+ 
+     /**
+      * Get the current time.
+-     *
+-     * @return int
+-     */
+-    protected function now()
++     */
++    protected function now(): int
+     {
+         return class_exists(Carbon::class)
+             ? Carbon::now()->getTimestamp()

@@ -1,5 +1,14 @@
 --- a/src/Illuminate/Foundation/Cloud/ExceptionReporter.php
 +++ b/src/Illuminate/Foundation/Cloud/ExceptionReporter.php
+@@ -364,7 +364,7 @@
+                 continue;
+             }
+ 
+-            $headers->set($key, array_map(fn ($value): string => match (strtolower($key)) {
++            $headers->set($key, array_map(fn (?string $value): string => match (strtolower($key)) {
+                 'authorization', 'proxy-authorization' => $this->redactAuthorizationHeaderValue((string) $value),
+                 'cookie' => $this->redactCookieHeaderValue((string) $value),
+                 default => $this->redactValue((string) $value),
 @@ -411,7 +411,7 @@
      protected function redactCookieHeaderValue(string $value): string
      {

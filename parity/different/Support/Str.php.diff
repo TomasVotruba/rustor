@@ -1,30 +1,6 @@
 --- a/src/Illuminate/Support/Str.php
 +++ b/src/Illuminate/Support/Str.php
-@@ -135,8 +135,9 @@
-      *
-      * @param  string  $value
-      * @param  string  $language
--     */
--    public static function ascii($value, $language = 'en'): string
-+     * @return string
-+     */
-+    public static function ascii($value, $language = 'en')
-     {
-         return ASCII::to_ascii((string) $value, $language, replace_single_chars_only: false);
-     }
-@@ -147,8 +148,9 @@
-      * @param  string  $string
-      * @param  string|null  $unknown
-      * @param  bool|null  $strict
--     */
--    public static function transliterate($string, $unknown = '?', $strict = false): string
-+     * @return string
-+     */
-+    public static function transliterate($string, $unknown = '?', $strict = false)
-     {
-         return ASCII::to_transliterate((string) $string, $unknown, $strict);
-     }
-@@ -243,9 +245,8 @@
+@@ -243,9 +243,8 @@
       *
       * @param  string  $subject
       * @param  int  $index
@@ -36,7 +12,7 @@
      {
          $length = mb_strlen($subject);
  
-@@ -379,8 +380,9 @@
+@@ -379,8 +378,9 @@
       *
       * @param  string  $value
       * @param  int|array|\Countable  $count
@@ -48,7 +24,7 @@
      {
          return static::plural($value, $count, prependCount: true);
      }
-@@ -391,7 +393,7 @@
+@@ -391,7 +391,7 @@
       * @param  array<string>|string  $characters
       * @return ($string is '' ? '' : string)
       */
@@ -57,7 +33,7 @@
      {
          if (is_string($characters)) {
              return preg_replace('/'.preg_quote($characters, '/').'+/u', $characters, $string);
-@@ -399,7 +401,7 @@
+@@ -399,7 +399,7 @@
  
          return array_reduce(
              $characters,
@@ -66,7 +42,7 @@
              $string
          );
      }
-@@ -450,7 +452,7 @@
+@@ -450,7 +450,7 @@
       * @param  array{radius?: int|float, omission?: string}  $options
       * @return string|null
       */
@@ -75,32 +51,7 @@
      {
          $radius = $options['radius'] ?? 100;
          $omission = $options['omission'] ?? '...';
-@@ -586,8 +588,9 @@
-      * Determine if a given string is 7 bit ASCII.
-      *
-      * @param  string  $value
--     */
--    public static function isAscii($value): bool
-+     * @return bool
-+     */
-+    public static function isAscii($value)
-     {
-         return ASCII::is_ascii((string) $value);
-     }
-@@ -711,10 +714,11 @@
-      * Determine if a given value is a valid ULID.
-      *
-      * @param  mixed  $value
-+     * @return bool
-      *
-      * @phpstan-assert-if-true =non-empty-string $value
-      */
--    public static function isUlid($value): bool
-+    public static function isUlid($value)
-     {
-         if (! is_string($value)) {
-             return false;
-@@ -894,9 +898,8 @@
+@@ -894,9 +894,8 @@
       *
       * @param  string  $pattern
       * @param  string  $subject
@@ -112,16 +63,7 @@
      {
          preg_match($pattern, $subject, $matches);
  
-@@ -956,7 +959,7 @@
-      * @param  string|string[]  $value
-      * @return ($value is string ? string : string[])
-      */
--    public static function numbers($value)
-+    public static function numbers($value): string|array|null
-     {
-         return preg_replace('/\D/', '', $value);
-     }
-@@ -1004,7 +1007,7 @@
+@@ -1004,7 +1003,7 @@
       * @param  string|null  $default
       * @return array<int, string|null>
       */
@@ -130,7 +72,7 @@
      {
          if (static::contains($callback, "@anonymous\0")) {
              if (static::substrCount($callback, '@') > 1) {
-@@ -1056,8 +1059,9 @@
+@@ -1056,8 +1055,9 @@
       *
       * @param  string  $value
       * @param  int|array|\Countable  $count
@@ -142,7 +84,7 @@
      {
          return static::pluralStudly($value, $count);
      }
-@@ -1321,7 +1325,7 @@
+@@ -1321,7 +1321,7 @@
  
              $subject = static::isAscii($term)
                  ? str_ireplace($term, $replacement, $subject)
@@ -151,16 +93,7 @@
          }
  
          return $subject;
-@@ -1432,7 +1436,7 @@
-      * @param  int  $limit
-      * @return ($subject is array ? string[]|null : string|null)
-      */
--    public static function replaceMatches($pattern, $replace, $subject, $limit = -1)
-+    public static function replaceMatches($pattern, $replace, $subject, $limit = -1): string|array|null
-     {
-         if ($replace instanceof Closure) {
-             return preg_replace_callback($pattern, $replace, $subject, $limit);
-@@ -1586,7 +1590,7 @@
+@@ -1586,7 +1586,7 @@
              if (str_contains($lowercaseWord, '-')) {
                  $hyphenatedWords = explode('-', $lowercaseWord);
  
@@ -169,16 +102,7 @@
                      return (in_array($part, $minorWords) && mb_strlen($part) <= 3)
                          ? $part
                          : mb_strtoupper(mb_substr($part, 0, 1)).mb_substr($part, 1);
-@@ -1741,7 +1745,7 @@
-      * @param  string  $value
-      * @return string
-      */
--    public static function squish($value)
-+    public static function squish($value): ?string
-     {
-         return preg_replace('~(\s|\x{3164}|\x{1160})+~u', ' ', static::trim($value));
-     }
-@@ -1795,7 +1799,7 @@
+@@ -1795,7 +1795,7 @@
       * @param  bool  $normalize  When true, all-uppercase words (e.g. acronyms) are lowercased before conversion so "CBOR" becomes "Cbor" instead of "CBOR".
       * @return ($value is '' ? '' : string)
       */
@@ -187,7 +111,7 @@
      {
          if ($normalize) {
              $value = preg_replace_callback(
-@@ -1865,7 +1869,7 @@
+@@ -1865,7 +1865,7 @@
       * @param  int|int[]|null  $length
       * @return string|string[]
       */
@@ -196,7 +120,7 @@
      {
          if (! is_array($string) && (is_array($offset) || is_array($length))) {
              return substr_replace($string, $replace, $offset, $length);
-@@ -1952,7 +1956,7 @@
+@@ -1952,7 +1952,7 @@
       * @param  bool  $strict
       * @return ($strict is true ? ($string is '' ? '' : string|false) : ($string is '' ? '' : string))
       */
@@ -205,7 +129,7 @@
      {
          return base64_decode($string, $strict);
      }
-@@ -2001,7 +2005,7 @@
+@@ -2001,7 +2001,7 @@
       * @param  string  $string
       * @return ($string is '' ? array{} : string[])
       */
@@ -214,7 +138,7 @@
      {
          return preg_split('/(?=\p{Lu})/u', $string, -1, PREG_SPLIT_NO_EMPTY);
      }
-@@ -2038,7 +2042,7 @@
+@@ -2038,7 +2038,7 @@
  
          $replaced = [];
  
@@ -223,7 +147,7 @@
              $replaced[] = $match[0];
  
              return "\x1A";
-@@ -2052,7 +2056,7 @@
+@@ -2052,7 +2052,7 @@
  
          $index = 0;
  

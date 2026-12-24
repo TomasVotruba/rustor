@@ -18,29 +18,44 @@
              ->each(fn ($models, $className) => static::make($models)->loadCount(
                  $relations[$className] ?? $relations[$models->first()->getMorphClass()] ?? []
              ));
-@@ -400,7 +400,6 @@
-      * Merge the collection with the given items.
+@@ -393,7 +393,7 @@
+      */
+     public function modelKeys(): array
+     {
+-        return array_map(fn ($model) => $model->getKey(), $this->items);
++        return array_map(fn (\Illuminate\Database\Eloquent\Model $model) => $model->getKey(), $this->items);
+     }
+ 
+     /**
+@@ -478,6 +478,7 @@
+      * Diff the collection with the given items.
       *
       * @param  iterable<array-key, TModel>  $items
--     * @return static
++     * @return static
       */
-     public function merge($items): static
+     public function diff($items): static
      {
-@@ -427,7 +426,7 @@
+@@ -500,6 +501,7 @@
+      * Intersect the collection with the given items.
+      *
+      * @param  iterable<array-key, TModel>  $items
++     * @return static
       */
-     public function map(callable $callback)
+     public function intersect($items): static
      {
--        $result = parent::map($callback);
-+        $result = null;
- 
-         return $result->contains(fn ($item): bool => ! $item instanceof Model) ? $result->toBase() : $result;
-     }
-@@ -445,7 +444,7 @@
+@@ -542,6 +544,7 @@
+      * Returns only the models from the collection with the specified keys.
+      *
+      * @param  array<array-key, mixed>|null  $keys
++     * @return static
       */
-     public function mapWithKeys(callable $callback)
+     public function only($keys): static
      {
--        $result = parent::mapWithKeys($callback);
-+        $result = null;
- 
-         return $result->contains(fn ($item): bool => ! $item instanceof Model) ? $result->toBase() : $result;
-     }
+@@ -558,6 +561,7 @@
+      * Returns all models in the collection except the models with specified keys.
+      *
+      * @param  array<array-key, mixed>|null  $keys
++     * @return static
+      */
+     public function except($keys): static
+     {

@@ -1,18 +1,6 @@
 --- a/src/Illuminate/Broadcasting/Broadcasters/MercureBroadcaster.php
 +++ b/src/Illuminate/Broadcasting/Broadcasters/MercureBroadcaster.php
-@@ -306,18 +306,17 @@
-      * @param  string  $event
-      * @param  array<string, mixed>  $payload
-      * @param  string|null  $socket
--     * @return string
-      *
-      * @throws \JsonException
-      */
--    protected function updateData($channels, $event, array $payload, $socket): string|false
-+    protected function updateData($channels, $event, array $payload, $socket): string
-     {
-         return json_encode(array_filter([
-             'channels' => $channels,
+@@ -316,7 +316,7 @@
              'event' => $event,
              'payload' => $payload,
              'socket' => $socket,
@@ -21,16 +9,3 @@
      }
  
      /**
-@@ -333,10 +332,11 @@
-      * @param  \Illuminate\Http\Request  $request
-      * @param  \Symfony\Component\Mercure\Jwt\Grant[]  $grants
-      * @param  mixed  $user
-+     * @return \Symfony\Component\HttpFoundation\Cookie
-      *
-      * @throws \Illuminate\Broadcasting\BroadcastException
-      */
--    protected function makeAuthorizationCookie($request, array $grants, $user = null): \Symfony\Component\HttpFoundation\Cookie
-+    protected function makeAuthorizationCookie($request, array $grants, $user = null)
-     {
-         $claims = [];
- 

@@ -37,15 +37,6 @@
      {
          if (! $this->{$relation}) {
              return $this;
-@@ -2050,7 +2048,7 @@
-      */
-     public function callNamedScope($scope, array $parameters = [])
-     {
--        if (static::isScopeMethodWithAttribute($scope)) {
-+        if ($this->isScopeMethodWithAttribute($scope)) {
-             return $this->{$scope}(...$parameters);
-         }
- 
 @@ -2879,6 +2877,7 @@
      /**
       * Handle dynamic method calls into the model.

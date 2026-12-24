@@ -9,15 +9,3 @@
                          $replacements = [
                              '\\' => '\\\\',
                              '[' => '\[',
-@@ -182,8 +182,9 @@
-      * @internal
-      *
-      * @param  array<string, mixed>  $config
--     */
--    public static function converter(array $config = []): \League\CommonMark\MarkdownConverter
-+     * @return \League\CommonMark\MarkdownConverter
-+     */
-+    public static function converter(array $config = [])
-     {
-         $environment = new Environment(array_merge([
-             'allow_unsafe_links' => false,

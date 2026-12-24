@@ -18,15 +18,3 @@
      {
          $schema ??= array_column($this->getSchemas(), 'name');
  
-@@ -156,10 +156,8 @@
- 
-     /**
-      * Get the names of current schemas for the connection.
--     *
--     * @return string[]
-      */
--    public function getCurrentSchemaListing(): array
-+    public function getCurrentSchemaListing(): null
-     {
-         return ['main'];
-     }

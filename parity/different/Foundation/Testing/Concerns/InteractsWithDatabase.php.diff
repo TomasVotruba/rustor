@@ -36,6 +36,15 @@
              foreach ($data as $row) {
                  $this->assertNotSoftDeleted($table, $row, $connection, $deletedAtColumn);
              }
+@@ -310,7 +310,7 @@
+      * @param  string|null  $connection
+      * @return \Illuminate\Contracts\Database\Query\Expression
+      */
+-    public function castAsJson($value, $connection = null)
++    public function castAsJson($value, $connection = null): \Illuminate\Database\Query\Expression
+     {
+         if ($value instanceof Jsonable) {
+             $value = $value->toJson();
 @@ -389,9 +389,8 @@
       * Get the model entity from the given model or string.
       *

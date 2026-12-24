@@ -12,15 +12,3 @@
      {
          return $this->encrypt($next($this->decrypt($request)));
      }
-@@ -180,8 +181,9 @@
-      * Duplicate a cookie with a new value.
-      *
-      * @param  mixed  $value
--     */
--    protected function duplicate(Cookie $cookie, $value): \Symfony\Component\HttpFoundation\Cookie
-+     * @return \Symfony\Component\HttpFoundation\Cookie
-+     */
-+    protected function duplicate(Cookie $cookie, $value)
-     {
-         return $cookie->withValue($value);
-     }

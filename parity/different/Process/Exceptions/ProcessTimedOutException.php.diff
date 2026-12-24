@@ -12,15 +12,3 @@
      {
          return $original->isIdleTimeout()
              ? new ProcessIdleTimedOutException($original, $result)
-@@ -45,10 +47,8 @@
- 
-     /**
-      * Get the number of seconds the process was allowed to run before timing out.
--     *
--     * @return float|null
-      */
--    public function exceededTimeout()
-+    public function exceededTimeout(): ?float
-     {
-         return $this->original->getExceededTimeout();
-     }

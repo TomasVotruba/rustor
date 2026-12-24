@@ -1,6 +1,42 @@
 --- a/src/Illuminate/Filesystem/FilesystemAdapter.php
 +++ b/src/Illuminate/Filesystem/FilesystemAdapter.php
-@@ -383,10 +383,11 @@
+@@ -222,9 +222,8 @@
+      * Determine if a file or directory exists.
+      *
+      * @param  string  $path
+-     * @return bool
+-     */
+-    public function exists($path)
++     */
++    public function exists($path): bool
+     {
+         return $this->driver->has($path);
+     }
+@@ -243,9 +242,8 @@
+      * Determine if a file exists.
+      *
+      * @param  string  $path
+-     * @return bool
+-     */
+-    public function fileExists($path)
++     */
++    public function fileExists($path): bool
+     {
+         return $this->driver->fileExists($path);
+     }
+@@ -264,9 +262,8 @@
+      * Determine if a directory exists.
+      *
+      * @param  string  $path
+-     * @return bool
+-     */
+-    public function directoryExists($path)
++     */
++    public function directoryExists($path): bool
+     {
+         return $this->driver->directoryExists($path);
+     }
+@@ -382,10 +379,11 @@
       *
       * @param  string  $path
       * @param  string|null  $name
@@ -13,7 +49,7 @@
      {
          return $this->response($path, $name, $headers, 'attachment');
      }
-@@ -510,9 +511,8 @@
+@@ -509,9 +507,8 @@
       * Get the visibility for the given path.
       *
       * @param  string  $path
@@ -25,7 +61,7 @@
      {
          if ($this->driver->visibility($path) == Visibility::PUBLIC) {
              return FilesystemContract::VISIBILITY_PUBLIC;
-@@ -685,9 +685,7 @@
+@@ -684,9 +681,7 @@
          try {
              return $destination->writeStream($to ?? $from, $stream, $options);
          } finally {
@@ -36,34 +72,61 @@
          }
      }
  
-@@ -978,11 +976,11 @@
-     public function files($directory = null, $recursive = false)
+@@ -707,9 +702,8 @@
+      * Get the file size of a given file.
+      *
+      * @param  string  $path
+-     * @return int
+-     */
+-    public function size($path)
++     */
++    public function size($path): int
+     {
+         return $this->driver->fileSize($path);
+     }
+@@ -763,9 +757,8 @@
+      * Get the file's last modification time.
+      *
+      * @param  string  $path
+-     * @return int
+-     */
+-    public function lastModified($path)
++     */
++    public function lastModified($path): int
+     {
+         return $this->driver->lastModified($path);
+     }
+@@ -955,9 +948,8 @@
+      *
+      * @param  \Psr\Http\Message\UriInterface  $uri
+      * @param  string  $url
+-     * @return \Psr\Http\Message\UriInterface
+-     */
+-    protected function replaceBaseUrl($uri, $url)
++     */
++    protected function replaceBaseUrl($uri, $url): \Psr\Http\Message\UriInterface
+     {
+         $parsed = parse_url($url);
+ 
+@@ -974,7 +966,7 @@
+      * @param  bool  $recursive
+      * @return array<string>
+      */
+-    public function files($directory = null, $recursive = false)
++    public function files($directory = null, $recursive = false): array
      {
          return $this->driver->listContents($directory ?? '', $recursive)
--            ->filter(function (StorageAttributes $attributes): bool {
-+            ->filter(function (StorageAttributes $attributes) {
-                 return $attributes->isFile();
-             })
-             ->sortByPath()
--            ->map(function (StorageAttributes $attributes): string {
-+            ->map(function (StorageAttributes $attributes) {
-                 return $attributes->path();
-             })
-             ->toArray();
-@@ -1009,10 +1007,10 @@
-     public function directories($directory = null, $recursive = false)
+             ->filter(function (StorageAttributes $attributes): bool {
+@@ -1005,7 +997,7 @@
+      * @param  bool  $recursive
+      * @return array<string>
+      */
+-    public function directories($directory = null, $recursive = false)
++    public function directories($directory = null, $recursive = false): array
      {
          return $this->driver->listContents($directory ?? '', $recursive)
--            ->filter(function (StorageAttributes $attributes): bool {
-+            ->filter(function (StorageAttributes $attributes) {
-                 return $attributes->isDir();
-             })
--            ->map(function (StorageAttributes $attributes): string {
-+            ->map(function (StorageAttributes $attributes) {
-                 return $attributes->path();
-             })
-             ->toArray();
-@@ -1182,6 +1180,7 @@
+             ->filter(function (StorageAttributes $attributes): bool {
+@@ -1181,6 +1173,7 @@
      /**
       * Pass dynamic methods call onto Flysystem.
       *

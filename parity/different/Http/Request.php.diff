@@ -1,19 +1,6 @@
 --- a/src/Illuminate/Http/Request.php
 +++ b/src/Illuminate/Http/Request.php
-@@ -94,8 +94,10 @@
- 
-     /**
-      * Get the request method.
--     */
--    public function method(): string
-+     *
-+     * @return string
-+     */
-+    public function method()
-     {
-         return $this->getMethod();
-     }
-@@ -204,7 +206,7 @@
+@@ -204,7 +204,7 @@
      {
          $segments = explode('/', $this->decodedPath());
  
@@ -22,93 +9,7 @@
              return $value !== '';
          }));
      }
-@@ -245,32 +247,40 @@
- 
-     /**
-      * Get the host name.
--     */
--    public function host(): string
-+     *
-+     * @return string
-+     */
-+    public function host()
-     {
-         return $this->getHost();
-     }
- 
-     /**
-      * Get the HTTP host being requested.
--     */
--    public function httpHost(): string
-+     *
-+     * @return string
-+     */
-+    public function httpHost()
-     {
-         return $this->getHttpHost();
-     }
- 
-     /**
-      * Get the scheme and HTTP host.
--     */
--    public function schemeAndHttpHost(): string
-+     *
-+     * @return string
-+     */
-+    public function schemeAndHttpHost()
-     {
-         return $this->getSchemeAndHttpHost();
-     }
- 
-     /**
-      * Determine if the request is the result of an AJAX call.
--     */
--    public function ajax(): bool
-+     *
-+     * @return bool
-+     */
-+    public function ajax()
-     {
-         return $this->isXmlHttpRequest();
-     }
-@@ -295,24 +305,30 @@
- 
-     /**
-      * Determine if the request is over HTTPS.
--     */
--    public function secure(): bool
-+     *
-+     * @return bool
-+     */
-+    public function secure()
-     {
-         return $this->isSecure();
-     }
- 
-     /**
-      * Get the client IP address.
--     */
--    public function ip(): ?string
-+     *
-+     * @return string|null
-+     */
-+    public function ip()
-     {
-         return $this->getClientIp();
-     }
- 
-     /**
-      * Get the client IP addresses.
--     */
--    public function ips(): array
-+     *
-+     * @return array
-+     */
-+    public function ips()
-     {
-         return $this->getClientIps();
-     }
-@@ -612,9 +628,8 @@
+@@ -612,9 +612,8 @@
       * Get the user making the request.
       *
       * @param  string|null  $guard

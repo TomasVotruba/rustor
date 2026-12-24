@@ -1,6 +1,6 @@
 --- a/src/Illuminate/Foundation/Exceptions/Renderer/Exception.php
 +++ b/src/Illuminate/Foundation/Exceptions/Renderer/Exception.php
-@@ -121,7 +121,7 @@
+@@ -111,7 +111,7 @@
      public function frames()
      {
          return once(function (): \Illuminate\Support\Collection {
@@ -9,7 +9,7 @@
                  return (string) realpath($path);
              }, array_values(ClassLoader::getRegisteredLoaders())[0]->getClassMap());
  
-@@ -135,7 +135,7 @@
+@@ -125,7 +125,7 @@
              }
  
              $trace = array_values(array_filter(
@@ -18,16 +18,3 @@
              ));
  
              if (($trace[1]['class'] ?? '') === HandleExceptions::class) {
-@@ -214,10 +214,8 @@
- 
-     /**
-      * Get the request's body parameters.
--     *
--     * @return string|null
--     */
--    public function requestBody()
-+     */
-+    public function requestBody(): ?string
-     {
-         if (empty($payload = $this->request()->all())) {
-             return null;

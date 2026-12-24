@@ -1,6 +1,28 @@
 --- a/src/Illuminate/Auth/Access/Gate.php
 +++ b/src/Illuminate/Auth/Access/Gate.php
-@@ -442,8 +442,9 @@
+@@ -155,11 +155,10 @@
+      * @param  string|null  $message
+      * @param  string|null  $code
+      * @param  bool  $allowWhenResponseIs
+-     * @return \Illuminate\Auth\Access\Response
+      *
+      * @throws \Illuminate\Auth\Access\AuthorizationException
+      */
+-    protected function authorizeOnDemand($condition, $message, $code, $allowWhenResponseIs)
++    protected function authorizeOnDemand($condition, $message, $code, $allowWhenResponseIs): \Illuminate\Auth\Access\Response
+     {
+         $user = $this->resolveUser();
+ 
+@@ -373,7 +372,7 @@
+      *
+      * @throws \Illuminate\Auth\Access\AuthorizationException
+      */
+-    public function authorize($ability, $arguments = [])
++    public function authorize($ability, $arguments = []): \Illuminate\Auth\Access\Response
+     {
+         return $this->inspect($ability, $arguments)->authorize();
+     }
+@@ -442,8 +441,9 @@
       * @param  \Illuminate\Contracts\Auth\Authenticatable|null  $user
       * @param  \Closure|string|array  $class
       * @param  string|null  $method
@@ -12,7 +34,7 @@
      {
          if (! is_null($user)) {
              return true;
-@@ -748,7 +749,6 @@
+@@ -748,7 +748,6 @@
       * @param  \Illuminate\Contracts\Auth\Authenticatable  $user
       * @param  string  $ability
       * @param  mixed  $policy
@@ -20,7 +42,7 @@
       */
      protected function resolvePolicyCallback($user, $ability, array $arguments, $policy): false|\Closure
      {
-@@ -838,6 +838,7 @@
+@@ -838,6 +837,7 @@
       * Get a gate instance for the given user.
       *
       * @param  \Illuminate\Contracts\Auth\Authenticatable|mixed  $user

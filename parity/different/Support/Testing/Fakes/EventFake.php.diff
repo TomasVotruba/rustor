@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Support/Testing/Fakes/EventFake.php
 +++ b/src/Illuminate/Support/Testing/Fakes/EventFake.php
-@@ -228,7 +228,7 @@
-             return new Collection;
-         }
- 
--        $callback = $this->resolveTruthTest($callback) ?: fn (): bool => true;
-+        $callback = $this->resolveTruthTest($callback) ?: fn (): true => true;
- 
-         return (new Collection($this->events[$event]))->filter(
-             fn ($arguments) => $callback(...$arguments)
 @@ -424,6 +424,7 @@
      /**
       * Handle dynamic method calls to the dispatcher.

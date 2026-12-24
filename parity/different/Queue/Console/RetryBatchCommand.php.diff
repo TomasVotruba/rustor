@@ -1,25 +1,14 @@
 --- a/src/Illuminate/Queue/Console/RetryBatchCommand.php
 +++ b/src/Illuminate/Queue/Console/RetryBatchCommand.php
-@@ -76,16 +76,20 @@
+@@ -27,10 +27,8 @@
  
      /**
-      * Get the custom mutex name for an isolated command.
-+     *
-+     * @return string
+      * Execute the console command.
+-     *
+-     * @return int
       */
--    public function isolatableId(): string
-+    public function isolatableId()
+-    public function handle()
++    public function handle(): int
      {
-         return implode(',', $this->getBatchJobIds());
-     }
- 
-     /**
-      * Get the batch IDs to be retried.
-+     *
-+     * @return array
-      */
--    protected function getBatchJobIds(): array
-+    protected function getBatchJobIds()
-     {
-         $ids = (array) $this->argument('id');
+         $batchesFound = count($ids = $this->getBatchJobIds()) > 0;
  

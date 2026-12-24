@@ -1,6 +1,31 @@
 --- a/src/Illuminate/Support/Traits/InteractsWithData.php
 +++ b/src/Illuminate/Support/Traits/InteractsWithData.php
-@@ -424,11 +424,10 @@
+@@ -384,9 +384,8 @@
+      *
+      * @param  string  $key
+      * @param  \Carbon\Unit|string|null  $unit
+-     * @return \Carbon\CarbonInterval|null
+-     */
+-    public function interval($key, $unit = null)
++     */
++    public function interval($key, $unit = null): ?\Carbon\CarbonInterval
+     {
+         if ($this->isNotFilled($key)) {
+             return null;
+@@ -407,11 +406,10 @@
+      * Retrieve data from the instance as a UUID instance.
+      *
+      * @param  string  $key
+-     * @return \Ramsey\Uuid\UuidInterface|null
+      *
+      * @throws \Ramsey\Uuid\Exception\InvalidUuidStringException
+      */
+-    public function uuid($key)
++    public function uuid($key): ?\Ramsey\Uuid\UuidInterface
+     {
+         if ($this->isNotFilled($key)) {
+             return null;
+@@ -424,11 +422,10 @@
       * Retrieve data from the instance as a ULID instance.
       *
       * @param  string  $key

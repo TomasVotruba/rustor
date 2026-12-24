@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Testing/TestComponent.php
 +++ b/src/Illuminate/Testing/TestComponent.php
-@@ -191,7 +191,7 @@
-      */
-     public function __toString(): string
-     {
--        return (string) $this->rendered;
-+        return $this->rendered;
-     }
- 
-     /**
 @@ -205,6 +205,7 @@
      /**
       * Dynamically call methods on the underlying component.

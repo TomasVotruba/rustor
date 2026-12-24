@@ -9,93 +9,15 @@
                  return unserialize($job)::class;
              })->all() === $expectedChain;
          });
-@@ -378,7 +378,7 @@
-             return new Collection;
-         }
- 
--        $callback = $this->resolveTruthTest($callback) ?: fn (): bool => true;
-+        $callback = $this->resolveTruthTest($callback) ?: fn (): true => true;
- 
-         return (new Collection($this->jobs[$job]))->filter(
-             fn ($data) => $callback($data['job'], $data['queue'], $data['data'])
-@@ -393,7 +393,7 @@
-      */
-     public function pushedRaw($callback = null)
-     {
--        $callback ??= static fn (): bool => true;
-+        $callback ??= static fn (): true => true;
- 
-         return (new Collection($this->rawPushes))->filter(fn ($data) => $callback($data['payload'], $data['queue'], $data['options']));
-     }
-@@ -473,8 +473,9 @@
-      * Get the number of delayed jobs.
+@@ -446,9 +446,8 @@
+      * Get the size of the queue.
       *
       * @param  \UnitEnum|string|null  $queue
+-     * @return int
 -     */
--    public function delayedSize($queue = null): int
-+     * @return int
+-    public function size($queue = null)
 +     */
-+    public function delayedSize($queue = null)
++    public function size($queue = null): int
      {
-         return $this->delayedJobs($queue)->count();
-     }
-@@ -483,40 +484,49 @@
-      * Get the number of reserved jobs.
-      *
-      * @param  \UnitEnum|string|null  $queue
--     */
--    public function reservedSize($queue = null): int
-+     * @return int
-+     */
-+    public function reservedSize($queue = null)
-     {
-         return $this->reservedJobs($queue)->count();
-     }
+         $queue = enum_value($queue);
  
-     /**
-      * Get the number of jobs across every queue.
--     */
--    public function totalSize(): int
-+     *
-+     * @return int
-+     */
-+    public function totalSize(): float|int|array
-     {
-         return $this->allPendingJobs()->count() + $this->allReservedJobs()->count();
-     }
- 
-     /**
-      * Get the number of pending jobs across every queue.
--     */
--    public function totalPendingSize(): int
-+     *
-+     * @return int
-+     */
-+    public function totalPendingSize()
-     {
-         return $this->allPendingJobs()->count();
-     }
- 
-     /**
-      * Get the number of delayed jobs across every queue.
--     */
--    public function totalDelayedSize(): int
-+     *
-+     * @return int
-+     */
-+    public function totalDelayedSize()
-     {
-         return $this->allDelayedJobs()->count();
-     }
- 
-     /**
-      * Get the number of reserved jobs across every queue.
--     */
--    public function totalReservedSize(): int
-+     *
-+     * @return int
-+     */
-+    public function totalReservedSize()
-     {
-         return $this->allReservedJobs()->count();
-     }

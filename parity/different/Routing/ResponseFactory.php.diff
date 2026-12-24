@@ -40,6 +40,15 @@
       */
      public function json($data = [], $status = 200, array $headers = [], $options = 0): \Illuminate\Http\JsonResponse
      {
+@@ -103,7 +107,7 @@
+      * @param  int  $options
+      * @return \Illuminate\Http\JsonResponse
+      */
+-    public function jsonp($callback, $data = [], $status = 200, array $headers = [], $options = 0)
++    public function jsonp($callback, $data = [], $status = 200, array $headers = [], $options = 0): \Symfony\Component\HttpFoundation\JsonResponse
+     {
+         return $this->json($data, $status, $headers, $options)->setCallback($callback);
+     }
 @@ -113,8 +117,9 @@
       *
       * @param  string  $content
@@ -61,18 +70,14 @@
                      flush();
                  }
              }, $status, array_merge($headers, ['X-Accel-Buffering' => 'no']));
-@@ -220,8 +225,9 @@
+@@ -220,6 +225,7 @@
       * @param  int  $status
       * @param  array  $headers
       * @param  int  $encodingOptions
--     */
--    public function streamJson($data, $status = 200, $headers = [], $encodingOptions = JsonResponse::DEFAULT_ENCODING_OPTIONS): \Symfony\Component\HttpFoundation\StreamedJsonResponse
 +     * @return \Symfony\Component\HttpFoundation\StreamedJsonResponse
-+     */
-+    public function streamJson($data, $status = 200, $headers = [], $encodingOptions = JsonResponse::DEFAULT_ENCODING_OPTIONS)
+      */
+     public function streamJson($data, $status = 200, $headers = [], $encodingOptions = JsonResponse::DEFAULT_ENCODING_OPTIONS): \Symfony\Component\HttpFoundation\StreamedJsonResponse
      {
-         return new StreamedJsonResponse($data, $status, $headers, $encodingOptions);
-     }
 @@ -232,6 +238,7 @@
       * @param  callable  $callback
       * @param  string|null  $name
@@ -81,15 +86,11 @@
       *
       * @throws \Illuminate\Routing\Exceptions\StreamedResponseException
       */
-@@ -294,8 +301,9 @@
+@@ -294,6 +301,7 @@
       * Return the raw contents of a binary file.
       *
       * @param  \SplFileInfo|string  $file
--     */
--    public function file($file, array $headers = []): \Symfony\Component\HttpFoundation\BinaryFileResponse
 +     * @return \Symfony\Component\HttpFoundation\BinaryFileResponse
-+     */
-+    public function file($file, array $headers = [])
+      */
+     public function file($file, array $headers = []): \Symfony\Component\HttpFoundation\BinaryFileResponse
      {
-         return new BinaryFileResponse($file, 200, $headers);
-     }

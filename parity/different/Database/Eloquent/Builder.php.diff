@@ -1,5 +1,14 @@
 --- a/src/Illuminate/Database/Eloquent/Builder.php
 +++ b/src/Illuminate/Database/Eloquent/Builder.php
+@@ -509,7 +509,7 @@
+      *
+      * @return \Illuminate\Database\Eloquent\Collection<int, TModel>
+      */
+-    public function hydrate(array $items)
++    public function hydrate(array $items): object
+     {
+         $instance = $this->newModelInstance();
+ 
 @@ -1238,7 +1238,7 @@
              $this->enforceOrderBy();
          }

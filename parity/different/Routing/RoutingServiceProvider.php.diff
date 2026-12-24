@@ -36,15 +36,15 @@
              $redirector = new Redirector($app['url']);
  
              // If the session is set on the application instance, we'll inject it into
-@@ -159,7 +159,7 @@
+@@ -132,7 +132,7 @@
       */
-     protected function registerPsrResponse()
+     protected function registerPsrRequest()
      {
--        $this->app->bind(ResponseInterface::class, function (): \Psr\Http\Message\ResponseInterface {
-+        $this->app->bind(ResponseInterface::class, function () {
+-        $this->app->bind(ServerRequestInterface::class, function ($app) {
++        $this->app->bind(ServerRequestInterface::class, function ($app): \Psr\Http\Message\ServerRequestInterface {
              if (class_exists(PsrHttpFactory::class)) {
-                 return (new PsrHttpFactory)->createResponse(new Response);
-             }
+                 $illuminateRequest = $app->make('request');
+                 $request = (new PsrHttpFactory)->createRequest($illuminateRequest);
 @@ -175,7 +175,7 @@
       */
      protected function registerResponseFactory()

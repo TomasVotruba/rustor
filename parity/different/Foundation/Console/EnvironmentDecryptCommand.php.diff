@@ -1,14 +1,11 @@
 --- a/src/Illuminate/Foundation/Console/EnvironmentDecryptCommand.php
 +++ b/src/Illuminate/Foundation/Console/EnvironmentDecryptCommand.php
-@@ -158,8 +158,10 @@
- 
-     /**
-      * Get the output file path that should be used for the command.
-+     *
-+     * @return string
+@@ -147,7 +147,7 @@
+      *
+      * @return string
       */
--    protected function outputFilePath(): string
-+    protected function outputFilePath()
+-    protected function parseKey(string $key)
++    protected function parseKey(string $key): string|false
      {
-         $path = Str::finish($this->option('path') ?: $this->laravel->environmentPath(), DIRECTORY_SEPARATOR);
- 
+         if (Str::startsWith($key, $prefix = 'base64:')) {
+             $key = base64_decode(Str::after($key, $prefix));

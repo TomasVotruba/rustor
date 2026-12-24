@@ -9,15 +9,6 @@
      {
          foreach ($this as $key => $item) {
              if ($callback($item, $key) === false) {
-@@ -382,7 +382,7 @@
-     {
-         $allowedTypes = is_array($type) ? $type : [$type];
- 
--        return $this->each(function ($item, $index) use ($allowedTypes): bool {
-+        return $this->each(function ($item, $index) use ($allowedTypes): true {
-             $itemType = get_debug_type($item);
- 
-             foreach ($allowedTypes as $allowedType) {
 @@ -471,10 +471,10 @@
      public function mapInto($class)
      {

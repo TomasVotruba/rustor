@@ -1,20 +1,29 @@
 --- a/src/Illuminate/Http/JsonResponse.php
 +++ b/src/Illuminate/Http/JsonResponse.php
-@@ -27,8 +27,6 @@
-     public function __construct($data = null, $status = 200, $headers = [], $options = 0, $json = false)
-     {
-         $this->encodingOptions = $options;
--
--        parent::__construct($data, $status, $headers, $json);
-     }
- 
-     /**
-@@ -46,7 +44,7 @@
+@@ -46,7 +46,7 @@
       * @param  string|null  $callback
       * @return $this
       */
 -    public function withCallback($callback = null): static
-+    public function withCallback($callback = null)
++    public function withCallback($callback = null): \Symfony\Component\HttpFoundation\JsonResponse
      {
          return $this->setCallback($callback);
      }
+@@ -64,6 +64,8 @@
+ 
+     /**
+      * {@inheritdoc}
++     *
++     * @return static
+      *
+      * @throws \InvalidArgumentException
+      */
+@@ -110,6 +112,8 @@
+ 
+     /**
+      * {@inheritdoc}
++     *
++     * @return static
+      */
+     #[\Override]
+     public function setEncodingOptions($options): static

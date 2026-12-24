@@ -1,6 +1,44 @@
 --- a/src/Illuminate/Http/Client/Response.php
 +++ b/src/Illuminate/Http/Client/Response.php
-@@ -572,6 +572,7 @@
+@@ -167,20 +167,16 @@
+ 
+     /**
+      * Get a header from the response.
+-     *
+-     * @return string
+-     */
+-    public function header(string $header)
++     */
++    public function header(string $header): string
+     {
+         return $this->response->getHeaderLine($header);
+     }
+ 
+     /**
+      * Get the headers from the response.
+-     *
+-     * @return array
+-     */
+-    public function headers()
++     */
++    public function headers(): array
+     {
+         return $this->response->getHeaders();
+     }
+@@ -195,10 +191,8 @@
+ 
+     /**
+      * Get the reason phrase of the response.
+-     *
+-     * @return string
+-     */
+-    public function reason()
++     */
++    public function reason(): string
+     {
+         return $this->response->getReasonPhrase();
+     }
+@@ -572,6 +566,7 @@
      /**
       * Dynamically proxy other methods to the underlying response.
       *

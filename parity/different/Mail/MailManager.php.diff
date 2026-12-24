@@ -26,33 +26,7 @@
      {
          $factory = new EsmtpTransportFactory;
  
-@@ -228,8 +228,10 @@
- 
-     /**
-      * Create an instance of the Symfony Sendmail Transport driver.
--     */
--    protected function createSendmailTransport(array $config): \Symfony\Component\Mailer\Transport\SendmailTransport
-+     *
-+     * @return \Symfony\Component\Mailer\Transport\SendmailTransport
-+     */
-+    protected function createSendmailTransport(array $config)
-     {
-         return new SendmailTransport(
-             $config['path'] ?? $this->app['config']->get('mail.sendmail')
-@@ -320,8 +322,10 @@
- 
-     /**
-      * Create an instance of the Symfony Mail Transport driver.
--     */
--    protected function createMailTransport(): \Symfony\Component\Mailer\Transport\SendmailTransport
-+     *
-+     * @return \Symfony\Component\Mailer\Transport\SendmailTransport
-+     */
-+    protected function createMailTransport()
-     {
-         return new SendmailTransport;
-     }
-@@ -595,6 +599,7 @@
+@@ -595,6 +595,7 @@
      /**
       * Dynamically call the default driver instance.
       *

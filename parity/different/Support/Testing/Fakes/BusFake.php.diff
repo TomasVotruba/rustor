@@ -9,6 +9,15 @@
          } elseif (! is_string($command)) {
              $instance = $command;
  
+@@ -486,7 +486,7 @@
+      */
+     public function assertBatched(callable|array $callback): void
+     {
+-        $callback = is_array($callback) ? fn (PendingBatchFake $batch) => $batch->hasJobs($callback) : $callback;
++        $callback = is_array($callback) ? fn (PendingBatchFake $batch): bool => $batch->hasJobs($callback) : $callback;
+ 
+         PHPUnit::assertTrue(
+             $this->batched($callback)->isNotEmpty(),
 @@ -512,7 +512,7 @@
      public function assertNothingBatched(): void
      {
@@ -18,30 +27,3 @@
              ->flatten()
              ->join("\n- ");
  
-@@ -541,7 +541,7 @@
-             return new Collection;
-         }
- 
--        $callback = $this->resolveTruthTest($callback) ?: fn (): bool => true;
-+        $callback = $this->resolveTruthTest($callback) ?: fn (): true => true;
- 
-         return (new Collection($this->commands[$command]))->filter(fn ($command) => $callback($command));
-     }
-@@ -558,7 +558,7 @@
-             return new Collection;
-         }
- 
--        $callback = $this->resolveTruthTest($callback) ?: fn (): bool => true;
-+        $callback = $this->resolveTruthTest($callback) ?: fn (): true => true;
- 
-         return (new Collection($this->commandsSync[$command]))->filter(fn ($command) => $callback($command));
-     }
-@@ -575,7 +575,7 @@
-             return new Collection;
-         }
- 
--        $callback = $this->resolveTruthTest($callback) ?: fn (): bool => true;
-+        $callback = $this->resolveTruthTest($callback) ?: fn (): true => true;
- 
-         return (new Collection($this->commandsAfterResponse[$command]))->filter(fn ($command) => $callback($command));
-     }

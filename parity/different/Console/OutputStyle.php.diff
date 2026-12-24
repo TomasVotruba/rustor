@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Console/OutputStyle.php
++++ b/src/Illuminate/Console/OutputStyle.php
+@@ -12,10 +12,8 @@
+ {
+     /**
+      * The output instance.
+-     *
+-     * @var \Symfony\Component\Console\Output\OutputInterface
+      */
+-    private $output;
++    private readonly \Symfony\Component\Console\Output\OutputInterface $output;
+ 
+     /**
+      * The number of trailing new lines written by the last output.

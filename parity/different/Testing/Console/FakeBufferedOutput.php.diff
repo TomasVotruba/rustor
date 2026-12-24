@@ -1,6 +1,6 @@
 --- a/src/Illuminate/Testing/Console/FakeBufferedOutput.php
 +++ b/src/Illuminate/Testing/Console/FakeBufferedOutput.php
-@@ -72,14 +72,16 @@
+@@ -72,7 +72,7 @@
          }
  
          $this->expectedSubstrings = array_filter(
@@ -9,13 +9,3 @@
          );
      }
  
-     /**
-      * Get the message for the first unmet output expectation.
-+     *
-+     * @return string|null
-      */
--    public function failure(): ?string
-+    public function failure()
-     {
-         if (count($this->expected)) {
-             return 'Output "'.reset($this->expected).'" was not printed.';

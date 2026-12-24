@@ -18,51 +18,6 @@
          )->join("\n- ");
  
          PHPUnit::assertEmpty($this->queuedMailables, "The following mailables were queued unexpectedly:\n\n- $mailableNames\n");
-@@ -353,7 +353,7 @@
-             return new Collection;
-         }
- 
--        $callback = $callback ?: fn (): bool => true;
-+        $callback = $callback ?: fn (): true => true;
- 
-         return $this->mailablesOf($mailable)->filter(fn ($mailable) => $callback($mailable));
-     }
-@@ -384,7 +384,7 @@
-             return new Collection;
-         }
- 
--        $callback = $callback ?: fn (): bool => true;
-+        $callback = $callback ?: fn (): true => true;
- 
-         return $this->queuedMailablesOf($mailable)->filter(fn ($mailable) => $callback($mailable));
-     }
-@@ -452,7 +452,7 @@
-      * @param  mixed  $users
-      * @return \Illuminate\Mail\PendingMail
-      */
--    public function to($users)
-+    public function to($users): \Illuminate\Mail\PendingMail
-     {
-         return (new PendingMailFake($this))->to($users);
-     }
-@@ -463,7 +463,7 @@
-      * @param  mixed  $users
-      * @return \Illuminate\Mail\PendingMail
-      */
--    public function cc($users)
-+    public function cc($users): \Illuminate\Mail\PendingMail
-     {
-         return (new PendingMailFake($this))->cc($users);
-     }
-@@ -474,7 +474,7 @@
-      * @param  mixed  $users
-      * @return \Illuminate\Mail\PendingMail
-      */
--    public function bcc($users)
-+    public function bcc($users): \Illuminate\Mail\PendingMail
-     {
-         return (new PendingMailFake($this))->bcc($users);
-     }
 @@ -495,6 +495,7 @@
       *
       * @param  string  $text

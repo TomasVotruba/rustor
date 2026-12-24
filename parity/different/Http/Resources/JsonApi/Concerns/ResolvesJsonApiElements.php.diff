@@ -9,3 +9,12 @@
          ];
      }
  
+@@ -291,7 +291,7 @@
+             return;
+         }
+ 
+-        $relatedResource = rescue(fn () => $relatedModel->toResource($resourceClass), new JsonApiResource($relatedModel));
++        $relatedResource = rescue(fn (): \Illuminate\Http\Resources\Json\JsonResource => $relatedModel->toResource($resourceClass), new JsonApiResource($relatedModel));
+ 
+         $relatedResource->requestedRelationships = $requestedRelationships;
+ 

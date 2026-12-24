@@ -13,85 +13,34 @@
      {
          $routes = (new Collection($this->router->getRoutes()))
              ->map(fn ($route) => $this->getRouteInformation($route))
-@@ -185,8 +187,10 @@
- 
-     /**
-      * Remove unnecessary columns from the routes.
--     */
--    protected function pluckColumns(array $routes): array
-+     *
-+     * @return array
-+     */
-+    protected function pluckColumns(array $routes)
-     {
-         return array_map(function ($route) {
-             return Arr::only($route, $this->getColumns());
-@@ -241,9 +245,11 @@
-     /**
-      * Get the file path and line number for a closure-based route.
-      *
-+     * @return string|null
-+     *
-      * @throws \ReflectionException
+@@ -188,7 +190,7 @@
       */
--    protected function getClosurePath(Route $route): ?string
-+    protected function getClosurePath(Route $route)
+     protected function pluckColumns(array $routes): array
      {
-         if (! $route->action['uses'] instanceof Closure) {
-             return null;
-@@ -258,8 +264,10 @@
- 
-     /**
-      * Determine if the route has been defined outside of the application.
--     */
--    protected function isVendorRoute(Route $route): bool
-+     *
-+     * @return bool
-+     */
-+    protected function isVendorRoute(Route $route)
-     {
-         if ($route->action['uses'] instanceof Closure) {
-             $path = (new ReflectionFunction($route->action['uses']))
-@@ -283,8 +291,10 @@
- 
-     /**
-      * Determine if the route uses a framework controller.
--     */
--    protected function isFrameworkController(Route $route): bool
-+     *
-+     * @return bool
-+     */
-+    protected function isFrameworkController(Route $route)
-     {
-         return in_array($route->getControllerClass(), [
-             \Illuminate\Routing\RedirectController::class,
-@@ -333,16 +343,20 @@
- 
-     /**
-      * Get the column names to show (lowercase table headers).
--     */
--    protected function getColumns(): array
-+     *
-+     * @return array
-+     */
-+    protected function getColumns()
-     {
-         return array_map(strtolower(...), $this->headers);
+-        return array_map(function ($route) {
++        return array_map(function ($route): array {
+             return Arr::only($route, $this->getColumns());
+         }, $routes);
      }
+@@ -323,10 +325,8 @@
  
      /**
-      * Parse the column list.
+      * Get the table headers for the visible columns.
+-     *
+-     * @return array
 -     */
--    protected function parseColumns(array $columns): array
-+     *
-+     * @return array
+-    protected function getHeaders()
 +     */
-+    protected function parseColumns(array $columns)
++    protected function getHeaders(): array
      {
-         $results = [];
- 
-@@ -366,7 +380,7 @@
-     protected function asJson($routes)
+         return Arr::only($this->headers, array_keys($this->getColumns()));
+     }
+@@ -363,10 +363,10 @@
+      * @param  \Illuminate\Support\Collection  $routes
+      * @return string
+      */
+-    protected function asJson($routes)
++    protected function asJson($routes): string|false
      {
          return $routes
 -            ->map(function ($route) {
@@ -99,15 +48,15 @@
                  $route['middleware'] = empty($route['middleware']) ? [] : explode("\n", $route['middleware']);
  
                  return $route;
-@@ -489,8 +503,9 @@
+@@ -447,10 +447,9 @@
+     /**
+      * Get the formatted action for display on the CLI.
       *
-      * @param  \Illuminate\Support\Collection  $routes
-      * @param  int  $terminalWidth
--     */
--    protected function determineRouteCountOutput($routes, $terminalWidth): string
-+     * @return string
-+     */
-+    protected function determineRouteCountOutput($routes, $terminalWidth)
+-     * @param  array  $route
+      * @return string|null
+      */
+-    protected function formatActionForCli($route)
++    protected function formatActionForCli(array $route)
      {
-         $routeCountText = 'Showing ['.$routes->count().'] routes';
+         ['action' => $action, 'name' => $name] = $route;
  

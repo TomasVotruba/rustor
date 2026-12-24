@@ -156,11 +156,15 @@ impl Rule for AddPrivateMethodCallReturnType {
                 _ => Box::new(|method: &StmtClassMethod<'a>| has_modifier(method, "private")),
             };
 
-            let lazy = OnceCell::new();
+            let lazy = [OnceCell::new(), OnceCell::new()];
             let tree: &Node<'a> = root;
-            let inferred = || {
-                Rc::clone(lazy.get_or_init(|| {
-                    Rc::new(infer::returned_members(
+            let inferred = |documented: bool| {
+                Rc::clone(lazy[usize::from(documented)].get_or_init(|| {
+                    let infer = match documented {
+                        true => infer::returned_members_documented,
+                        false => infer::returned_members,
+                    };
+                    Rc::new(infer(
                         tree,
                         context,
                         self.class_registry.as_deref(),
@@ -207,7 +211,7 @@ impl AddPrivateMethodCallReturnType {
         method: &StmtClassMethod<'_>,
         class: &ClassInfo,
         declarations: &Declarations<'_, '_>,
-        inferred: &dyn Fn() -> Rc<HashMap<usize, infer::Members>>,
+        inferred: &dyn Fn(bool) -> Rc<HashMap<usize, infer::Members>>,
     ) -> Option<String> {
         let body = method.stmt.as_ref()?;
         let returns = collect_returns(body);
@@ -218,6 +222,8 @@ impl AddPrivateMethodCallReturnType {
 
         let mut type_names = Vec::with_capacity(returns.len());
         let mut delegates = false;
+        let mut documented = false;
+        let mut returns_bool_literal = false;
         for return_node in &returns {
             let expr = return_node.expr.as_ref()?;
             if let Some(method_name) = self_call_method_name(expr) {
@@ -237,15 +243,22 @@ impl AddPrivateMethodCallReturnType {
                 .or_else(|| self.signature_call_type(expr, Some(method)))
                 .or_else(|| self.native_call_type(expr, Some(method)))
                 .or_else(|| self.call_user_func_type(expr, method, class))
-                .or_else(|| self.inferred_call_type(expr, inferred));
+                .or_else(|| self.inferred_call_type(expr, &|| inferred(false)))
+                .or_else(|| {
+                    let type_name = self.inferred_call_type(expr, &|| inferred(true))?;
+                    documented = true;
+                    Some(type_name)
+                });
             if let Some(type_name) = delegated {
                 type_names.push(type_name);
                 delegates = true;
                 continue;
             }
+            returns_bool_literal |= is_bool_literal(expr);
             type_names.push(class.literal_type(expr)?);
         }
-        if !delegates {
+        // Rector's rule takes no `true` or `false`; with a receiver typed natively the bool rule types it
+        if !delegates || (documented && returns_bool_literal) {
             return None;
         }
         let merged = merge_normalized(&type_names, self.php_version.as_ref())?;
@@ -513,6 +526,15 @@ fn abs_of_number_parameter(expr: &Node<'_>, method: Option<&StmtClassMethod<'_>>
     }
     let type_name = scalar_parameter_types(method.params.as_deref()).remove(name)?;
     (type_name == "int" || type_name == "float").then_some(type_name)
+}
+
+/// Whether the expression is `true` or `false`.
+fn is_bool_literal(expr: &Node<'_>) -> bool {
+    let Node::ExprConstFetch(fetch) = expr else {
+        return false;
+    };
+    single_name_part(fetch.r#const.as_ref())
+        .is_some_and(|part| ["true", "false"].contains(&text(part.value).to_ascii_lowercase().as_str()))
 }
 
 fn is_parent(node: &Node<'_>) -> bool {
@@ -1339,6 +1361,41 @@ class Caller
         };
         let rule = AddPrivateMethodCallReturnType::with_collector(Some(Version::new(8, 2)), Arc::new(Collector::new()));
         assert_rule(&rule, &source(""), &source(": string"));
+    }
+
+    #[test]
+    fn types_a_call_on_a_property_by_its_var_tag() {
+        let source = |name: &str, release: &str| {
+            format!(
+                "<?php
+final class Lock
+{{
+    /**
+     * @var \\Memcached
+     */
+    private $memcached;
+
+    private function name(){name}
+    {{
+        return $this->memcached->getResultMessage();
+    }}
+
+    private function release($owned){release}
+    {{
+        if ($owned) {{
+            return $this->memcached->delete('lock');
+        }}
+
+        return false;
+    }}
+}}"
+            )
+        };
+        let mut signatures = Collector::new();
+        with_root(&source("", ""), |_, root| signatures.collect(root));
+        let rule = AddPrivateMethodCallReturnType::with_collector(Some(Version::new(8, 2)), Arc::new(signatures));
+        // Rector's rule takes no `false`, and the bool rule reads the native type, which the `@var` is not
+        assert_rule(&rule, &source("", ""), &source(": string", ""));
     }
 
     #[test]

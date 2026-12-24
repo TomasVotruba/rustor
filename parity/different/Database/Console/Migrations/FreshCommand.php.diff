@@ -1,14 +1,14 @@
 --- a/src/Illuminate/Database/Console/Migrations/FreshCommand.php
 +++ b/src/Illuminate/Database/Console/Migrations/FreshCommand.php
-@@ -117,8 +117,10 @@
+@@ -60,10 +60,8 @@
  
      /**
-      * Determine if the developer has requested database seeding.
-+     *
-+     * @return bool
+      * Execute the console command.
+-     *
+-     * @return int
       */
--    protected function needsSeeding(): bool
-+    protected function needsSeeding()
+-    public function handle()
++    public function handle(): int
      {
-         return $this->option('seed') || $this->option('seeder');
-     }
+         if ($this->isProhibited() || ! $this->confirmToProceed()) {
+             return self::FAILURE;

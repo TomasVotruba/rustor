@@ -1,0 +1,13 @@
+--- a/src/Illuminate/Auth/Passwords/CacheTokenRepository.php
++++ b/src/Illuminate/Auth/Passwords/CacheTokenRepository.php
+@@ -64,9 +64,8 @@
+      * Determine if the token has expired.
+      *
+      * @param  string  $createdAt
+-     * @return bool
+      */
+-    protected function tokenExpired($createdAt)
++    protected function tokenExpired($createdAt): bool
+     {
+         return Carbon::createFromFormat($this->format, $createdAt)->addSeconds($this->expires)->isPast();
+     }

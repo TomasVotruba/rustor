@@ -1,46 +1,15 @@
 --- a/src/Illuminate/Queue/Console/RetryCommand.php
 +++ b/src/Illuminate/Queue/Console/RetryCommand.php
-@@ -134,8 +134,10 @@
- 
+@@ -253,11 +253,9 @@
      /**
-      * Get the job IDs ranges, if applicable.
--     */
--    protected function getJobIdsByRanges(array $ranges): array
-+     *
-+     * @return array
-+     */
-+    protected function getJobIdsByRanges(array $ranges)
-     {
-         $ids = [];
- 
-@@ -173,7 +175,7 @@
-      * @param  string  $payload
-      * @return string
-      */
--    protected function resetAttempts($payload): string|false
-+    protected function resetAttempts($payload)
-     {
-         $payload = json_decode($payload, true);
- 
-@@ -192,7 +194,7 @@
-      *
-      * @throws \RuntimeException
-      */
--    protected function refreshRetryUntil($payload): string|false
-+    protected function refreshRetryUntil($payload)
-     {
-         $payload = json_decode($payload, true);
- 
-@@ -254,10 +256,11 @@
       * Get the job instance from the given payload.
       *
-      * @param  array  $payload
-+     * @return mixed
-      *
+-     * @param  array  $payload
+-     *
       * @throws \RuntimeException
       */
 -    protected function getInstanceFromPayload($payload): mixed
-+    protected function getInstanceFromPayload($payload)
++    protected function getInstanceFromPayload(array $payload): mixed
      {
          if (str_starts_with($payload['data']['command'], 'O:')) {
              return unserialize($payload['data']['command']);

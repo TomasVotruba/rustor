@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Database/MySqlConnection.php
 +++ b/src/Illuminate/Database/MySqlConnection.php
-@@ -91,7 +91,7 @@
-      */
-     protected function setWorkload($workload)
-     {
--        $this->run("set workload = '{$workload}'", [], function ($query): bool {
-+        $this->run("set workload = '{$workload}'", [], function ($query): true {
-             if ($this->pretending()) {
-                 return true;
-             }
 @@ -235,7 +235,7 @@
       *
       * @return \Illuminate\Database\Query\Grammars\MySqlGrammar

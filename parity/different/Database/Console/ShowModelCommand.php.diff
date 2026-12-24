@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Database/Console/ShowModelCommand.php
++++ b/src/Illuminate/Database/Console/ShowModelCommand.php
+@@ -36,10 +36,8 @@
+ 
+     /**
+      * Execute the console command.
+-     *
+-     * @return int
+      */
+-    public function handle(ModelInspector $modelInspector)
++    public function handle(ModelInspector $modelInspector): int
+     {
+         try {
+             $info = $modelInspector->inspect(

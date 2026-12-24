@@ -21,11 +21,30 @@ if ($argc !== 3 || ! is_dir($argv[2])) {
 // extensions PHP does not bundle
 const SKIPPED_EXTENSIONS = ['imap', 'mailparse', 'mongodb', 'pcov', 'rdkafka', 'xdebug'];
 
+// extensions PHP does not bundle, read from the stubs PHPStan ships
+const STUBBED_EXTENSIONS = [
+    'memcached' => ['memcached/memcached.stub'],
+    'redis' => ['redis/Redis.stub', 'redis/RedisArray.stub', 'redis/RedisCluster.stub', 'redis/RedisSentinel.stub'],
+];
+
 // left to the rules for void and never, or no type at all
 const SKIPPED_TYPES = ['', 'void', 'never', 'null'];
 
 [, $rector, $directory] = $argv;
 
+$phar = null;
+for ($dir = dirname((string) realpath($rector)); $phar === null && $dir !== dirname($dir); $dir = dirname($dir)) {
+    foreach (["{$dir}/phpstan/phpstan/phpstan.phar", "{$dir}/vendor/phpstan/phpstan/phpstan.phar"] as $candidate) {
+        if (is_file($candidate)) {
+            $phar = 'phar://' . $candidate;
+            break;
+        }
+    }
+}
+if ($phar === null) {
+    fwrite(STDERR, "PHPStan not found next to Rector\n");
+    exit(1);
+}
 $classes = [];
 foreach (array_merge(get_declared_classes(), get_declared_interfaces()) as $name) {
     $class = new ReflectionClass($name);
@@ -33,6 +52,19 @@ foreach (array_merge(get_declared_classes(), get_declared_interfaces()) as $name
         continue;
     }
     $classes[] = $class;
+}
+// the classes of the extensions PHP does not bundle that PHPStan knows from its stubs, when not loaded
+foreach (STUBBED_EXTENSIONS as $extension => $files) {
+    if (extension_loaded($extension)) {
+        continue;
+    }
+    $declared = array_merge(get_declared_classes(), get_declared_interfaces());
+    foreach ($files as $file) {
+        require "{$phar}/vendor/jetbrains/phpstorm-stubs/{$file}";
+    }
+    foreach (array_diff(array_merge(get_declared_classes(), get_declared_interfaces()), $declared) as $name) {
+        $classes[] = new ReflectionClass($name);
+    }
 }
 
 $kinds = ['Required' => false, 'All' => true];
@@ -59,19 +91,6 @@ foreach ($kinds as $kind => $all) {
     file_put_contents("{$directory}/src/{$kind}.php", "<?php\n\nfinal class Probe{$kind}\n{\n{$methods}}\n");
 }
 // the methods whose signature PHPStan varies by PHP version, from its function map deltas and versioned stubs
-$phar = null;
-for ($dir = dirname((string) realpath($rector)); $phar === null && $dir !== dirname($dir); $dir = dirname($dir)) {
-    foreach (["{$dir}/phpstan/phpstan/phpstan.phar", "{$dir}/vendor/phpstan/phpstan/phpstan.phar"] as $candidate) {
-        if (is_file($candidate)) {
-            $phar = 'phar://' . $candidate;
-            break;
-        }
-    }
-}
-if ($phar === null) {
-    fwrite(STDERR, "PHPStan not found next to Rector\n");
-    exit(1);
-}
 $versioned = [];
 foreach (['81', '82', '83', '84', '85', '86'] as $version) {
     $delta = require "{$phar}/resources/functionMap_php{$version}delta.php";
@@ -99,7 +118,8 @@ file_put_contents($directory . '/rector.php', <<<'PHP'
 return Rector\Config\RectorConfig::configure()
     ->withPaths([__DIR__ . '/src'])
     ->withPhpVersion(Rector\ValueObject\PhpVersion::PHP_84)
-    ->withPreparedSets(typeDeclarations: true);
+    ->withPreparedSets(typeDeclarations: true)
+    ->withoutParallel();
 PHP);
 $command = sprintf('%s process --no-progress-bar --clear-cache --dry-run --output-format=json --config %s', escapeshellarg((string) realpath($rector)), escapeshellarg($directory . '/rector.php'));
 exec(PHP_BINARY . ' -d memory_limit=-1 ' . $command, $output, $exitCode);

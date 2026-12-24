@@ -123,3 +123,15 @@
      }
  
      /**
+@@ -471,9 +459,8 @@
+      * Get a collection of all of the cache tags currently being used.
+      *
+      * @param  int  $chunkSize
+-     * @return \Illuminate\Support\LazyCollection
+-     */
+-    protected function currentTags($chunkSize = 1000)
++     */
++    protected function currentTags($chunkSize = 1000): \Illuminate\Support\LazyCollection
+     {
+         $connection = $this->connection();
+ 

@@ -1,24 +1,19 @@
 --- a/src/Illuminate/Broadcasting/Mercure/CreatesMercureDrivers.php
 +++ b/src/Illuminate/Broadcasting/Mercure/CreatesMercureDrivers.php
-@@ -97,7 +97,7 @@
-      *
-      * @return \Symfony\Component\Mercure\HubInterface
-      */
--    protected function frankenPhpMercure(array $config): \Symfony\Component\Mercure\FrankenPhpHub
-+    protected function frankenPhpMercure(array $config)
-     {
-         return new FrankenPhpHub(
-             ($config['public_url'] ?? null) ?: '/.well-known/mercure',
-@@ -142,7 +142,7 @@
-      *
-      * @return \Symfony\Component\Mercure\Jwt\TokenFactoryInterface|null
-      */
+@@ -139,10 +139,8 @@
+ 
+     /**
+      * Get the subscriber token factory for the given Mercure configuration.
+-     *
+-     * @return \Symfony\Component\Mercure\Jwt\TokenFactoryInterface|null
+-     */
 -    protected function mercureSubscribeFactory(array $config)
++     */
 +    protected function mercureSubscribeFactory(array $config): ?\Symfony\Component\Mercure\Jwt\DefaultClaimsTokenFactory
      {
          if (empty($config['subscribe_secret']) && empty($config['secret'])) {
              return null;
-@@ -165,10 +165,8 @@
+@@ -165,10 +163,8 @@
  
      /**
       * Get the end-to-end channel encrypter for the given Mercure configuration.
@@ -31,7 +26,7 @@
      {
          if (empty($config['encryption_key'])) {
              return null;
-@@ -210,7 +208,7 @@
+@@ -210,7 +206,7 @@
       *
       * @return string
       */

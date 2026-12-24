@@ -1,14 +1,14 @@
 --- a/src/Illuminate/Queue/Console/ListFailedCommand.php
 +++ b/src/Illuminate/Queue/Console/ListFailedCommand.php
-@@ -73,8 +73,10 @@
- 
+@@ -111,10 +111,9 @@
      /**
-      * Parse the failed job row.
-+     *
-+     * @return array
+      * Match the job name from the payload.
+      *
+-     * @param  array  $payload
+      * @return string|null
       */
--    protected function parseFailedJob(array $failed): array
-+    protected function parseFailedJob(array $failed)
+-    protected function matchJobName($payload)
++    protected function matchJobName(array $payload)
      {
-         $row = array_values(Arr::except($failed, ['payload', 'exception']));
+         preg_match('/"([^"]+)"/', $payload['data']['command'], $matches);
  

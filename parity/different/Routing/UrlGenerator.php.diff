@@ -13,7 +13,20 @@
      {
          return $this->hasValidSignature($request, false, $ignoreQuery);
      }
-@@ -631,7 +633,7 @@
+@@ -540,11 +542,10 @@
+      * @param  \Illuminate\Routing\Route  $route
+      * @param  mixed  $parameters
+      * @param  bool  $absolute
+-     * @return string
+      *
+      * @throws \Illuminate\Routing\Exceptions\UrlGenerationException
+      */
+-    public function toRoute($route, $parameters, $absolute)
++    public function toRoute($route, $parameters, $absolute): string
+     {
+         return $this->routeUrl()->to(
+             $route, $parameters, $absolute
+@@ -631,7 +632,7 @@
       * @param  string|null  $root
       * @return string
       */

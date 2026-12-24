@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Queue/Middleware/RateLimited.php
 +++ b/src/Illuminate/Queue/Middleware/RateLimited.php
-@@ -73,7 +73,7 @@
-         return $this->handleJob(
-             $job,
-             $next,
--            Collection::wrap($limiterResponse)->map(function ($limit): object {
-+            Collection::wrap($limiterResponse)->map(function ($limit): \stdClass {
-                 return (object) [
-                     'key' => md5($this->limiterName.$limit->key),
-                     'maxAttempts' => $limit->maxAttempts,
 @@ -138,7 +138,7 @@
       * @param  string  $key
       * @return int

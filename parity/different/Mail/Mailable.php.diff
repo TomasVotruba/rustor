@@ -30,6 +30,15 @@
              $formatted = $recipient['address'];
              if (! empty($recipient['name'])) {
                  $formatted .= ' ('.$recipient['name'].')';
+@@ -1459,7 +1458,7 @@
+      */
+     public function assertSeeInOrderInHtml($strings, $escape = true): static
+     {
+-        $strings = $escape ? array_map(function ($string) {
++        $strings = $escape ? array_map(function ($string): string {
+             return EncodedHtmlString::convert($string, withQuote: true);
+         }, $strings) : $strings;
+ 
 @@ -1881,6 +1880,7 @@
      /**
       * Dynamically bind parameters to the message.

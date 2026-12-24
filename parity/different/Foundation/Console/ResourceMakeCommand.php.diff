@@ -9,15 +9,3 @@
       */
      public function handle(): void
      {
-@@ -61,8 +63,10 @@
- 
-     /**
-      * Determine if the command is generating a resource collection.
-+     *
-+     * @return bool
-      */
--    protected function collection(): bool
-+    protected function collection()
-     {
-         return $this->option('collection') ||
-                str_ends_with($this->argument('name'), 'Collection');

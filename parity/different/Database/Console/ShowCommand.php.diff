@@ -1,6 +1,19 @@
 --- a/src/Illuminate/Database/Console/ShowCommand.php
 +++ b/src/Illuminate/Database/Console/ShowCommand.php
-@@ -179,7 +179,7 @@
+@@ -36,10 +36,8 @@
+ 
+     /**
+      * Execute the console command.
+-     *
+-     * @return int
+-     */
+-    public function handle(ConnectionResolverInterface $connections)
++     */
++    public function handle(ConnectionResolverInterface $connections): int
+     {
+         $connection = $this->resolveDirectConnectionIfPossible($connections, $database = $this->input->getOption('database'));
+ 
+@@ -179,7 +177,7 @@
                  'Size'.($this->option('counts') ? ' <fg=gray;options=bold>/</> <fg=yellow;options=bold>Rows</>' : '')
              );
  
