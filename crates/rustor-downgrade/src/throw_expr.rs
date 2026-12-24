@@ -2,15 +2,17 @@
 //! and `$value ?: throw ...` become an `if` guard ahead of the statement, a bare `throw` assigned or returned becomes
 //! the statement itself, and an arrow function throwing becomes a closure.
 //!
-//! Unlike Rector it declines where the rewrite would evaluate a call twice or out of turn: a guarded expression must
-//! be a plain variable, property or array fetch - or a returned call, which lands in `$result` first when the file
-//! has no such variable - and a throw on a branch that may not run, such as the right of `&&`, stays.
+//! A short ternary on anything but a variable is assigned first, then checked: returned, it lands in `$result` when
+//! the file has no such variable. Unlike Rector it declines where the rewrite would evaluate a call twice or out of
+//! turn: a coalesce must guard a plain variable, property or array fetch - or a returned call, which lands in
+//! `$result` first - and a throw on a branch that may not run, such as the right of `&&`, stays.
 
 use std::collections::HashSet;
 
 use php_parser::ast::{Arena, ExprAssign, ExprBinaryCoalesce, ExprTernary, Node, Vec as ArenaVec};
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::blankline;
 use rustor_base::rule::internal::downgrade::{each_slot, line_indentation, use_variables, uses_variable};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, indentation, leading_token, rewrite_statements, set_leading_trivia,
@@ -38,9 +40,22 @@ impl Rule for ThrowExpr {
         let result_name_taken = uses_variable(root, "$result");
         rewrite_statements(root, &mut |statements| {
             let all = std::mem::replace(statements, ArenaVec::new_in(arena));
-            for mut statement in all {
-                match downgrade_statement(arena, &mut statement, arg_name_taken, result_name_taken, &mut changed) {
-                    Some(replacement) => statements.extend(replacement),
+            let mut collapse_next = false;
+            for (index, mut statement) in all.into_iter().enumerate() {
+                if std::mem::take(&mut collapse_next) {
+                    blankline::collapse_before(arena, &mut statement);
+                }
+                let mut reprinted = false;
+                let names = (arg_name_taken, result_name_taken);
+                match downgrade_statement(arena, &mut statement, names, &mut reprinted, &mut changed) {
+                    Some(mut replacement) => {
+                        if reprinted && index == 0 {
+                            collapse_next = true;
+                        } else if reprinted && let Some(first) = replacement.first_mut() {
+                            blankline::collapse_before(arena, first);
+                        }
+                        statements.extend(replacement);
+                    }
                     None => statements.push(statement),
                 }
             }
@@ -113,18 +128,19 @@ fn closure_from_arrow<'a>(arena: &'a Arena, node: &Node<'a>, indent: &str) -> Op
     Some(closure)
 }
 
-/// The statements replacing one holding a throw expression; marks `changed` once the statement may have been edited.
+/// The statements replacing one holding a throw expression; marks `changed` once the statement may have been edited,
+/// and `reprinted` when a short ternary is assigned first, which php-parser lays out losing a blank line.
 fn downgrade_statement<'a>(
     arena: &'a Arena,
     statement: &mut Node<'a>,
-    arg_name_taken: bool,
-    result_name_taken: bool,
+    (arg_name_taken, result_name_taken): (bool, bool),
+    reprinted: &mut bool,
     changed: &mut bool,
 ) -> Option<ArenaVec<'a, Node<'a>>> {
     let indent = indentation(statement);
     let lines = match statement {
-        Node::StmtReturn(_) => return_lines(statement, &indent, result_name_taken),
-        Node::StmtExpression(_) => expression_lines(arena, statement, &indent, arg_name_taken),
+        Node::StmtReturn(_) => return_lines(statement, &indent, result_name_taken, reprinted),
+        Node::StmtExpression(_) => expression_lines(arena, statement, &indent, arg_name_taken, reprinted),
         _ => None,
     }?;
     *changed = true;
@@ -146,7 +162,12 @@ fn downgrade_statement<'a>(
 
 /// Handles a returned throw, coalesce or ternary. A call on the left of a coalesce lands in `$result` first, so it
 /// still runs once.
-fn return_lines(statement: &Node<'_>, indent: &str, result_name_taken: bool) -> Option<Vec<String>> {
+fn return_lines(
+    statement: &Node<'_>,
+    indent: &str,
+    result_name_taken: bool,
+    reprinted: &mut bool,
+) -> Option<Vec<String>> {
     let Node::StmtReturn(statement) = statement else {
         return None;
     };
@@ -179,6 +200,13 @@ fn return_lines(statement: &Node<'_>, indent: &str, result_name_taken: bool) -> 
         }
         Node::ExprTernary(expr) => {
             let (condition, throw, kept) = split_ternary(expr)?;
+            if expr.if_true.is_none() && !is_variable(expr.cond.as_ref()) && !result_name_taken {
+                let mut lines = vec![format!("$result = {};", print_opt(expr.cond.as_ref()))];
+                lines.extend(guard("!$result", throw, indent));
+                lines.push("return $result;".to_string());
+                *reprinted = true;
+                return Some(lines);
+            }
             if expr.if_true.is_none() && !is_free(expr.cond.as_ref()) {
                 return None;
             }
@@ -195,6 +223,7 @@ fn expression_lines<'a>(
     statement: &mut Node<'a>,
     indent: &str,
     arg_name_taken: bool,
+    reprinted: &mut bool,
 ) -> Option<Vec<String>> {
     let Node::StmtExpression(expression) = &*statement else {
         return None;
@@ -202,7 +231,7 @@ fn expression_lines<'a>(
     match expression.expr.as_ref() {
         Some(Node::ExprThrow(_)) => return None,
         Some(Node::ExprAssign(assign)) => {
-            if let Some(lines) = assign_lines(assign, indent) {
+            if let Some(lines) = assign_lines(assign, indent, reprinted) {
                 return lines;
             }
         }
@@ -228,13 +257,23 @@ fn expression_lines<'a>(
 
 /// Handles `$x = ... ?? throw`, `$x = ... ?: throw` and `$x = throw ...`; the outer option tells whether the
 /// assignment was one of them.
-fn assign_lines(assign: &ExprAssign<'_>, indent: &str) -> Option<Option<Vec<String>>> {
+fn assign_lines(assign: &ExprAssign<'_>, indent: &str, reprinted: &mut bool) -> Option<Option<Vec<String>>> {
     match assign.expr.as_ref() {
         Some(throw @ Node::ExprThrow(_)) => Some(Some(vec![throw_line(throw)])),
         Some(Node::ExprBinaryCoalesce(coalesce)) => coalesce_lines(coalesce, Some(assign), indent),
         Some(Node::ExprTernary(expr)) => {
             let (condition, throw, kept) = split_ternary(expr)?;
-            if is_throw(expr.if_true.as_ref()) || (expr.if_true.is_none() && !is_free(expr.cond.as_ref())) {
+            if is_throw(expr.if_true.as_ref()) {
+                return Some(None);
+            }
+            if expr.if_true.is_none() && !is_variable(expr.cond.as_ref()) && is_variable(assign.var.as_ref()) {
+                let target = print_opt(assign.var.as_ref());
+                let mut lines = vec![format!("{target} = {};", print_opt(expr.cond.as_ref()))];
+                lines.extend(guard(&format!("!{target}"), throw, indent));
+                *reprinted = true;
+                return Some(Some(lines));
+            }
+            if expr.if_true.is_none() && !is_free(expr.cond.as_ref()) {
                 return Some(None);
             }
             let mut lines = guard(&condition, throw, indent);
@@ -496,6 +535,10 @@ fn is_throw(node: Option<&Node<'_>>) -> bool {
     matches!(node, Some(Node::ExprThrow(_)))
 }
 
+fn is_variable(node: Option<&Node<'_>>) -> bool {
+    matches!(node, Some(Node::ExprVariable(_)))
+}
+
 fn is_free(node: Option<&Node<'_>>) -> bool {
     node.is_some_and(free)
 }
@@ -536,6 +579,22 @@ mod tests {
         check(
             "<?php\nfunction run($variable, $items, $name)\n{\n    if ($name) {\n        return $variable ?: throw new InvalidArgumentException();\n    }\n    return $items[$name] ?? throw new InvalidArgumentException();\n}",
             "<?php\nfunction run($variable, $items, $name)\n{\n    if ($name) {\n        if (!$variable) {\n            throw new InvalidArgumentException();\n        }\n        return $variable;\n    }\n    if (!isset($items[$name])) {\n        throw new InvalidArgumentException();\n    }\n    return $items[$name];\n}",
+        );
+    }
+
+    #[test]
+    fn assigns_a_short_ternary_call_once_before_checking_it() {
+        check(
+            "<?php\nfunction run()\n{\n    $id = resolve_id() ?: throw new RuntimeException();\n\n    return $id;\n}\nfunction go()\n{\n    return resolve_id() ?: throw new RuntimeException();\n}",
+            "<?php\nfunction run()\n{\n    $id = resolve_id();\n    if (!$id) {\n        throw new RuntimeException();\n    }\n    return $id;\n}\nfunction go()\n{\n    $result = resolve_id();\n    if (!$result) {\n        throw new RuntimeException();\n    }\n    return $result;\n}",
+        );
+    }
+
+    #[test]
+    fn drops_the_blank_line_ahead_of_a_short_ternary_assigned_after_a_statement() {
+        check(
+            "<?php\nfunction run()\n{\n    $x = 1;\n\n    $id = resolve_id() ?: throw new RuntimeException();\n\n    return $id;\n}",
+            "<?php\nfunction run()\n{\n    $x = 1;\n    $id = resolve_id();\n    if (!$id) {\n        throw new RuntimeException();\n    }\n\n    return $id;\n}",
         );
     }
 
