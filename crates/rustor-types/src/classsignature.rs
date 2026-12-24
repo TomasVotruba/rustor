@@ -626,6 +626,35 @@ impl Collector {
         self.parent_method(class_fqn, method_name)
     }
 
+    /// The method a call on an object of the interface reaches: its own declaration, else the one of the
+    /// interfaces it extends, when every one declaring it agrees on the return type. None when an interface on the
+    /// way is unknown or declared twice.
+    pub fn object_interface_method(&self, interface_fqn: &str, method_name: &str) -> Option<&Method> {
+        let method_key = method_name.to_lowercase();
+        let mut found: Option<&Method> = None;
+        let mut queue = vec![normalize(interface_fqn)];
+        let mut seen = HashSet::new();
+        while let Some(name) = queue.pop() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let current = self.class(&name)?;
+            if current.ambiguous || !current.is_interface {
+                return None;
+            }
+            match current.methods.get(&method_key) {
+                Some(method) => {
+                    if found.is_some_and(|known| known.return_type.source != method.return_type.source) {
+                        return None;
+                    }
+                    found.get_or_insert(method);
+                }
+                None => queue.extend(current.interfaces.iter().cloned()),
+            }
+        }
+        found
+    }
+
     /// The method a call on an instance of the class or interface reaches: its
     /// own declaration, else for a class the first one walking up its parents.
     /// None when a class on the way is unknown, declared twice or uses a trait,
