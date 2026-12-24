@@ -4,12 +4,13 @@
 //! to `->willReturn($a)`.
 //!
 //! Each withConsecutive() argument lists the arguments of one call, so the
-//! array is unpacked into with(). A `new` in the values stays, as each call
-//! would get a fresh instance.
+//! array is unpacked into with(), and one given as another expression is
+//! spread. A `new` in the values stays, as each call would get a fresh instance.
 
 use std::sync::Arc;
 
 use php_parser::ast::{Argument, ExprMethodCall, IntoNode, Node};
+use php_parser::token::TokenId;
 use php_parser::visitor::printer::{Printer, PrinterState};
 
 use rustor_base::classresolver::Registry;
@@ -17,7 +18,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg;
 use rustor_base::rule::internal::classscope::{self, Kind};
 use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::nodewalk::inspect;
+use rustor_base::rule::internal::nodewalk::{inspect, set_leading_trivia};
 use rustor_base::rule::internal::phpunit::{TestClasses, array_items, array_items_mut, rename_call, reprint_arguments};
 use rustor_base::rule::internal::tokens;
 
@@ -78,21 +79,36 @@ impl Rule for NarrowIdenticalWithConsecutive {
                 let Node::Argument(argument) = first else {
                     return true;
                 };
-                let Some(Node::ExprArray(array)) = argument.expr.take() else {
-                    return true;
-                };
-                for item in array_items_mut(array) {
-                    if let Node::ExprArrayItem(item) = item
-                        && let Some(value) = item.val.take()
-                    {
+                let spread = || Some(tokens::token(arena, TokenId::T_ELLIPSIS, "..."));
+                match argument.expr.take() {
+                    Some(Node::ExprArray(array)) => {
+                        for item in array_items_mut(array) {
+                            if let Node::ExprArrayItem(item) = item
+                                && let Some(value) = item.val.take()
+                            {
+                                new_arguments.push(
+                                    Argument {
+                                        variadic_tkn: item.ellipsis_tkn.and_then(|_| spread()),
+                                        expr: Some(value),
+                                        ..Default::default()
+                                    }
+                                    .node(arena),
+                                );
+                            }
+                        }
+                    }
+                    Some(mut value) => {
+                        set_leading_trivia(arena, &mut value, None);
                         new_arguments.push(
                             Argument {
+                                variadic_tkn: spread(),
                                 expr: Some(value),
                                 ..Default::default()
                             }
                             .node(arena),
                         );
                     }
+                    None => return true,
                 }
             } else {
                 new_arguments.push(first);
@@ -134,20 +150,19 @@ fn is_narrowable(call: &ExprMethodCall<'_>, with_consecutive: bool) -> bool {
     {
         return false;
     }
-    !with_consecutive || first.expr.as_ref().is_some_and(is_plain_list)
+    !with_consecutive || first.expr.as_ref().is_some_and(is_argument_list)
 }
 
-/// A `[1, $value]` list, unpackable into arguments.
-fn is_plain_list(expr: &Node<'_>) -> bool {
+/// A `[1, ...$values]` list unpackable into arguments, or another expression to spread.
+fn is_argument_list(expr: &Node<'_>) -> bool {
     let Node::ExprArray(array) = expr else {
-        return false;
+        return true;
     };
     let items = array_items(array);
     !items.is_empty()
         && items.iter().all(|item| {
             matches!(item, Node::ExprArrayItem(item)
-                if item.key.is_none() && item.ellipsis_tkn.is_none() && item.ampersand_tkn.is_none()
-                    && item.val.is_some())
+                if item.key.is_none() && item.ampersand_tkn.is_none() && item.val.is_some())
         })
 }
 
@@ -198,6 +213,15 @@ mod tests {
     }
 
     #[test]
+    fn spreads_repeated_arguments_given_as_one_expression() {
+        check(
+            TEMPLATE,
+            "$mock->method('prepare')->withConsecutive($arguments, $arguments);\n        $mock->method('run')->withConsecutive([1, ...$rest], [1, ...$rest]);",
+            "$mock->method('prepare')->with(...$arguments);\n        $mock->method('run')->with(1, ...$rest);",
+        );
+    }
+
+    #[test]
     fn narrows_repeated_will_return_on_consecutive_calls_values_to_will_return() {
         check(
             TEMPLATE,
@@ -230,7 +254,6 @@ mod tests {
             "$mock->method('prepare')->withConsecutive([1], [1], [2]);",
             r"$mock->method('prepare')->withConsecutive([new \stdClass()], [new \stdClass()]);",
             "$mock->method('prepare')->withConsecutive(...$items);",
-            "$mock->method('prepare')->withConsecutive($arguments, $arguments);",
         ] {
             check(TEMPLATE, body, body);
         }

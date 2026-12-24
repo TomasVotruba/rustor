@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use php_parser::ast::{Arena, Argument, IntoNode, Node};
+use php_parser::token::TokenId;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
@@ -12,14 +13,12 @@ use rustor_base::rule::internal::nodewalk::{clone, comment_text, inspect};
 use rustor_base::rule::internal::phpunit::{
     TestClasses, call_arguments, call_name, rename_call, rewrite_call_in_place,
 };
+use rustor_base::rule::internal::tokens;
 
 /// Replaces `->withConsecutive([$a, $b])` with `->with($a, $b)` and
 /// `->willReturnOnConsecutiveCalls($value)` with `->willReturn($value)` inside
-/// a test case. A `$this->equalTo($value)` item is unwrapped to `$value`.
-///
-/// Unlike Rector, the withConsecutive() array is always unpacked into the
-/// with() arguments: `with([1])` would expect an array where the original
-/// expected 1.
+/// a test case. A `$this->equalTo($value)` item is unwrapped to `$value`, and
+/// arguments given as one expression are spread: `->with(...$arguments)`.
 #[derive(Default)]
 pub struct SingleWithConsecutiveToWith {
     class_registry: Option<Arc<Registry>>,
@@ -71,8 +70,9 @@ impl Rule for SingleWithConsecutiveToWith {
             };
             let arguments = values
                 .into_iter()
-                .map(|value| {
+                .map(|(value, spread)| {
                     Argument {
+                        variadic_tkn: spread.then(|| tokens::token(arena, TokenId::T_ELLIPSIS, "...")),
                         expr: Some(value),
                         ..Default::default()
                     }
@@ -87,15 +87,16 @@ impl Rule for SingleWithConsecutiveToWith {
     }
 }
 
-/// The values of a plain list array literal, `$this->equalTo($value)` items
-/// unwrapped. An array with keys, spreads, references or comments is declined.
-fn call_values<'a>(arena: &'a Arena, expr: &Node<'a>) -> Option<Vec<Node<'a>>> {
-    let Node::ExprArray(array) = expr else {
-        return None;
-    };
+/// The values of a list array literal, `$this->equalTo($value)` items
+/// unwrapped, each told whether it is spread; another expression is spread
+/// whole. An array with keys, references or comments is declined.
+fn call_values<'a>(arena: &'a Arena, expr: &Node<'a>) -> Option<Vec<(Node<'a>, bool)>> {
     if !comment_text(expr).is_empty() {
         return None;
     }
+    let Node::ExprArray(array) = expr else {
+        return Some(vec![(clone(arena, expr), true)]);
+    };
     let mut values = Vec::new();
     for item in array.items.iter().flatten() {
         let Node::ExprArrayItem(item) = item else {
@@ -104,10 +105,10 @@ fn call_values<'a>(arena: &'a Arena, expr: &Node<'a>) -> Option<Vec<Node<'a>>> {
         let Some(value) = &item.val else {
             continue;
         };
-        if item.key.is_some() || item.ellipsis_tkn.is_some() || item.ampersand_tkn.is_some() {
+        if item.key.is_some() || item.ampersand_tkn.is_some() {
             return None;
         }
-        values.push(clone(arena, unwrap_equal_to(value)));
+        values.push((clone(arena, unwrap_equal_to(value)), item.ellipsis_tkn.is_some()));
     }
     (!values.is_empty()).then_some(values)
 }
@@ -172,11 +173,20 @@ mod tests {
     }
 
     #[test]
-    fn skips_multiple_values_and_a_spread() {
+    fn spreads_arguments_given_as_one_expression() {
         assert_rule(
             &SingleWithConsecutiveToWith::default(),
-            "<?php\nfinal class SkipMultipleValues extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->withConsecutive([1], [2]);\n        $someServiceMock->withConsecutive(...$items);\n        $someServiceMock->withConsecutive($items);\n        $someServiceMock->withConsecutive(['key' => 1]);\n    }\n}",
-            "<?php\nfinal class SkipMultipleValues extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->withConsecutive([1], [2]);\n        $someServiceMock->withConsecutive(...$items);\n        $someServiceMock->withConsecutive($items);\n        $someServiceMock->withConsecutive(['key' => 1]);\n    }\n}",
+            "<?php\nfinal class VariableArguments extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->withConsecutive($arguments);\n        $someServiceMock->withConsecutive([1, ...$rest]);\n    }\n}",
+            "<?php\nfinal class VariableArguments extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->with(...$arguments);\n        $someServiceMock->with(1, ...$rest);\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn skips_multiple_values_a_spread_and_keys() {
+        assert_rule(
+            &SingleWithConsecutiveToWith::default(),
+            "<?php\nfinal class SkipMultipleValues extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->withConsecutive([1], [2]);\n        $someServiceMock->withConsecutive(...$items);\n        $someServiceMock->withConsecutive(['key' => 1]);\n    }\n}",
+            "<?php\nfinal class SkipMultipleValues extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->withConsecutive([1], [2]);\n        $someServiceMock->withConsecutive(...$items);\n        $someServiceMock->withConsecutive(['key' => 1]);\n    }\n}",
         );
     }
 }
