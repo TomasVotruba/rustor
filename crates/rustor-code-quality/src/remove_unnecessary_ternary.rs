@@ -13,6 +13,7 @@ use php_parser::ast::{
 use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::downgrade::is_binary_operation;
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
 use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::{boolexpr, nodewalk, tokens};
@@ -157,11 +158,23 @@ fn plan(resolver: &Resolver<'_, '_>, node: &Node<'_>) -> Option<Plan> {
             Node::ExprBinaryGreaterOrEqual(comparison) => Some((&comparison.left, &comparison.right)),
             _ => None,
         };
-        if let Some((Some(left), Some(right))) = ordering
-            && resolver.kind(left) == Kind::Int
-            && resolver.kind(right) == Kind::Int
-        {
-            return Some(Plan::InvertOrdering);
+        // NaN makes the inverse of an ordering wrong unless both sides are ints, so Rector leaves it
+        if let Some((Some(left), Some(right))) = ordering {
+            return (resolver.kind(left) == Kind::Int && resolver.kind(right) == Kind::Int)
+                .then_some(Plan::InvertOrdering);
+        }
+        if matches!(
+            condition,
+            Node::ExprBinaryIdentical(_)
+                | Node::ExprBinaryNotIdentical(_)
+                | Node::ExprBinaryEqual(_)
+                | Node::ExprBinaryNotEqual(_)
+        ) {
+            return Some(Plan::Negate);
+        }
+        // a binary operator without an inverse stays, as Rector's resolveSafeInversedClass()
+        if is_binary_operation(condition) || matches!(condition, Node::ExprBinaryPipe(_)) {
+            return None;
         }
         if let Node::ExprBooleanNot(boolean_not) = condition
             && boolean_not
@@ -281,11 +294,9 @@ mod tests {
     }
 
     #[test]
-    fn negates_an_ordering_condition_with_brackets() {
-        check(
-            "<?php\n$result = $foo < $bar ? false : true;",
-            "<?php\n$result = !($foo < $bar);",
-        );
+    fn keeps_an_ordering_condition_of_unknown_types() {
+        let source = "<?php\n$result = $foo < $bar ? false : true;";
+        check(source, source);
     }
 
     #[test]
@@ -305,27 +316,26 @@ mod tests {
     }
 
     #[test]
-    fn negates_an_ordering_condition_of_a_float_parameter_which_may_be_nan() {
-        check(
-            "<?php\nfunction run(float $foo) {\n    return $foo >= 0 ? false : true;\n}",
-            "<?php\nfunction run(float $foo) {\n    return !($foo >= 0);\n}",
-        );
+    fn keeps_an_ordering_condition_of_a_float_parameter_which_may_be_nan() {
+        let source = "<?php\nfunction run(float $foo) {\n    return $foo >= 0 ? false : true;\n}";
+        check(source, source);
     }
 
     #[test]
-    fn negates_an_ordering_condition_of_an_int_and_an_untyped_parameter() {
-        check(
-            "<?php\nfunction run(int $foo, $bar) {\n    return $foo <= $bar ? false : true;\n}",
-            "<?php\nfunction run(int $foo, $bar) {\n    return !($foo <= $bar);\n}",
-        );
+    fn keeps_an_ordering_condition_of_an_int_and_an_untyped_parameter() {
+        let source = "<?php\nfunction run(int $foo, $bar) {\n    return $foo <= $bar ? false : true;\n}";
+        check(source, source);
     }
 
     #[test]
     fn drops_the_brackets_of_a_negated_argument() {
-        check(
-            "<?php\nrun((empty($a) || empty($b) ? false : true));",
-            "<?php\nrun(!(empty($a) || empty($b)));",
-        );
+        check("<?php\nrun((empty($a) ? false : true));", "<?php\nrun(!empty($a));");
+    }
+
+    #[test]
+    fn keeps_a_negated_binary_condition_without_an_inverse() {
+        let source = "<?php\nrun((empty($a) || empty($b) ? false : true));";
+        check(source, source);
     }
 
     #[test]
