@@ -1,6 +1,6 @@
 //! Turns `assertTrue(is_dir($path))` and its negated forms into the specific
 //! PHPUnit assert, such as `assertDirectoryExists($path)`, moving the
-//! function's arguments up.
+//! function's arguments up. A `!` before the function flips the assert.
 //!
 //! `in_array()` and `array_search()` compare loosely unless `$strict` is
 //! `true`, so they become assertContainsEquals() instead of assertContains().
@@ -127,7 +127,7 @@ fn refactor<'a>(arena: &'a Arena, call: &mut Node<'a>, positive: bool, object_va
     let Some(Node::Argument(checked)) = old_arguments.next() else {
         return true;
     };
-    let function_arguments: Vec<Node<'a>> = match checked.expr.take() {
+    let function_arguments: Vec<Node<'a>> = match checked.expr.take().map(without_negation) {
         Some(Node::ExprEmpty(empty)) => empty
             .expr
             .take()
@@ -157,7 +157,16 @@ fn refactor<'a>(arena: &'a Arena, call: &mut Node<'a>, positive: bool, object_va
 /// The specific assert and the order the function arguments move up in.
 fn plan(call: &Node<'_>, positive: bool, object_variables: &HashSet<usize>) -> Option<(&'static str, Vec<usize>)> {
     let arguments = call_positional_arguments(call)?;
-    let (function_name, function_arguments) = match arguments.first()?.expr.as_ref()? {
+    let mut checked = arguments.first()?.expr.as_ref()?;
+    let mut positive = positive;
+    if let Node::ExprBooleanNot(negation) = checked {
+        checked = negation.expr.as_ref()?;
+        while let Node::ExprBrackets(brackets) = checked {
+            checked = brackets.expr.as_ref()?;
+        }
+        positive = !positive;
+    }
+    let (function_name, function_arguments) = match checked {
         Node::ExprEmpty(empty) => ("empty".to_string(), vec![empty.expr.as_ref()]),
         Node::ExprFunctionCall(function) => {
             let part = funccall::single_name_part(function.function.as_ref())?;
@@ -213,6 +222,23 @@ fn plan(call: &Node<'_>, positive: bool, object_variables: &HashSet<usize>) -> O
         _ => (0..function_arguments.len()).collect(),
     };
     Some((assert_name, order))
+}
+
+/// Moves the checked expression out of a `!`, through any brackets around it.
+fn without_negation(node: Node<'_>) -> Node<'_> {
+    let Node::ExprBooleanNot(negation) = node else {
+        return node;
+    };
+    let Some(mut inner) = negation.expr.take() else {
+        return Node::ExprBooleanNot(negation);
+    };
+    while let Node::ExprBrackets(brackets) = inner {
+        match brackets.expr.take() {
+            Some(expr) => inner = expr,
+            None => return Node::ExprBrackets(brackets),
+        }
+    }
+    inner
 }
 
 fn is_object_variable(expr: Option<&Node<'_>>, object_variables: &HashSet<usize>) -> bool {
@@ -340,6 +366,20 @@ mod tests {
             ),
             (r"$this->assertTrue(empty($items));", r"$this->assertEmpty($items);"),
             (
+                r"$this->assertTrue(! empty($result));",
+                r"$this->assertNotEmpty($result);",
+            ),
+            (r"$this->assertFalse(!empty($result));", r"$this->assertEmpty($result);"),
+            (
+                r"$this->assertTrue(! (is_dir($directory)), 'message');",
+                r"$this->assertDirectoryDoesNotExist($directory, 'message');",
+            ),
+            (
+                r"$this->assertTrue(!in_array($id, $ids, true));",
+                r"$this->assertNotContains($id, $ids);",
+            ),
+            (r"self::assertFalse(! is_nan($value));", r"self::assertNan($value);"),
+            (
                 "$this->assertTrue(\n            is_a($value, 'SomeClass')\n        );",
                 r"$this->assertInstanceOf('SomeClass', $value);",
             ),
@@ -358,6 +398,8 @@ mod tests {
         let bodies = [
             r"$this->assertTrue(is_a($value, Foo::class, true));",
             r"$this->assertFalse(is_nan($value));",
+            r"$this->assertTrue(! is_nan($value));",
+            r"$this->assertTrue(! $object->isDir());",
             r"$this->assertTrue(in_array($id, $ids, $strict));",
             r"$this->assertTrue(is_callable($value, true));",
             r"$this->assertTrue(is_string(value: $value)); $this->assertTrue(is_string(...$values));",
