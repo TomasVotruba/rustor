@@ -10,15 +10,6 @@ rector-downgrade-php/rules-tests/DowngradePhp84/Rector/FuncCall/DowngradeExitNam
 rector-downgrade-php/tests/Issues/DowngradeAttributeSameLineWithPromotion/Fixture/fixture.php.inc
 rector-downgrade-php/tests/Issues/DowngradeNewInArrayInitializerPromotion/Fixture/new_in_array.php.inc
 rector-downgrade-php/tests/Issues/DowngradeThrowNullsafe/Fixture/fixture.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/NarrowIdenticalWithConsecutiveRector/Fixture/repeated_same.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/NarrowIdenticalWithConsecutiveRector/Fixture/variable_arguments.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/NarrowIdenticalWithConsecutiveRector/Fixture/will_return_on_consecutive_calls.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/SingleWithConsecutiveToWithRector/Fixture/with_assert_inside.php.inc
-rector-phpunit/rules-tests/PHPUnit100/Rector/StmtsAwareInterface/WithConsecutiveRector/Fixture/avoid_duplicated_variables.php.inc
-rector-phpunit/rules-tests/PHPUnit100/Rector/StmtsAwareInterface/WithConsecutiveRector/Fixture/avoid_nested_uses.php.inc
-rector-phpunit/rules-tests/PHPUnit100/Rector/StmtsAwareInterface/WithConsecutiveRector/Fixture/combine_with_will_return_on_consecutive_calls_variable.php.inc
-rector-phpunit/rules-tests/PHPUnit100/Rector/StmtsAwareInterface/WithConsecutiveRector/Fixture/compare_new_with_equals.php.inc
-rector-phpunit/rules-tests/PHPUnit100/Rector/StmtsAwareInterface/WithConsecutiveRector/Fixture/merge_with_return_callback.php.inc
 rector-phpunit/tests/AnnotationsToAttributes/Fixture/pre_post_condition.php.inc
 rector-phpunit/tests/AnnotationsToAttributes/Fixture/small_fixture.php.inc
 rector-phpunit/tests/ComposerBased/Fixture/backup_static_properties.php.inc

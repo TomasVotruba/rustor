@@ -162,6 +162,17 @@ pub fn rewrite_call_in_place<'a>(
     strip_whitespace(arena, open);
 }
 
+/// Joins a method call to the one before it in the chain, `->method('a')->with(1)`, as Rector's printer does
+/// when it reprints the whole call. A comment ahead of the arrow keeps the call on its line.
+pub fn join_call_to_chain<'a>(arena: &'a Arena, node: &mut Node<'a>) {
+    if let Node::ExprMethodCall(call) = node
+        && let Some(arrow) = call.object_operator_tkn
+        && without_whitespace(arena, arrow.free_floating).is_none()
+    {
+        call.object_operator_tkn = Some(tokens::with_trivia(arena, arrow, None));
+    }
+}
+
 /// Lays out rebuilt call arguments the way Rector prints them: `(first,
 /// second)` on one line with no trailing comma. It returns the separators to
 /// store on the call; comments in the arguments are kept.

@@ -20,7 +20,7 @@ use rustor_base::rule::internal::nodewalk::{
     token_comments,
 };
 use rustor_base::rule::internal::phpunit::{
-    CallSet, TestClasses, call_name, call_positional_arguments, rewrite_call_in_place,
+    CallSet, TestClasses, call_name, call_positional_arguments, join_call_to_chain, rewrite_call_in_place,
 };
 use rustor_base::rule::internal::tokens::{self, Trivia};
 
@@ -129,11 +129,17 @@ impl Rule for WithConsecutive {
                 return true;
             }
             for statement in class.stmts.iter_mut().flatten() {
-                if !matches!(statement, Node::StmtClassMethod(_)) || uses_reserved_variable(statement) {
+                if !matches!(statement, Node::StmtClassMethod(_)) {
                     continue;
                 }
+                // a method with its own `$matcher` can only take the checks into a callback it already has
+                let merge = match reserved_variable(statement) {
+                    Reserved::None => false,
+                    Reserved::Matcher => true,
+                    Reserved::Other => continue,
+                };
                 rewrite_statements(statement, &mut |statements| {
-                    changed |= rewrite(arena, statements, &calls, &scalars)
+                    changed |= rewrite(arena, statements, merge, &calls, &scalars)
                 });
             }
             true
@@ -178,10 +184,17 @@ fn scalar_variables<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<u
 fn rewrite<'a>(
     arena: &'a Arena,
     statements: &mut Vec<'a, Node<'a>>,
+    merge: bool,
     calls: &CallSet,
     scalars: &HashSet<usize>,
 ) -> bool {
     let mut changed = false;
+    if merge {
+        for statement in statements.iter_mut() {
+            changed |= merge_into_callback(arena, statement, calls, scalars).is_some();
+        }
+        return changed;
+    }
     let all = std::mem::replace(statements, Vec::new_in(arena));
     for (index, mut statement) in all.into_iter().enumerate() {
         if matches!(statement, Node::StmtExpression(_))
@@ -193,6 +206,130 @@ fn rewrite<'a>(
         statements.push(statement);
     }
     changed
+}
+
+fn has_single_argument(call: &Node<'_>) -> bool {
+    matches!(call, Node::ExprMethodCall(call) if call.args.as_ref().is_some_and(|arguments| arguments.len() == 1))
+}
+
+/// Moves the checks of `->withConsecutive()` into the `->willReturnCallback(function () use ($matcher) { ... })`
+/// of the same chain and adds the `->expects($matcher)` the chain lacks.
+///
+/// Rector merges into any closure without parameters; here it must import `$matcher` and every variable the
+/// checks read, and hold a statement on its own line, so the result runs.
+fn merge_into_callback<'a>(
+    arena: &'a Arena,
+    statement: &mut Node<'a>,
+    calls: &CallSet,
+    scalars: &HashSet<usize>,
+) -> Option<()> {
+    let Node::StmtExpression(expression) = &*statement else {
+        return None;
+    };
+    let chain_root = expression.expr.as_ref()?;
+    let mut consecutive = None;
+    let mut callback = None;
+    let mut method = false;
+    let mut depth = 0;
+    let mut expr = chain_root;
+    while let Node::ExprMethodCall(call) = expr {
+        match call_name(expr)?.to_lowercase().as_str() {
+            "method" if !method => method = true,
+            "withconsecutive" if consecutive.is_none() => consecutive = Some(depth),
+            "willreturncallback" if callback.is_none() => callback = Some(depth),
+            _ => return None,
+        }
+        expr = call.var.as_ref()?;
+        depth += 1;
+    }
+    if !method || !matches!(expr, Node::ExprVariable(_) | Node::ExprPropertyFetch(_)) {
+        return None;
+    }
+    let (consecutive, callback) = (consecutive?, callback?);
+
+    let mut used = UsedVariables::default();
+    let parameters_match = ParametersMatch::read(chain_call(chain_root, consecutive)?, calls, scalars, &mut used)?;
+    let callback_arguments = call_positional_arguments(chain_call(chain_root, callback)?)?;
+    let [callback_argument] = callback_arguments.as_slice() else {
+        return None;
+    };
+    let Some(Node::ExprClosure(closure)) = &callback_argument.expr else {
+        return None;
+    };
+    if closure.static_tkn.is_some() || closure.params.as_ref().is_some_and(|params| !params.is_empty()) {
+        return None;
+    }
+    let imported: HashSet<&str> = closure
+        .uses
+        .iter()
+        .flatten()
+        .filter_map(|closure_use| match closure_use {
+            Node::ExprClosureUse(closure_use) => closure_use.var.as_ref().and_then(variable_name),
+            _ => None,
+        })
+        .collect();
+    if !imported.contains("$matcher") || used.names.iter().any(|name| !imported.contains(name.as_str())) {
+        return None;
+    }
+    let first = closure.stmts.as_ref()?.first()?;
+    if !token_comments(leading_token(first)).is_empty() || !starts_line(first) {
+        return None;
+    }
+    let indent = indentation(first);
+    let code = format!(
+        "function (...$parameters) {{\n{}}}; $base->expects($matcher);",
+        parameters_match.code(&indent, &[])
+    );
+    let mut parsed = parse_statements(arena, &code)?;
+    let [Node::StmtExpression(checks), Node::StmtExpression(expects)] = parsed.as_mut_slice() else {
+        return None;
+    };
+    let Some(Node::ExprClosure(checks)) = checks.expr.as_mut() else {
+        return None;
+    };
+    let (params, mut stmts) = (checks.params.take()?, checks.stmts.take()?);
+    let mut expects = expects.expr.take()?;
+    set_leading_trivia(arena, &mut expects, None);
+
+    let Node::StmtExpression(expression) = statement else {
+        return None;
+    };
+    let Some(Node::Argument(argument)) = chain_call_mut(expression.expr.as_mut()?, callback)?
+        .args
+        .as_mut()?
+        .first_mut()
+    else {
+        return None;
+    };
+    let Some(Node::ExprClosure(closure)) = argument.expr.as_mut() else {
+        return None;
+    };
+    closure.params = Some(params);
+    stmts.extend(closure.stmts.take()?);
+    closure.stmts = Some(stmts);
+
+    remove_call(expression, consecutive);
+    let mut innermost = expression.expr.as_mut()?;
+    while let Node::ExprMethodCall(call) = innermost {
+        if !matches!(call.var, Some(Node::ExprMethodCall(_))) {
+            if let Node::ExprMethodCall(expects_call) = &mut expects {
+                expects_call.var = call.var.take();
+            }
+            call.var = Some(expects);
+            break;
+        }
+        innermost = call.var.as_mut()?;
+    }
+    Some(())
+}
+
+/// Whether a line break leads the node.
+fn starts_line(node: &Node<'_>) -> bool {
+    leading_token(node)
+        .and_then(|token| token.free_floating)
+        .unwrap_or_default()
+        .iter()
+        .any(|trivia| trivia.value.is_some_and(|value| value.contains(&b'\n')))
 }
 
 /// The parts of a mock builder statement, as depths into its chain of method
@@ -330,6 +467,7 @@ fn refactor<'a>(
         return None;
     };
     let chain = read_chain(expression.expr.as_ref()?, calls)?;
+    let single_argument = has_single_argument(chain_call(expression.expr.as_ref()?, chain.consecutive)?);
     let leading = leading_token(statement)?;
     if comment_text(statement) != token_comments(Some(leading)) {
         return None;
@@ -362,6 +500,9 @@ fn refactor<'a>(
             ..Default::default()
         };
         rewrite_call_in_place(arena, consecutive, "willReturnCallback", vec![argument.node(arena)]);
+        if !single_argument {
+            join_call_to_chain(arena, consecutive);
+        }
     }
     if let Some(will) = chain.will {
         remove_call(expression, will);
@@ -405,50 +546,8 @@ fn build<'a>(
     };
     let chain_root = expression.expr.as_ref()?;
     let consecutive = chain_call(chain_root, chain.consecutive)?;
-    let spread = spread_argument(consecutive);
-    let consecutive_arguments = call_positional_arguments(consecutive).unwrap_or_default();
-    let mut sets = std::vec::Vec::with_capacity(consecutive_arguments.len());
     let mut used = UsedVariables::default();
-    if let Some(spread) = spread {
-        used.collect(spread);
-    }
-    let spread = spread.map(source);
-    // a lone `$this->callback(fn ($item) => $item === 5)` asserts the first parameter directly, as in Rector
-    let lone_value = match consecutive_arguments.as_slice() {
-        [argument] => argument.expr.as_ref(),
-        _ => None,
-    };
-    let direct = lone_value
-        .and_then(|value| callback_assert(value, "$parameters[0]"))
-        .filter(|assert| assert.starts_with("$this->assertSame("));
-    if let (Some(_), Some(value)) = (&direct, lone_value) {
-        used.collect(value);
-    }
-    for argument in consecutive_arguments.iter().filter(|_| direct.is_none()) {
-        let Some(Node::ExprArray(array)) = &argument.expr else {
-            return None;
-        };
-        let items = array.items.as_deref().unwrap_or_default();
-        let mut assertions = std::vec::Vec::new();
-        for (index, item) in items.iter().enumerate() {
-            let Node::ExprArrayItem(item) = item else {
-                return None;
-            };
-            let Some(value) = &item.val else {
-                // a trailing comma leaves an empty item
-                if item.key.is_none() && index == items.len() - 1 {
-                    continue;
-                }
-                return None;
-            };
-            if item.key.is_some() || item.ellipsis_tkn.is_some() || item.ampersand_tkn.is_some() {
-                return None;
-            }
-            assertions.push(assert_item(value, index, calls, scalars)?);
-            used.collect(value);
-        }
-        sets.push(assertions);
-    }
+    let parameters_match = ParametersMatch::read(consecutive, calls, scalars, &mut used)?;
 
     let mut per_call_returns = std::vec::Vec::new();
     let mut final_statement = String::new();
@@ -471,7 +570,7 @@ fn build<'a>(
                 }
             }
             "willreturnonconsecutivecalls" => {
-                if spread.is_some() || will_arguments.len() != sets.len() {
+                if parameters_match.spread.is_some() || will_arguments.len() != parameters_match.sets.len() {
                     return None;
                 }
                 for argument in &will_arguments {
@@ -516,11 +615,7 @@ fn build<'a>(
     // the closure goes where withConsecutive()'s arguments were: a single
     // argument is replaced in place, keeping its layout and line's
     // indentation; several make Rector reprint the call, on the statement's
-    let single_argument = match consecutive {
-        Node::ExprMethodCall(call) => call.args.as_ref().is_some_and(|arguments| arguments.len() == 1),
-        _ => false,
-    };
-    let closure_indent = if single_argument {
+    let closure_indent = if has_single_argument(consecutive) {
         line_indentation(arena, statement, chain.consecutive)
     } else {
         indent.to_string()
@@ -535,27 +630,7 @@ fn build<'a>(
     }));
     let by_reference = if reference.is_some() { "&" } else { "" };
     let mut code = format!("function {by_reference}(...$parameters) use ({}) {{\n", uses.join(", "));
-    if let Some(direct) = &direct {
-        code.push_str(&format!("{closure_indent}    {direct}\n"));
-    }
-    if let Some(spread) = &spread {
-        code.push_str(&format!(
-            "{closure_indent}    $this->assertSame({spread}[$matcher->numberOfInvocations() - 1], $parameters);\n"
-        ));
-    }
-    for (index, assertions) in sets.iter().enumerate() {
-        code.push_str(&format!(
-            "{closure_indent}    if ($matcher->numberOfInvocations() === {}) {{\n",
-            index + 1
-        ));
-        for assertion in assertions {
-            code.push_str(&format!("{closure_indent}        {assertion}\n"));
-        }
-        if let Some(per_call_return) = per_call_returns.get(index) {
-            code.push_str(&format!("{closure_indent}        {per_call_return}\n"));
-        }
-        code.push_str(&format!("{closure_indent}    }}\n"));
-    }
+    code.push_str(&parameters_match.code(&format!("{closure_indent}    "), &per_call_returns));
     if !final_statement.is_empty() {
         code.push_str(&format!("{closure_indent}    {final_statement}\n"));
     }
@@ -585,6 +660,97 @@ fn build<'a>(
         matcher_assign,
         matcher_variable,
     })
+}
+
+/// The checks of the parameters withConsecutive() expects, as lines of code.
+struct ParametersMatch {
+    /// the assert a lone callback constraint turns into
+    direct: Option<String>,
+    /// the spread array, each of its items the parameters of one call
+    spread: Option<String>,
+    /// the asserts of each call
+    sets: std::vec::Vec<std::vec::Vec<String>>,
+}
+
+impl ParametersMatch {
+    fn read(
+        consecutive: &Node<'_>,
+        calls: &CallSet,
+        scalars: &HashSet<usize>,
+        used: &mut UsedVariables,
+    ) -> Option<Self> {
+        let spread = spread_argument(consecutive);
+        let consecutive_arguments = call_positional_arguments(consecutive).unwrap_or_default();
+        let mut sets = std::vec::Vec::with_capacity(consecutive_arguments.len());
+        if let Some(spread) = spread {
+            used.collect(spread);
+        }
+        let spread = spread.map(source);
+        // a lone `$this->callback(fn ($item) => $item === 5)` asserts the first parameter directly, as in Rector
+        let lone_value = match consecutive_arguments.as_slice() {
+            [argument] => argument.expr.as_ref(),
+            _ => None,
+        };
+        let direct = lone_value
+            .and_then(|value| callback_assert(value, "$parameters[0]"))
+            .filter(|assert| assert.starts_with("$this->assertSame("));
+        if let (Some(_), Some(value)) = (&direct, lone_value) {
+            used.collect(value);
+        }
+        for argument in consecutive_arguments.iter().filter(|_| direct.is_none()) {
+            let Some(Node::ExprArray(array)) = &argument.expr else {
+                return None;
+            };
+            let items = array.items.as_deref().unwrap_or_default();
+            let mut assertions = std::vec::Vec::new();
+            for (index, item) in items.iter().enumerate() {
+                let Node::ExprArrayItem(item) = item else {
+                    return None;
+                };
+                let Some(value) = &item.val else {
+                    // a trailing comma leaves an empty item
+                    if item.key.is_none() && index == items.len() - 1 {
+                        continue;
+                    }
+                    return None;
+                };
+                if item.key.is_some() || item.ellipsis_tkn.is_some() || item.ampersand_tkn.is_some() {
+                    return None;
+                }
+                assertions.push(assert_item(value, index, calls, scalars)?);
+                used.collect(value);
+            }
+            sets.push(assertions);
+        }
+        Some(Self { direct, spread, sets })
+    }
+
+    /// The statements at the indentation of the closure's body, each call's own return in its block.
+    fn code(&self, indent: &str, per_call_returns: &[String]) -> String {
+        let mut code = String::new();
+        if let Some(direct) = &self.direct {
+            code.push_str(&format!("{indent}{direct}\n"));
+        }
+        if let Some(spread) = &self.spread {
+            code.push_str(&format!(
+                "{indent}$this->assertSame({spread}[$matcher->numberOfInvocations() - 1], $parameters);\n"
+            ));
+        }
+        for (index, assertions) in self.sets.iter().enumerate() {
+            code.push_str(&format!(
+                "{indent}if ($matcher->numberOfInvocations() === {}) {{\n",
+                index + 1
+            ));
+            for assertion in assertions {
+                code.push_str(&format!("{indent}    {assertion}\n"));
+            }
+            if let Some(per_call_return) = per_call_returns.get(index) {
+                code.push_str(&format!("{indent}    {per_call_return}\n"));
+            }
+            code.push_str(&format!("{indent}}}\n"));
+        }
+        code
+    }
 }
 
 /// The object the chain of method calls starts from.
@@ -837,20 +1003,28 @@ fn variable_name<'a>(node: &Node<'a>) -> Option<&'a str> {
     }
 }
 
-/// Whether a method already reads or writes one of the variables the rewrite
-/// introduces, or a variable-variable that might.
-fn uses_reserved_variable(method: &Node<'_>) -> bool {
-    let mut found = false;
+/// What a method already reads or writes of the variables the rewrite introduces.
+enum Reserved {
+    None,
+    /// `$matcher` alone
+    Matcher,
+    /// `$parameters`, or a variable-variable that might be either
+    Other,
+}
+
+fn reserved_variable(method: &Node<'_>) -> Reserved {
+    let mut reserved = Reserved::None;
     inspect(method, &mut |node| {
         if matches!(node, Node::ExprVariable(_)) {
             match variable_name(node) {
-                None | Some("$matcher" | "$parameters") => found = true,
+                Some("$matcher") => reserved = Reserved::Matcher,
+                None | Some("$parameters") => reserved = Reserved::Other,
                 Some(_) => {}
             }
         }
-        !found
+        !matches!(reserved, Reserved::Other)
     });
-    found
+    reserved
 }
 
 fn source(node: &Node<'_>) -> String {
@@ -909,8 +1083,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
         $matcher = $this->exactly(2);
 
         $this->manager->expects($matcher)
-            ->method('getFieldDefinitions')
-            ->willReturnCallback(function (...$parameters) use ($matcher, $title) {
+            ->method('getFieldDefinitions')->willReturnCallback(function (...$parameters) use ($matcher, $title) {
             if ($matcher->numberOfInvocations() === 1) {
                 $this->assertSame('first', $parameters[0]);
                 return ['title' => $title];
@@ -924,6 +1097,65 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn merges_into_an_existing_callback_importing_the_matcher() {
+        check(
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $matcher = self::exactly(2);
+        $this->userServiceMock->method('prepare')
+            ->withConsecutive(
+                [1, 2],
+                [3, 4],
+            )
+            ->willReturnCallback(function () use ($matcher) {
+                return $matcher->numberOfInvocations() + 4;
+            });
+    }
+}"#,
+            r#"<?php
+class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $matcher = self::exactly(2);
+        $this->userServiceMock->expects($matcher)->method('prepare')
+            ->willReturnCallback(function (...$parameters) use ($matcher) {
+                if ($matcher->numberOfInvocations() === 1) {
+                    $this->assertSame(1, $parameters[0]);
+                    $this->assertSame(2, $parameters[1]);
+                }
+                if ($matcher->numberOfInvocations() === 2) {
+                    $this->assertSame(3, $parameters[0]);
+                    $this->assertSame(4, $parameters[1]);
+                }
+                return $matcher->numberOfInvocations() + 4;
+            });
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn skips_a_callback_the_checks_would_not_run_in() {
+        for callback in [
+            // the checks read a variable the closure does not import
+            "function () use ($matcher) {\n                return 5;\n            }",
+            // parameters of its own would shift
+            "function ($first) use ($matcher, $value) {\n                return 5;\n            }",
+            "static function () use ($matcher, $value) {\n                return 5;\n            }",
+            "fn () => $matcher->numberOfInvocations()",
+        ] {
+            let source = format!(
+                "<?php\nclass SomeTest extends \\PHPUnit\\Framework\\TestCase\n{{\n    public function test($value)\n    {{\n        $matcher = self::exactly(2);\n        $this->userServiceMock->method('prepare')\n            ->withConsecutive([1, $value], [3, 4])\n            ->willReturnCallback({callback});\n    }}\n}}"
+            );
+            check(&source, &source);
+        }
     }
 
     #[test]

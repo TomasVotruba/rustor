@@ -18,8 +18,10 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg;
 use rustor_base::rule::internal::classscope::{self, Kind};
 use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::nodewalk::{inspect, set_leading_trivia};
-use rustor_base::rule::internal::phpunit::{TestClasses, array_items, array_items_mut, rename_call, reprint_arguments};
+use rustor_base::rule::internal::nodewalk::{inspect, leading_token, set_leading_trivia};
+use rustor_base::rule::internal::phpunit::{
+    TestClasses, array_items, array_items_mut, join_call_to_chain, rename_call, reprint_arguments,
+};
 use rustor_base::rule::internal::tokens;
 
 /// Narrows identical consecutive expectations to a single one.
@@ -74,6 +76,7 @@ impl Rule for NarrowIdenticalWithConsecutive {
                 return true;
             };
             let first = arguments.remove(0);
+            let leading = leading_token(&first).and_then(|token| token.free_floating);
             let mut new_arguments = Vec::new();
             if with_consecutive {
                 let Node::Argument(argument) = first else {
@@ -113,6 +116,14 @@ impl Rule for NarrowIdenticalWithConsecutive {
             } else {
                 new_arguments.push(first);
             }
+            // one argument for one takes its place; another count makes Rector reprint the call, joined to the one before
+            if arguments.is_empty() && new_arguments.len() == 1 {
+                set_leading_trivia(arena, &mut new_arguments[0], leading);
+                arguments.push(new_arguments.remove(0));
+                call.args = Some(arguments);
+                rename_call(arena, node, "with");
+                return true;
+            }
             let mut new_arguments = php_parser::ast::Vec::from_iter_in(new_arguments, arena);
             call.separator_tkns = Some(reprint_arguments(
                 arena,
@@ -125,6 +136,7 @@ impl Rule for NarrowIdenticalWithConsecutive {
                 call.close_parenthesis_tkn = Some(tokens::with_trivia(arena, close, None));
             }
             rename_call(arena, node, if with_consecutive { "with" } else { "willReturn" });
+            join_call_to_chain(arena, node);
             true
         });
         changed
@@ -208,7 +220,16 @@ mod tests {
         check(
             TEMPLATE,
             "$mock->expects($this->exactly(3))\n            ->method('prepare')\n            ->withConsecutive(\n                [1, 'a'],\n                [1, 'a'],\n                [1, 'a'],\n            );",
-            "$mock->expects($this->exactly(3))\n            ->method('prepare')\n            ->with(1, 'a');",
+            "$mock->expects($this->exactly(3))\n            ->method('prepare')->with(1, 'a');",
+        );
+    }
+
+    #[test]
+    fn puts_a_single_argument_in_the_place_of_the_single_list() {
+        check(
+            TEMPLATE,
+            "$mock->method('prepare')\n            ->withConsecutive(\n                [1],\n            );",
+            "$mock->method('prepare')\n            ->with(\n                1,\n            );",
         );
     }
 
@@ -226,7 +247,7 @@ mod tests {
         check(
             TEMPLATE,
             "$mock->method('prepare')\n            ->willReturnOnConsecutiveCalls([4, 5], [4, 5]);",
-            "$mock->method('prepare')\n            ->willReturn([4, 5]);",
+            "$mock->method('prepare')->willReturn([4, 5]);",
         );
     }
 
@@ -244,7 +265,7 @@ mod tests {
         check(
             TEMPLATE,
             "$mock->method('prepare')\n            ->willReturnOnConsecutiveCalls(\n                [4, 5],\n                [4, 5]  // same again\n            );",
-            "$mock->method('prepare')\n            ->willReturn([4, 5]);",
+            "$mock->method('prepare')->willReturn([4, 5]);",
         );
     }
 

@@ -11,7 +11,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodewalk::{clone, comment_text, inspect};
 use rustor_base::rule::internal::phpunit::{
-    TestClasses, call_arguments, call_name, rename_call, rewrite_call_in_place,
+    TestClasses, call_arguments, call_name, join_call_to_chain, rename_call, rewrite_call_in_place,
 };
 use rustor_base::rule::internal::tokens;
 
@@ -68,6 +68,8 @@ impl Rule for SingleWithConsecutiveToWith {
             let Some(values) = argument.expr.as_ref().and_then(|expr| call_values(arena, expr)) else {
                 return true;
             };
+            // another count of arguments makes Rector reprint the call, joined to the one before
+            let reprinted = values.len() != 1;
             let arguments = values
                 .into_iter()
                 .map(|(value, spread)| {
@@ -80,6 +82,9 @@ impl Rule for SingleWithConsecutiveToWith {
                 })
                 .collect();
             rewrite_call_in_place(arena, node, "with", arguments);
+            if reprinted {
+                join_call_to_chain(arena, node);
+            }
             changed = true;
             true
         });
@@ -159,7 +164,7 @@ mod tests {
         assert_rule(
             &SingleWithConsecutiveToWith::default(),
             "<?php\nfinal class WithAssertInside extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->expects($this->exactly(3))\n            ->method('prepare')\n            ->withConsecutive(\n                [\n                    $this->equalTo('first'),\n                    $this->equalTo('second')\n                ]\n            );\n    }\n}",
-            "<?php\nfinal class WithAssertInside extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->expects($this->exactly(3))\n            ->method('prepare')\n            ->with('first', 'second');\n    }\n}",
+            "<?php\nfinal class WithAssertInside extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->expects($this->exactly(3))\n            ->method('prepare')->with('first', 'second');\n    }\n}",
         );
     }
 
