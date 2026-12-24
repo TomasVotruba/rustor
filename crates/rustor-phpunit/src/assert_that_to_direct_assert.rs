@@ -2,8 +2,11 @@
 //! `$this->assertTrue($value)`, and `assertThat($value, $this->equalTo($expected))`
 //! into `assertEquals($expected, $value)`, inside PHPUnit test cases.
 
+use std::sync::Arc;
+
 use php_parser::ast::{Arena, Node, Vec};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::positional_arguments;
 use rustor_base::rule::internal::classscope::{self, Kind};
@@ -40,7 +43,18 @@ const TYPE_ASSERTS: [(&str, &str); 11] = [
 ];
 
 /// Replaces assertThat() with a known constraint by the direct assert.
-pub struct AssertThatToDirectAssert;
+#[derive(Default)]
+pub struct AssertThatToDirectAssert {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AssertThatToDirectAssert {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 enum Rewrite {
     /// `assertEquals($expected, $value)`.
@@ -56,7 +70,7 @@ impl Rule for AssertThatToDirectAssert {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
-        let test_classes = TestClasses::new(root, None);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut changed = false;
         classscope::walk_mut(root, &|class| test_classes.is_test_case(class), &mut |node, scope| {
             if !matches!(node, Node::ExprMethodCall(_)) {
@@ -202,13 +216,13 @@ mod tests {
             ),
         ];
         for (body, expected) in cases {
-            assert_rule(&AssertThatToDirectAssert, &wrap(body), &wrap(expected));
+            assert_rule(&AssertThatToDirectAssert::default(), &wrap(body), &wrap(expected));
         }
     }
 
     #[test]
     fn skips_non_test_class() {
         let source = "<?php\nfinal class Some\n{\n    public function run()\n    {\n        $this->assertThat('value', $this->isTrue());\n    }\n}\n";
-        assert_rule(&AssertThatToDirectAssert, source, source);
+        assert_rule(&AssertThatToDirectAssert::default(), source, source);
     }
 }

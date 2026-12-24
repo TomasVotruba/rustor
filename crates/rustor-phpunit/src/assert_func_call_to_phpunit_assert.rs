@@ -6,22 +6,35 @@
 //! `\PHPUnit\Framework\Assert::`.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprFunctionCall, Node};
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::{is_constant, single_name_part};
 use rustor_base::rule::internal::nodeutil::{has_modifier, text};
 use rustor_base::rule::internal::nodewalk::{
     clone, comment_text, inspect, leading_token, replace, set_leading_trivia, token_comments,
 };
-use rustor_base::rule::internal::phpunit::{class_constant, extends_test_case, new_static_assert_call, new_this_call};
+use rustor_base::rule::internal::phpunit::{TestClasses, class_constant, new_static_assert_call, new_this_call};
 
 const BEHAT_CONTEXT: &str = "Behat\\Behat\\Context\\Context";
 
 /// Replaces assert() in tests with the matching PHPUnit assert.
-pub struct AssertFuncCallToPhpunitAssert;
+#[derive(Default)]
+pub struct AssertFuncCallToPhpunitAssert {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AssertFuncCallToPhpunitAssert {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for AssertFuncCallToPhpunitAssert {
     fn name(&self) -> &'static str {
@@ -33,7 +46,8 @@ impl Rule for AssertFuncCallToPhpunitAssert {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let static_calls = assert_calls(root, context);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let static_calls = assert_calls(root, context, &test_classes);
         if static_calls.is_empty() {
             return false;
         }
@@ -53,7 +67,7 @@ impl Rule for AssertFuncCallToPhpunitAssert {
 
 /// Each assert() call of a test case or Behat context, mapped to whether it
 /// must call Assert:: statically.
-fn assert_calls(root: &Node<'_>, context: &FileContext<'_>) -> HashMap<usize, bool> {
+fn assert_calls(root: &Node<'_>, context: &FileContext<'_>, test_classes: &TestClasses) -> HashMap<usize, bool> {
     let resolver = context.file_object_types(root);
     let mut static_calls = HashMap::new();
     inspect(root, &mut |node| {
@@ -62,7 +76,7 @@ fn assert_calls(root: &Node<'_>, context: &FileContext<'_>) -> HashMap<usize, bo
         };
         let is_behat = attributes_resolved_name(&class.attributes)
             .is_some_and(|name| resolver.is_subtype(name.strip_prefix('\\').unwrap_or(name), BEHAT_CONTEXT));
-        if !is_behat && !extends_test_case(class) {
+        if !is_behat && !test_classes.is_test_case(class) {
             return true;
         }
         for statement in class.stmts.iter().flatten() {
@@ -208,12 +222,14 @@ mod tests {
     use super::AssertFuncCallToPhpunitAssert;
     use rustor_base::testing::assert_rule;
 
-    const RULE: AssertFuncCallToPhpunitAssert = AssertFuncCallToPhpunitAssert;
+    fn rule() -> AssertFuncCallToPhpunitAssert {
+        AssertFuncCallToPhpunitAssert::default()
+    }
 
     #[test]
     fn turns_asserts_in_a_test_into_this_calls() {
         assert_rule(
-            &RULE,
+            &rule(),
             "<?php\nnamespace App;\nuse PHPUnit\\Framework\\TestCase;\nfinal class SomeTest extends TestCase\n{\n    public function test($response)\n    {\n        assert((bool) $response);\n        assert($response === 'yes', 'message');\n        assert($response !== null);\n        assert($response instanceof Foo);\n    }\n}",
             "<?php\nnamespace App;\nuse PHPUnit\\Framework\\TestCase;\nfinal class SomeTest extends TestCase\n{\n    public function test($response)\n    {\n        $this->assertTrue((bool) $response);\n        $this->assertSame('yes', $response, 'message');\n        $this->assertNotNull($response);\n        $this->assertInstanceOf(\\App\\Foo::class, $response);\n    }\n}",
         );
@@ -222,7 +238,7 @@ mod tests {
     #[test]
     fn calls_assert_statically_without_a_test_case_this() {
         assert_rule(
-            &RULE,
+            &rule(),
             "<?php\nuse PHPUnit\\Framework\\TestCase;\nfinal class SomeTest extends TestCase\n{\n    private static function create(string $fqcn)\n    {\n        $exception = new $fqcn();\n        assert($exception instanceof \\Exception);\n    }\n\n    public function test($response)\n    {\n        static function () use ($response) {\n            assert((bool) $response);\n        };\n        return new class($response) {\n            public function __construct($response)\n            {\n                assert($response == 2.5);\n            }\n        };\n    }\n}",
             "<?php\nuse PHPUnit\\Framework\\TestCase;\nfinal class SomeTest extends TestCase\n{\n    private static function create(string $fqcn)\n    {\n        $exception = new $fqcn();\n        \\PHPUnit\\Framework\\Assert::assertInstanceOf(\\Exception::class, $exception);\n    }\n\n    public function test($response)\n    {\n        static function () use ($response) {\n            \\PHPUnit\\Framework\\Assert::assertTrue((bool) $response);\n        };\n        return new class($response) {\n            public function __construct($response)\n            {\n                \\PHPUnit\\Framework\\Assert::assertEquals(2.5, $response);\n            }\n        };\n    }\n}",
         );
@@ -231,7 +247,7 @@ mod tests {
     #[test]
     fn calls_assert_statically_in_a_behat_context() {
         assert_rule(
-            &RULE,
+            &rule(),
             "<?php\nuse Behat\\Behat\\Context\\Context;\nfinal class SomeContext implements Context\n{\n    public function some($response)\n    {\n        assert(method_exists($response, 'run'));\n    }\n}",
             "<?php\nuse Behat\\Behat\\Context\\Context;\nfinal class SomeContext implements Context\n{\n    public function some($response)\n    {\n        \\PHPUnit\\Framework\\Assert::assertTrue(method_exists($response, 'run'));\n    }\n}",
         );
@@ -240,7 +256,7 @@ mod tests {
     #[test]
     fn keeps_an_assert_it_cannot_map() {
         assert_rule(
-            &RULE,
+            &rule(),
             "<?php\nfinal class SomeTest extends TestCase\n{\n    public function test($response)\n    {\n        assert($response > 5);\n        assert($response instanceof static);\n        assert($response !== 5);\n    }\n}",
             "<?php\nfinal class SomeTest extends TestCase\n{\n    public function test($response)\n    {\n        assert($response > 5);\n        assert($response instanceof static);\n        assert($response !== 5);\n    }\n}",
         );
@@ -249,7 +265,7 @@ mod tests {
     #[test]
     fn keeps_an_assert_outside_a_test() {
         assert_rule(
-            &RULE,
+            &rule(),
             "<?php\nfinal class SomeService\n{\n    public function some($response)\n    {\n        assert((bool) $response);\n    }\n}",
             "<?php\nfinal class SomeService\n{\n    public function some($response)\n    {\n        assert((bool) $response);\n    }\n}",
         );

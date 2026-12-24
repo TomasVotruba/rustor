@@ -672,7 +672,7 @@ mod tests {
         let actual = with_root(source, |arena, root| {
             let context = FileContext::new(arena, root);
             for rule in [
-                &BareCreateMockAssignToDirectUse as &dyn Rule,
+                &BareCreateMockAssignToDirectUse::default() as &dyn Rule,
                 &WithCallbackIdenticalToStandaloneAsserts,
             ] {
                 let before = print(root);

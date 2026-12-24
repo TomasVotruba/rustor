@@ -7,9 +7,11 @@
 //! outside it.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::Node;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg;
 use rustor_base::rule::internal::classscope::{self, Kind};
@@ -19,7 +21,18 @@ use rustor_base::rule::internal::nodewalk::{inspect, leading_token, set_leading_
 use rustor_base::rule::internal::phpunit::{TestClasses, new_this_call};
 
 /// Replaces a single-assert callback constraint with equalTo().
-pub struct CallbackSingleAssertToSimpler;
+#[derive(Default)]
+pub struct CallbackSingleAssertToSimpler {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl CallbackSingleAssertToSimpler {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for CallbackSingleAssertToSimpler {
     fn name(&self) -> &'static str {
@@ -32,7 +45,7 @@ impl Rule for CallbackSingleAssertToSimpler {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
-        let test_classes = TestClasses::new(root, None);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut changed = false;
         classscope::walk_mut(root, &|class| test_classes.is_test_case(class), &mut |node, scope| {
             let in_test_case = scope.kind == Kind::Class && scope.class == Some(true);
@@ -200,7 +213,7 @@ mod tests {
 
     fn check(template: &str, body: &str, expected: &str) {
         assert_rule(
-            &CallbackSingleAssertToSimpler,
+            &CallbackSingleAssertToSimpler::default(),
             &template.replacen("BODY", body, 1),
             &template.replacen("BODY", expected, 1),
         );

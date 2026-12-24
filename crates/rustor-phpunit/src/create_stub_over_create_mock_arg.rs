@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use php_parser::ast::{ExprMethodCall, Node, StmtClass, StmtClassMethod};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::methods;
@@ -14,7 +15,7 @@ use rustor_base::rule::internal::localcallee;
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::phpunit::{
-    MockUsage, call_name, class_has_expects_call, create_mock_call, each_test_case, is_test_method, rename_call,
+    MockUsage, TestClasses, call_name, class_has_expects_call, create_mock_call, is_test_method, rename_call,
     variable_name,
 };
 
@@ -22,6 +23,7 @@ use rustor_base::rule::internal::phpunit::{
 #[derive(Default)]
 pub struct CreateStubOverCreateMockArg {
     signatures: Option<Arc<Collector>>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl CreateStubOverCreateMockArg {
@@ -33,7 +35,14 @@ impl CreateStubOverCreateMockArg {
     pub fn with_collector(signatures: Arc<Collector>) -> Self {
         Self {
             signatures: Some(signatures),
+            class_registry: None,
         }
+    }
+
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 }
 
@@ -59,8 +68,11 @@ impl Rule for CreateStubOverCreateMockArg {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut renames = Renames::new();
         let tree: &Node<'a> = root;
-        each_test_case(tree, &mut |class| {
-            let usage = MockUsage::new(class, tree).with_signatures(self.signatures.as_deref());
+        let test_classes = TestClasses::with_class_registry(tree, self.class_registry.as_deref());
+        test_classes.each(tree, &mut |class| {
+            let usage = MockUsage::new(class, tree)
+                .with_test_case(true)
+                .with_signatures(self.signatures.as_deref());
             let has_expects = class_has_expects_call(class);
             for method in methods(class) {
                 let is_test = is_test_method(method);

@@ -2,21 +2,34 @@
 //! expects() on it, which only a mock offers.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, Node, Parameter, StmtClassMethod};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{self, doc_comment, method_leading_token};
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, has_modifier};
 use rustor_base::rule::internal::nodewalk::{leading_token, set_leading_trivia};
 use rustor_base::rule::internal::phpunit::{
-    MOCK_OBJECT_CLASS, call_name, each_test_case_mut, inspect_local_scope, mentions_mock_object, method_statements,
+    MOCK_OBJECT_CLASS, TestClasses, call_name, inspect_local_scope, mentions_mock_object, method_statements,
     variable_name,
 };
 use rustor_base::rule::internal::tokens;
 
 /// Ports Rector's ExpectsParamToMockObjectRector.
-pub struct ExpectsParamToMockObject;
+#[derive(Default)]
+pub struct ExpectsParamToMockObject {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl ExpectsParamToMockObject {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for ExpectsParamToMockObject {
     fn name(&self) -> &'static str {
@@ -26,7 +39,8 @@ impl Rule for ExpectsParamToMockObject {
     /// Retypes the parameters of private methods in test cases.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
-        each_test_case_mut(root, &mut |node| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.each_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return;
             };
@@ -137,7 +151,7 @@ mod tests {
     #[test]
     fn types_a_param_expects_is_called_on() {
         assert_rule(
-            &ExpectsParamToMockObject,
+            &ExpectsParamToMockObject::default(),
             r#"<?php
 use PHPUnit\Framework\TestCase;
 
@@ -168,7 +182,7 @@ final class ExpectsOnParam extends TestCase
     #[test]
     fn types_only_the_param_expects_is_called_on() {
         assert_rule(
-            &ExpectsParamToMockObject,
+            &ExpectsParamToMockObject::default(),
             r#"<?php
 final class OnlyExpectsParam extends \PHPUnit\Framework\TestCase
 {
@@ -197,7 +211,7 @@ final class OnlyExpectsParam extends \PHPUnit\Framework\TestCase
     #[test]
     fn types_an_untyped_param() {
         assert_rule(
-            &ExpectsParamToMockObject,
+            &ExpectsParamToMockObject::default(),
             r#"<?php
 final class UntypedParam extends TestCase
 {
@@ -220,7 +234,7 @@ final class UntypedParam extends TestCase
     #[test]
     fn skips_a_param_documented_by_param() {
         assert_rule(
-            &ExpectsParamToMockObject,
+            &ExpectsParamToMockObject::default(),
             r#"<?php
 final class SkipDocblockParam extends TestCase
 {
@@ -249,7 +263,7 @@ final class SkipDocblockParam extends TestCase
     #[test]
     fn skips_an_intersection_with_mockobject() {
         assert_rule(
-            &ExpectsParamToMockObject,
+            &ExpectsParamToMockObject::default(),
             r#"<?php
 use PHPUnit\Framework\MockObject\MockObject;
 final class SkipIntersectionParam extends TestCase
@@ -274,7 +288,7 @@ final class SkipIntersectionParam extends TestCase
     #[test]
     fn skips_a_public_method() {
         assert_rule(
-            &ExpectsParamToMockObject,
+            &ExpectsParamToMockObject::default(),
             r#"<?php
 final class SkipPublicMethod extends TestCase
 {
@@ -297,7 +311,7 @@ final class SkipPublicMethod extends TestCase
     #[test]
     fn skips_a_class_that_is_no_test_case() {
         assert_rule(
-            &ExpectsParamToMockObject,
+            &ExpectsParamToMockObject::default(),
             r#"<?php
 final class SkipNonTestClass
 {
@@ -320,7 +334,7 @@ final class SkipNonTestClass
     #[test]
     fn skips_expects_inside_a_closure() {
         assert_rule(
-            &ExpectsParamToMockObject,
+            &ExpectsParamToMockObject::default(),
             r#"<?php
 final class SkipClosure extends TestCase
 {

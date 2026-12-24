@@ -3,16 +3,18 @@
 //! becomes `$this->run($this->createMock(Foo::class));`.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, Argument, Node, StmtClass};
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{
     clone, inspect, inspect_mut, leading_token, remove_statements, rewrite_statements, set_leading_trivia, token_text,
 };
-use rustor_base::rule::internal::phpunit::{extends_test_case, variable_name};
+use rustor_base::rule::internal::phpunit::{TestClasses, variable_name};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 /// The TestCase methods besides assertions whose arguments Rector keeps a
@@ -34,7 +36,18 @@ const TEST_CASE_METHODS: [&str; 13] = [
 ];
 
 /// Inlines bare createMock() assignments into their single use.
-pub struct BareCreateMockAssignToDirectUse;
+#[derive(Default)]
+pub struct BareCreateMockAssignToDirectUse {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl BareCreateMockAssignToDirectUse {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for BareCreateMockAssignToDirectUse {
     fn name(&self) -> &'static str {
@@ -47,13 +60,14 @@ impl Rule for BareCreateMockAssignToDirectUse {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let abstract_classes = abstract_class_names(root);
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if !extends_test_case(class) {
+            if !test_classes.is_test_case(class) {
                 return true;
             }
             let mut plan = plan_class(arena, class, &abstract_classes);
@@ -379,7 +393,7 @@ final class SomeTest extends TestCase
     }
 }";
         assert_rule(
-            &BareCreateMockAssignToDirectUse,
+            &BareCreateMockAssignToDirectUse::default(),
             source,
             r"<?php
 use PHPUnit\Framework\TestCase;
@@ -406,7 +420,7 @@ final class SomeTest extends TestCase
     }
 }";
         assert_rule(
-            &BareCreateMockAssignToDirectUse,
+            &BareCreateMockAssignToDirectUse::default(),
             source,
             r"<?php
 final class SomeTest extends TestCase
@@ -431,7 +445,7 @@ final class SkipIfAssert extends TestCase
         $this->assertSame($someMock, $anotherClass->getSomeMock());
     }
 }";
-        assert_rule(&BareCreateMockAssignToDirectUse, source, source);
+        assert_rule(&BareCreateMockAssignToDirectUse::default(), source, source);
     }
 
     #[test]
@@ -450,7 +464,7 @@ final class SkipUsedAsMock extends TestCase
         $this->useMockAgain($otherMock);
     }
 }";
-        assert_rule(&BareCreateMockAssignToDirectUse, source, source);
+        assert_rule(&BareCreateMockAssignToDirectUse::default(), source, source);
     }
 
     #[test]
@@ -466,7 +480,7 @@ final class SkipIfUse extends TestCase
         };
     }
 }";
-        assert_rule(&BareCreateMockAssignToDirectUse, source, source);
+        assert_rule(&BareCreateMockAssignToDirectUse::default(), source, source);
     }
 
     #[test]
@@ -486,6 +500,6 @@ final class SkipAbstract extends TestCase
         $this->useMock($someMock);
     }
 }";
-        assert_rule(&BareCreateMockAssignToDirectUse, source, source);
+        assert_rule(&BareCreateMockAssignToDirectUse::default(), source, source);
     }
 }

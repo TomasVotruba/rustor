@@ -3,15 +3,18 @@
 //! `$this->createMock(Request::class)` call argument or array item becomes
 //! `new \Symfony\Component\HttpFoundation\Request()`.
 
+use std::sync::Arc;
+
 use php_parser::ast::{Arena, ExprNew, IntoNode, Node};
 use php_parser::token::TokenId;
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token};
 use rustor_base::rule::internal::phpstring;
-use rustor_base::rule::internal::phpunit::extends_test_case;
+use rustor_base::rule::internal::phpunit::TestClasses;
 use rustor_base::rule::internal::tokens;
 
 /// The classes cheap and safe to instantiate with no argument.
@@ -21,7 +24,18 @@ const DIRECT_CLASSES: [&str; 2] = [
 ];
 
 /// Replaces the mocks with direct instances.
-pub struct DirectInstanceOverMockArg;
+#[derive(Default)]
+pub struct DirectInstanceOverMockArg {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl DirectInstanceOverMockArg {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for DirectInstanceOverMockArg {
     fn name(&self) -> &'static str {
@@ -34,12 +48,13 @@ impl Rule for DirectInstanceOverMockArg {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             if !matches!(node, Node::StmtClass(_)) {
                 return true;
             }
-            if matches!(node, Node::StmtClass(class) if !extends_test_case(class)) {
+            if matches!(node, Node::StmtClass(class) if !test_classes.is_test_case(class)) {
                 return false;
             }
             inspect_mut(node, &mut |inner| {
@@ -146,7 +161,7 @@ mod tests {
     #[test]
     fn replaces_an_array_item() {
         assert_rule(
-            &DirectInstanceOverMockArg,
+            &DirectInstanceOverMockArg::default(),
             r#"<?php
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Request;
@@ -179,7 +194,7 @@ final class HandleArrayItem extends TestCase
     #[test]
     fn replaces_a_static_call_argument() {
         assert_rule(
-            &DirectInstanceOverMockArg,
+            &DirectInstanceOverMockArg::default(),
             r#"<?php
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -217,7 +232,7 @@ final class SkipAnotherObject extends TestCase
         AnyClass::staticRun($this->createMock(AnotherObject::class));
     }
 }"#;
-        assert_rule(&DirectInstanceOverMockArg, source, source);
+        assert_rule(&DirectInstanceOverMockArg::default(), source, source);
     }
 
     #[test]
@@ -232,7 +247,7 @@ final class SkipNonTestClass
         $this->process($this->createMock(Request::class));
     }
 }"#;
-        assert_rule(&DirectInstanceOverMockArg, source, source);
+        assert_rule(&DirectInstanceOverMockArg::default(), source, source);
     }
 
     #[test]
@@ -247,6 +262,6 @@ final class SkipFirstClassCallable extends TestCase
         AnyClass::staticRun(...);
     }
 }"#;
-        assert_rule(&DirectInstanceOverMockArg, source, source);
+        assert_rule(&DirectInstanceOverMockArg::default(), source, source);
     }
 }

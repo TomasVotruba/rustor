@@ -2,14 +2,28 @@
 //! and the same for `false`. Rector also rewrites assertNotSame() this way,
 //! which inverts the assertion, so that form is left alone.
 
+use std::sync::Arc;
+
 use php_parser::ast::Node;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr::{is_false, is_true};
-use rustor_base::rule::internal::phpunit::inspect_assert_calls;
+use rustor_base::rule::internal::phpunit::TestClasses;
 
 /// Replaces assertSame() against a bool literal.
-pub struct AssertSameTrueFalseToAssertTrueFalse;
+#[derive(Default)]
+pub struct AssertSameTrueFalseToAssertTrueFalse {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AssertSameTrueFalseToAssertTrueFalse {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for AssertSameTrueFalseToAssertTrueFalse {
     fn name(&self) -> &'static str {
@@ -22,7 +36,8 @@ impl Rule for AssertSameTrueFalseToAssertTrueFalse {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
-        inspect_assert_calls(context.arena, root, &mut |call| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.inspect_assert_calls(context.arena, root, &mut |call| {
             if !call.is_name(&["assertSame"]) {
                 return;
             }
@@ -59,7 +74,7 @@ mod tests {
     #[test]
     fn turns_assertsame_true_into_asserttrue() {
         assert_rule(
-            &AssertSameTrueFalseToAssertTrueFalse,
+            &AssertSameTrueFalseToAssertTrueFalse::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertSame(true, $value);\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertTrue($value);\n    }\n}\n",
         );
@@ -68,7 +83,7 @@ mod tests {
     #[test]
     fn turns_assertsame_false_into_assertfalse() {
         assert_rule(
-            &AssertSameTrueFalseToAssertTrueFalse,
+            &AssertSameTrueFalseToAssertTrueFalse::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertSame(false, $value, 'message');\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertFalse($value, 'message');\n    }\n}\n",
         );
@@ -77,7 +92,7 @@ mod tests {
     #[test]
     fn skips_assertnotsame_whose_meaning_would_flip() {
         assert_rule(
-            &AssertSameTrueFalseToAssertTrueFalse,
+            &AssertSameTrueFalseToAssertTrueFalse::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertNotSame(true, $value);\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertNotSame(true, $value);\n    }\n}\n",
         );
@@ -86,7 +101,7 @@ mod tests {
     #[test]
     fn skips_an_asserttrue_already() {
         assert_rule(
-            &AssertSameTrueFalseToAssertTrueFalse,
+            &AssertSameTrueFalseToAssertTrueFalse::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertTrue($value);\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertTrue($value);\n    }\n}\n",
         );

@@ -7,15 +7,17 @@
 //! nothing past it, since an offset changes the match.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprFunctionCall, Node};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::phpunit::{
-    call_name, call_of, call_positional_arguments, inspect_scoped, is_test_case_call, rename_call,
+    TestClasses, call_name, call_of, call_positional_arguments, is_test_case_call, rename_call,
 };
 use rustor_base::rule::internal::tokens;
 
@@ -29,7 +31,18 @@ const EXPECTS_MATCH: [(&str, bool); 4] = [
 ];
 
 /// Replaces preg_match() comparisons with the regular expression assertions.
-pub struct AssertRegexp;
+#[derive(Default)]
+pub struct AssertRegexp {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AssertRegexp {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for AssertRegexp {
     fn name(&self) -> &'static str {
@@ -39,7 +52,8 @@ impl Rule for AssertRegexp {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;
-        inspect_scoped(root, false, &mut |node, in_test_case| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.inspect_scoped(root, false, &mut |node, in_test_case| {
             if !matches!(node, Node::StmtClassMethod(_)) {
                 return true;
             }
@@ -50,7 +64,7 @@ impl Rule for AssertRegexp {
             let Some(body) = &mut method.stmt else {
                 return false;
             };
-            inspect_scoped(body, in_test_case, &mut |child, child_in_test_case| {
+            test_classes.inspect_scoped(body, in_test_case, &mut |child, child_in_test_case| {
                 if let Node::StmtExpression(statement) = child
                     && let Some(call) = &mut statement.expr
                     && is_test_case_call(call, child_in_test_case)
@@ -226,7 +240,7 @@ mod tests {
     #[test]
     fn turns_comparisons_to_1_and_0_into_regular_expression_assertions() {
         assert_rule(
-            &AssertRegexp,
+            &AssertRegexp::default(),
             r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -253,7 +267,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn renames_a_named_subject_argument() {
         assert_rule(
-            &AssertRegexp,
+            &AssertRegexp::default(),
             r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -276,7 +290,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn drops_an_unused_matches_argument() {
         assert_rule(
-            &AssertRegexp,
+            &AssertRegexp::default(),
             r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -299,7 +313,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn leaves_a_matches_argument_read_later_untouched() {
         assert_rule(
-            &AssertRegexp,
+            &AssertRegexp::default(),
             r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -324,7 +338,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn leaves_a_non_literal_or_strict_boolean_expectation_untouched() {
         assert_rule(
-            &AssertRegexp,
+            &AssertRegexp::default(),
             r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -351,7 +365,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn leaves_unpacked_and_offset_arguments_untouched() {
         assert_rule(
-            &AssertRegexp,
+            &AssertRegexp::default(),
             r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {

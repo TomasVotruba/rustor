@@ -2,12 +2,15 @@
 //! `$this->expectNotice()`, and the same for PHPUnit's deprecation, error and
 //! warning classes.
 
+use std::sync::Arc;
+
 use php_parser::ast::Node;
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::phpunit::{call_of, inspect_assert_calls};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_of};
 
 /// Each error class, lowercased, with its explicit method. The `TestCase\`
 /// names are the ones Rector matches, the `Error\` ones the classes PHPUnit
@@ -24,7 +27,18 @@ const REPLACEMENTS: [(&str, &str); 8] = [
 ];
 
 /// Replaces expectException() of a PHP error class with its explicit method.
-pub struct ExplicitPhpErrorApi;
+#[derive(Default)]
+pub struct ExplicitPhpErrorApi {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl ExplicitPhpErrorApi {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for ExplicitPhpErrorApi {
     fn name(&self) -> &'static str {
@@ -33,7 +47,8 @@ impl Rule for ExplicitPhpErrorApi {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
-        inspect_assert_calls(context.arena, root, &mut |call| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.inspect_assert_calls(context.arena, root, &mut |call| {
             if !call.is_name(&["expectException"]) {
                 return;
             }
@@ -70,7 +85,7 @@ mod tests {
     #[test]
     fn replaces_the_error_classes_rector_matches() {
         assert_rule(
-            &ExplicitPhpErrorApi,
+            &ExplicitPhpErrorApi::default(),
             r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -95,7 +110,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn replaces_the_imported_error_classes_phpunit_ships() {
         assert_rule(
-            &ExplicitPhpErrorApi,
+            &ExplicitPhpErrorApi::default(),
             r#"<?php
 use PHPUnit\Framework\Error\Warning;
 use PHPUnit\Framework\Error\Error;
@@ -124,7 +139,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn leaves_another_exception_untouched() {
         assert_rule(
-            &ExplicitPhpErrorApi,
+            &ExplicitPhpErrorApi::default(),
             r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {

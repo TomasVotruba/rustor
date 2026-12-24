@@ -3,15 +3,29 @@
 //! `$this->assertSame(Foo::class, get_class($value))` likewise; assertFalse()
 //! and assertNotSame() become assertNotInstanceOf().
 
+use std::sync::Arc;
+
 use php_parser::ast::{Arena, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::phpunit::{AssertCall, class_constant, inspect_assert_calls, movable};
+use rustor_base::rule::internal::phpunit::{AssertCall, TestClasses, class_constant, movable};
 
 /// Replaces instanceof and get_class() assertions with assertInstanceOf().
-pub struct AssertInstanceOfComparison;
+#[derive(Default)]
+pub struct AssertInstanceOfComparison {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AssertInstanceOfComparison {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for AssertInstanceOfComparison {
     fn name(&self) -> &'static str {
@@ -25,7 +39,8 @@ impl Rule for AssertInstanceOfComparison {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;
-        inspect_assert_calls(arena, root, &mut |call| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.inspect_assert_calls(arena, root, &mut |call| {
             if call.is_name(&["assertSame", "assertEquals"]) {
                 changed |= refactor_get_class(call, "assertInstanceOf");
             } else if call.is_name(&["assertNotSame", "assertNotEquals"]) {
@@ -121,7 +136,7 @@ mod tests {
     #[test]
     fn turns_asserttrue_instanceof_into_assertinstanceof() {
         assert_rule(
-            &AssertInstanceOfComparison,
+            &AssertInstanceOfComparison::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertTrue($something instanceof Foo);\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertInstanceOf(\\Foo::class, $something);\n    }\n}\n",
         );
@@ -130,7 +145,7 @@ mod tests {
     #[test]
     fn keeps_a_variable_class() {
         assert_rule(
-            &AssertInstanceOfComparison,
+            &AssertInstanceOfComparison::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertFalse($something instanceof $className);\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertNotInstanceOf($className, $something);\n    }\n}\n",
         );
@@ -139,7 +154,7 @@ mod tests {
     #[test]
     fn turns_assertsame_against_get_class_into_assertinstanceof() {
         assert_rule(
-            &AssertInstanceOfComparison,
+            &AssertInstanceOfComparison::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        self::assertSame('stdClass', get_class($something));\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        self::assertInstanceOf('stdClass', $something);\n    }\n}\n",
         );
@@ -148,7 +163,7 @@ mod tests {
     #[test]
     fn skips_get_class_as_the_expected_value() {
         assert_rule(
-            &AssertInstanceOfComparison,
+            &AssertInstanceOfComparison::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertSame(get_class($something), 'stdClass');\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertSame(get_class($something), 'stdClass');\n    }\n}\n",
         );
@@ -157,7 +172,7 @@ mod tests {
     #[test]
     fn skips_instanceof_self() {
         assert_rule(
-            &AssertInstanceOfComparison,
+            &AssertInstanceOfComparison::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertTrue($something instanceof self);\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertTrue($something instanceof self);\n    }\n}\n",
         );

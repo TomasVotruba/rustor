@@ -3,15 +3,17 @@
 //! test without one should create.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClassMethod};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::carboncall::method_call;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::phpunit::{
-    call_name, extends_test_case, inspect_local_scope, inspect_local_scope_mut, is_mock_object_type, is_test_case_call,
+    TestClasses, call_name, inspect_local_scope, inspect_local_scope_mut, is_mock_object_type, is_test_case_call,
     is_test_method, method_statements, method_statements_mut, new_this_call, variable_name,
 };
 
@@ -24,7 +26,18 @@ const CREATE_MOCK_METHODS: [&str; 4] = [
 ];
 
 /// Ports Rector's ExplicitMockExpectsCallRector.
-pub struct ExplicitMockExpectsCall;
+#[derive(Default)]
+pub struct ExplicitMockExpectsCall {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl ExplicitMockExpectsCall {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for ExplicitMockExpectsCall {
     fn name(&self) -> &'static str {
@@ -33,12 +46,13 @@ impl Rule for ExplicitMockExpectsCall {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if !extends_test_case(class) {
+            if !test_classes.is_test_case(class) {
                 return true;
             }
             for statement in class.stmts.iter_mut().flatten() {
@@ -161,13 +175,13 @@ mod tests {
     use rustor_base::testing::assert_rule;
 
     fn assert_unchanged(source: &str) {
-        assert_rule(&ExplicitMockExpectsCall, source, source);
+        assert_rule(&ExplicitMockExpectsCall::default(), source, source);
     }
 
     #[test]
     fn adds_expects_to_a_created_mock() {
         assert_rule(
-            &ExplicitMockExpectsCall,
+            &ExplicitMockExpectsCall::default(),
             r#"<?php
 use PHPUnit\Framework\TestCase;
 
@@ -204,7 +218,7 @@ final class Fixture extends TestCase
     #[test]
     fn adds_expects_to_a_param_typed_mock_object() {
         assert_rule(
-            &ExplicitMockExpectsCall,
+            &ExplicitMockExpectsCall::default(),
             r#"<?php
 use PHPUnit\Framework\MockObject\MockObject;
 
