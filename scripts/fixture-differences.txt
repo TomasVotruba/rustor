@@ -10,10 +10,6 @@ rector-downgrade-php/rules-tests/DowngradePhp84/Rector/FuncCall/DowngradeExitNam
 rector-downgrade-php/tests/Issues/DowngradeAttributeSameLineWithPromotion/Fixture/fixture.php.inc
 rector-downgrade-php/tests/Issues/DowngradeNewInArrayInitializerPromotion/Fixture/new_in_array.php.inc
 rector-downgrade-php/tests/Issues/DowngradeThrowNullsafe/Fixture/fixture.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/Class_/TestWithToDataProviderRector/Fixture/fixture.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/Class_/TestWithToDataProviderRector/Fixture/fixture2_array.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/Class_/TestWithToDataProviderRector/Fixture/fixture3_different_values.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/Class_/TestWithToDataProviderRector/Fixture/fixture4_test_annotation.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/NarrowIdenticalWithConsecutiveRector/Fixture/repeated_same.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/NarrowIdenticalWithConsecutiveRector/Fixture/variable_arguments.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/NarrowIdenticalWithConsecutiveRector/Fixture/will_return_on_consecutive_calls.php.inc
