@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use php_parser::ast::{Arena, Node};
 use php_parser::token::{Token, TokenId};
 
+use crate::rule::internal::docblock;
 use crate::rule::internal::nodeutil::{identifier_name, name_text, text};
 use crate::rule::internal::nodewalk::{for_each_token, for_each_token_mut, inspect, inspect_mut};
 use crate::rule::internal::tokens::{with_trivia, with_value};
@@ -516,11 +517,44 @@ fn is_added(node: &Node<'_>, source: &[u8]) -> bool {
         .is_some_and(|value| !source.as_ptr_range().contains(&value.as_ptr()))
 }
 
+/// The lowercased names the docblocks of the source write unqualified in the type a tag opens with: importing
+/// another class under one would change what the docblock means.
+fn docblock_names(source: &[u8]) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let source = String::from_utf8_lossy(source);
+    let mut rest = source.as_ref();
+    while let Some(start) = rest.find("/**") {
+        let end = rest[start..].find("*/").map_or(rest.len(), |end| start + end);
+        for line in rest[start..end].lines() {
+            let Some(tag) = docblock::parse_tag_line(line) else {
+                continue;
+            };
+            let type_text = match tag.name.as_str() {
+                "@param" | "@var" | "@return" => tag.r#type.as_str(),
+                "@throws" | "@property" | "@property-read" | "@property-write" => {
+                    tag.description.split_whitespace().next().unwrap_or_default()
+                }
+                _ => continue,
+            };
+            let is_name_character =
+                |character: char| character.is_alphanumeric() || matches!(character, '_' | '\\' | '$');
+            for name in type_text.split(|character| !is_name_character(character)) {
+                if name.starts_with(|first: char| first.is_alphabetic() || first == '_') && !name.contains('\\') {
+                    names.insert(name.to_ascii_lowercase());
+                }
+            }
+        }
+        rest = &rest[end..];
+    }
+    names
+}
+
 /// The names a new import must not clash with.
 struct FileScope {
     /// Lowercased imported class name to its alias, as written.
     imports: HashMap<String, String>,
-    /// Lowercased short names already in use: aliases, declared classes and unqualified names in the source.
+    /// Lowercased short names already in use: aliases, declared classes and unqualified names in the source and
+    /// its docblock types.
     taken: HashSet<String>,
     /// Lowercased aliases of the class imports.
     aliases: HashSet<String>,
@@ -567,6 +601,7 @@ impl FileScope {
             }
             true
         });
+        scope.taken.extend(docblock_names(source));
         scope
     }
 
@@ -902,6 +937,19 @@ mod tests {
         let (output, imports) = add_attribute(&source, &partially(&["PHPUnit\\Framework"]));
         assert!(output.contains("#[\\PHPUnit\\Framework\\Attributes\\DataProvider('items')]"));
         assert_eq!(output.matches("use ").count(), 1);
+        assert_eq!(imports.skipped.len(), 1);
+    }
+
+    #[test]
+    fn keeps_fully_qualified_name_when_a_docblock_takes_the_short_name() {
+        let class = TEST_CLASS.replace(
+            "    public",
+            "    /**\n     * @return DataProvider|null\n     */\n    public",
+        );
+        let source = format!("<?php\n\nnamespace App;\n{class}");
+        let (output, imports) = add_attribute(&source, &always());
+        assert!(output.contains("#[\\PHPUnit\\Framework\\Attributes\\DataProvider('items')]"));
+        assert!(!output.contains("use "));
         assert_eq!(imports.skipped.len(), 1);
     }
 
