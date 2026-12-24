@@ -33,5 +33,4 @@ rector-src/tests/Issues/ScopeNotAvailable/FixtureForeachValue/fixture.php.inc
 rector-src/tests/Issues/SplitMultiAssignRemovePrivate/Fixture/multi_assign_extract.php.inc
 rector-src/tests/Issues/TernaryNarrowedScopeRefresh/Fixture/keep_args_of_narrowed_call_in_ternary.php.inc
 rector-src/tests/Testing/RectorRuleShouldNotBeApplied/Fixture/no_change.php.inc
-rector-symfony/tests/ComposerBased/Fixture/symfony70_attribute_renames.php.inc
 rector-symfony/tests/Issues/Issue638/Fixture/name_and_description_order.php.inc

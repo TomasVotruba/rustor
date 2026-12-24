@@ -5168,3 +5168,41 @@ namespace Symfony\Component\Validator\Constraints {
         }
     }
 }
+namespace Symfony\Component\HttpKernel\CacheWarmer {
+    /**
+     * Interface for classes able to warm up the cache.
+     *
+     * @author Fabien Potencier <fabien@symfony.com>
+     */
+    interface CacheWarmerInterface extends \Symfony\Component\HttpKernel\CacheWarmer\WarmableInterface
+    {
+        /**
+         * Checks whether this warmer is optional or not.
+         *
+         * Optional warmers can be ignored on certain conditions.
+         *
+         * A warmer should return true if the cache can be
+         * generated incrementally and on-demand.
+         */
+        public function isOptional(): bool;
+    }
+}
+namespace Symfony\Component\HttpKernel\CacheWarmer {
+    /**
+     * Interface for classes that support warming their cache.
+     *
+     * @author Fabien Potencier <fabien@symfony.com>
+     */
+    interface WarmableInterface
+    {
+        /**
+         * Warms up the cache.
+         *
+         * @param string      $cacheDir Where warm-up artifacts should be stored
+         * @param string|null $buildDir Where read-only artifacts should go; null when called after compile-time
+         *
+         * @return string[] A list of classes or files to preload
+         */
+        public function warmUp(string $cacheDir, ?string $buildDir = null): array;
+    }
+}
