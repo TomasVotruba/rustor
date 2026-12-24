@@ -90,7 +90,6 @@ rector-src/rules-tests/Arguments/Rector/ClassMethod/ArgumentAdderRector/Fixture/
 rector-src/rules-tests/CodeQuality/Rector/Ternary/UnnecessaryTernaryExpressionRector/Fixture/skip_nan_unsafe_comparison.php.inc
 rector-src/rules-tests/CodingStyle/Rector/ArrowFunction/ArrowFunctionDelegatingCallToFirstClassCallableRector/Fixture/event_handler_named_call.php.inc
 rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/Fixture/global_namespace.php.inc
-rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/Fixture/import_method_with_first_param_union.php.inc
 rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/FixtureGeneric/repository.php.inc
 rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/FixtureGeneric/repository_generic.php.inc
 rector-src/rules-tests/DeadCode/Rector/If_/RemoveAlwaysTrueIfConditionRector/Fixture/variable_not_changed_in_loop.php.inc
@@ -128,8 +127,6 @@ rector-src/tests/Issues/AutoImport/Fixture/do_not_add_cast_valid_int_type_from_n
 rector-src/tests/Issues/AutoImport/Fixture/do_not_add_cast_valid_int_type_from_name_aliased.php.inc
 rector-src/tests/Issues/AutoImport/Fixture/doctrine_no_namespace.php.inc
 rector-src/tests/Issues/AutoImport/Fixture/fixture.php.inc
-rector-src/tests/Issues/AutoImport/Fixture/fqcn_current_same_class.php.inc
-rector-src/tests/Issues/AutoImport/Fixture/long_namespace_in_class_name.php.inc
 rector-src/tests/Issues/AutoImport/Fixture/no_namespace_with_strict_types.php.inc
 rector-src/tests/Issues/ChangeSwitchTernary/Fixture/fixture.php.inc
 rector-src/tests/Issues/ClassAttributeStringClassName/Fixture/discriminator_map.php.inc
