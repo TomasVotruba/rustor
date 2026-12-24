@@ -10,3 +10,4 @@ See [AGENTS.md](AGENTS.md).
 ## Pull requests
 
 - Always include a PHP example in the PR description: the input code, then a `diff` of what rustor did before the PR and what it does after, so it is clear what the rule does.
+- Parity-only changes need no PR: listing or dropping fixtures in `scripts/fixture-differences.txt` because upstream Rector changed them, or refreshing `parity/`. Commit and push those straight to `main`.
