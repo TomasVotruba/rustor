@@ -190,6 +190,8 @@ struct Class {
     constants: HashSet<String>,
     /// What each constant declared here holds, by name
     class_constants: HashMap<String, ClassConstant>,
+    /// The method names of the class docblock's `@method` tags, as written
+    method_tags: Vec<String>,
 }
 
 /// What a class constant declares, for a rule that writes its value out
@@ -768,6 +770,13 @@ impl Collector {
             .is_some_and(|declaration| !declaration.ambiguous && declaration.final_constants.contains(constant_name))
     }
 
+    /// The method names of the class's own `@method` tags, as PHPStan's `getMethodTags()` keys them; none for an
+    /// unknown class.
+    pub fn method_tags(&self, class_fqn: &str) -> Option<&[String]> {
+        self.class(&normalize(class_fqn))
+            .map(|declaration| declaration.method_tags.as_slice())
+    }
+
     /// Whether a class-like of the name is collected, autoloaded from vendor or one of the known vendor stubs.
     pub fn declares(&self, class_fqn: &str) -> bool {
         self.class(&normalize(class_fqn)).is_some()
@@ -965,6 +974,7 @@ impl Collector {
         let class_doc =
             crate::docblock::doc_comment(crate::docblock::class_leading_token(node)).map(|(_, comment)| comment);
         declared.entity_document = class_doc.is_some_and(is_entity_document);
+        declared.method_tags = class_doc.map(method_tag_names).unwrap_or_default();
         let class_no_named_arguments = class_doc.is_some_and(|comment| comment.contains("@no-named-arguments"));
         let inherits = node.extends.is_some() || node.implements.is_some();
         let constants = (!inherits).then(|| constant_values(node.stmts.as_deref().unwrap_or_default()));
@@ -1349,6 +1359,33 @@ fn flags_value(expr: &Node<'_>) -> Option<u32> {
         Node::ScalarLnumber(typed) => text(typed.value).parse().ok(),
         _ => None,
     }
+}
+
+/// The method names of the `@method` tags of a docblock: the name right before the parameter list, after an
+/// optional `static` and return type.
+fn method_tag_names(doc: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for line in doc.lines() {
+        let Some(start) = line.find("@method") else {
+            continue;
+        };
+        let rest = &line[start + "@method".len()..];
+        if !rest.starts_with(char::is_whitespace) {
+            continue;
+        }
+        let name = rest.match_indices('(').find_map(|(index, _)| {
+            let before = &rest[..index];
+            let name_start = before
+                .rfind(|character: char| !(character.is_alphanumeric() || character == '_'))
+                .map_or(0, |position| position + 1);
+            let name = &before[name_start..];
+            (!name.is_empty() && !name.starts_with(|character: char| character.is_ascii_digit())).then_some(name)
+        });
+        if let Some(name) = name {
+            names.push(name.to_string());
+        }
+    }
+    names
 }
 
 /// The signature a method declaration gives.
@@ -2854,6 +2891,25 @@ mod tests {
             collector.collect(&root);
         }
         collector
+    }
+
+    #[test]
+    fn reads_the_method_tags_of_a_class() {
+        let collector = collect(&[r#"<?php
+/**
+ * @method void magicMethod()
+ * @method static int counted(int $limit)
+ * @method (int|string) parsed()
+ * @methods notATag()
+ */
+class SomeClass {}
+class PlainClass {}"#]);
+        assert_eq!(
+            collector.method_tags("SomeClass"),
+            Some(["magicMethod".to_string(), "counted".to_string(), "parsed".to_string()].as_slice())
+        );
+        assert_eq!(collector.method_tags("PlainClass"), Some([].as_slice()));
+        assert_eq!(collector.method_tags("MissingClass"), None);
     }
 
     /// The return type of the function each call of the source reaches, `-` for none, in source order.

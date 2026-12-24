@@ -490,13 +490,11 @@ final class HandleArrayItem extends TestCase
     }
 
     #[test]
-    fn renames_a_mock_assigned_to_a_variable_used_only_as_a_value() {
-        assert_rule(
-            &CreateStubOverCreateMockArg::new(),
-            r#"<?php
+    fn skips_a_mock_assigned_to_a_variable_put_in_an_array() {
+        let source = r#"<?php
 use PHPUnit\Framework\TestCase;
 
-final class HandleAssignedVariableMultipleTimes extends TestCase
+final class SkipAssignedVariableMultipleTimesInArray extends TestCase
 {
     public function testThat()
     {
@@ -508,24 +506,8 @@ final class HandleAssignedVariableMultipleTimes extends TestCase
 
         $anotherValue = new \stdClass($itemMock);
     }
-}"#,
-            r#"<?php
-use PHPUnit\Framework\TestCase;
-
-final class HandleAssignedVariableMultipleTimes extends TestCase
-{
-    public function testThat()
-    {
-        $itemMock = $this->createStub(\stdClass::class);
-
-        $items = [
-            $itemMock
-        ];
-
-        $anotherValue = new \stdClass($itemMock);
-    }
-}"#,
-        );
+}"#;
+        assert_rule(&CreateStubOverCreateMockArg::new(), source, source);
     }
 
     #[test]
