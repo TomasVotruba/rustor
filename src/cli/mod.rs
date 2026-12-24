@@ -187,6 +187,7 @@ fn run_sets(
     };
 
     let service_map = config.and_then(|config| config.service_map.clone());
+    let treats_classes_as_final = config.is_some_and(|config| config.treat_classes_as_final);
     // without a config, root/rector.php still configures and skips the rules
     let rector_php = match config {
         Some(_) => None,
@@ -200,6 +201,7 @@ fn run_sets(
         let mut probe = ProjectCollector::default().finish();
         probe.set_php_version(php_version);
         probe.set_service_map(service_map.clone());
+        probe.set_treat_classes_as_final(treats_classes_as_final);
         let rules = select_rules(
             set_names,
             rule_names,
@@ -246,6 +248,7 @@ fn run_sets(
     }
     let mut data = project.finish();
     data.set_service_map(service_map);
+    data.set_treat_classes_as_final(treats_classes_as_final);
     let rules = select_rules(
         set_names,
         rule_names,

@@ -354,6 +354,8 @@ pub struct RectorConfig {
     pub type_guarded_classes: Vec<String>,
     /// The services of that container, None when it is missing or does not parse.
     pub service_map: Option<Arc<ServiceMap>>,
+    /// `withTreatClassesAsFinal()`: every class that is not abstract counts as final.
+    pub treat_classes_as_final: bool,
     /// Rules were picked, but every one needs a package version the project does not have.
     pub only_version_bound: bool,
     /// The config registers no rule and no set at all, and all of it is read.
@@ -446,6 +448,7 @@ struct Selection {
     import_doc_block_names: Option<bool>,
     remove_unused_imports: bool,
     symfony_container_xml: Option<PathBuf>,
+    treat_classes_as_final: bool,
     warnings: Vec<String>,
 }
 
@@ -596,6 +599,12 @@ impl Selection {
                     }
                     _ => self.unreadable(call),
                 }
+            }
+            "withTreatClassesAsFinal" => {
+                self.treat_classes_as_final = self.flag(call, 0, "isTreatClassesAsFinal").unwrap_or(true);
+            }
+            "treatClassesAsFinal" => {
+                self.treat_classes_as_final = self.flag(call, 0, "treatClassesAsFinal").unwrap_or(true);
             }
             // read by rectorphp.rs, here only the warning
             "withSkip" | "skip" | "withSkipPath" => {
@@ -891,6 +900,7 @@ impl Selection {
             symfony_container_xml: self.symfony_container_xml,
             type_guarded_classes: Vec::new(),
             service_map: None,
+            treat_classes_as_final: self.treat_classes_as_final,
             only_version_bound,
             registers_no_rule,
             warnings: self.warnings,
@@ -983,9 +993,7 @@ fn php_version(value: &Value) -> Option<Version> {
 fn is_default(call: &Call) -> bool {
     let first = call.arguments.first().map(|(_, value)| value);
     match call.name.as_str() {
-        "withFluentCallNewLine" | "newLineOnFluentCall" | "withTreatClassesAsFinal" | "treatClassesAsFinal" => {
-            first == Some(&Value::Scalar(Json::Bool(false)))
-        }
+        "withFluentCallNewLine" | "newLineOnFluentCall" => first == Some(&Value::Scalar(Json::Bool(false))),
         "withAutoloadPaths" | "autoloadPaths" | "withBootstrapFiles" | "bootstrapFiles" | "withPHPStanConfigs"
         | "phpstanConfigs" => first == Some(&Value::Array(Vec::new())),
         "withFileExtensions" | "fileExtensions" => {
@@ -1720,6 +1728,28 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
     }
 
     #[test]
+    fn reads_treat_classes_as_final() {
+        let read = |name: &str, calls: &str| {
+            let config = configure(name, calls).expect("reads");
+            assert!(config.warnings.is_empty(), "{:?}", config.warnings);
+            config.treat_classes_as_final
+        };
+        assert!(!read("final-default", ""));
+        assert!(read("final", "->withTreatClassesAsFinal()"));
+        assert!(!read("final-off", "->withTreatClassesAsFinal(false)"));
+        let closure = Project::new(
+            "final-closure",
+            &[(
+                "rector.php",
+                r"<?php return static function (\Rector\Config\RectorConfig $rectorConfig): void {
+                    $rectorConfig->treatClassesAsFinal();
+                };",
+            )],
+        );
+        assert!(closure.read().expect("reads").treat_classes_as_final);
+    }
+
+    #[test]
     fn reads_type_guarded_classes() {
         let config = configure(
             "type-guarded",
@@ -1743,7 +1773,7 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
             ->withCache('/tmp/rector')
             ->withFileExtensions(['php'])
             ->withIndent(' ', 4)
-            ->withTreatClassesAsFinal()
+            ->withFluentCallNewLine()
             ->withConfiguredRule(RemoveUnusedVariableAssignRector::class, ['a'])
             ->withSkip([SomeRector::class => null, getcwd() . '/src'])
             ->withRules(DeadCodeLevel::RULES)
@@ -1753,7 +1783,7 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
         assert_eq!(
             config.warnings,
             [
-                "withTreatClassesAsFinal() is not supported",
+                "withFluentCallNewLine() is not supported",
                 "withSkip() is not fully read, write its arguments as plain values",
                 "withRules() is not fully read, write its arguments as plain values",
                 "withPreparedSets() is not fully read, write its arguments as plain values",

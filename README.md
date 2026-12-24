@@ -110,8 +110,9 @@ calls are read, with the meaning they have in Rector dev-main:
   `withCodeQualityLevel()`, `withCodingStyleLevel()`, `withPhpLevel()`
 - `withPhpVersion()` and `withImportNames()`: as Rector's post rectors, names are imported and unused imports removed
   in every file after the rules, a class under a `partialImports` namespace is written under that namespace
+- `withTreatClassesAsFinal()`: every class that is not abstract counts as final
 - in a closure: `paths()`, `skip()`, `rule()`, `rules()`, `sets()`, `phpVersion()`, `importNames()`,
-  `importShortClasses()`, `removeUnusedImports()`
+  `importShortClasses()`, `removeUnusedImports()`, `treatClassesAsFinal()`
 
 Any other call that changes the result, a rule rustor has no port of, or an argument rustor cannot
 read gives a `warning: rector.php: ...` line. Rules bound to a package version run only when

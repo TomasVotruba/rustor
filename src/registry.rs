@@ -215,6 +215,7 @@ impl ProjectCollector {
             reflection_writes: Arc::new(self.reflection_writes),
             php_version: self.php_version,
             service_map: None,
+            treat_classes_as_final: false,
             reads: Default::default(),
         }
     }
@@ -237,6 +238,8 @@ pub struct ProjectData {
     pub(crate) php_version: Option<Version>,
     /// The services of the dumped Symfony container rector.php names.
     service_map: Option<Arc<ServiceMap>>,
+    /// Rector's `treatClassesAsFinal()`: every class that is not abstract counts as final.
+    treat_classes_as_final: bool,
     /// How often each data was handed out, to check every rule holds what it reads.
     reads: [AtomicUsize; DATA.len()],
 }
@@ -249,6 +252,10 @@ impl ProjectData {
 
     pub fn set_service_map(&mut self, service_map: Option<Arc<ServiceMap>>) {
         self.service_map = service_map;
+    }
+
+    pub fn set_treat_classes_as_final(&mut self, treat_classes_as_final: bool) {
+        self.treat_classes_as_final = treat_classes_as_final;
     }
 
     /// The data the rules built from this data still hold, so rules built the same way from collected data use
@@ -344,6 +351,17 @@ impl ProjectData {
     fn reflection_writes(&self) -> Arc<ReflectionWriteCollector> {
         self.read(Data::ReflectionWrites, &self.reflection_writes)
     }
+}
+
+/// The rule, counting every class that is not abstract as final when rector.php asks for it.
+macro_rules! treated_as_final {
+    ($data:expr, $rule:expr) => {{
+        let mut rule = $rule;
+        if $data.treat_classes_as_final {
+            rule.treat_classes_as_final();
+        }
+        rule
+    }};
 }
 
 /// All phpunit rules, gated by the PHP version of the project. `annotation-with-value-to-attribute` is left out, as it does nothing
@@ -552,9 +570,9 @@ pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(remove_unused_private_method::RemoveUnusedPrivateMethod),
         Box::new(remove_unused_private_class_constant::RemoveUnusedPrivateClassConstant),
         Box::new(remove_unused_private_property::RemoveUnusedPrivateProperty),
-        Box::new(remove_empty_class_method::RemoveEmptyClassMethod::with_collectors(
-            signatures(),
-            data.method_call_names(),
+        Box::new(treated_as_final!(
+            data,
+            remove_empty_class_method::RemoveEmptyClassMethod::with_collectors(signatures(), data.method_call_names(),)
         )),
         Box::new(remove_construct_return_value::RemoveConstructReturnValue::new()),
         Box::new(remove_dead_loop::RemoveDeadLoop::new()),
@@ -565,11 +583,12 @@ pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
                 registry(),
             ),
         ),
-        Box::new(
+        Box::new(treated_as_final!(
+            data,
             remove_unused_public_method_param::RemoveUnusedPublicMethodParam::with_collector(
                 data.method_call_arguments(),
-            ),
-        ),
+            )
+        )),
         Box::new(remove_unused_promoted_property::RemoveUnusedPromotedProperty),
         Box::new(remove_unused_variable_assign::RemoveUnusedVariableAssign::with_collector(signatures())),
         Box::new(remove_unused_closure_use::RemoveUnusedClosureUse),
@@ -612,7 +631,10 @@ pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(remove_double_self_assign::RemoveDoubleSelfAssign),
         Box::new(remove_dead_instance_of::RemoveDeadInstanceOf::with_registry(registry())),
         Box::new(remove_typed_property_dead_instance_of::RemoveTypedPropertyDeadInstanceOf::with_registry(registry())),
-        Box::new(remove_default_value_from_assigned_property::RemoveDefaultValueFromAssignedProperty::new()),
+        Box::new(treated_as_final!(
+            data,
+            remove_default_value_from_assigned_property::RemoveDefaultValueFromAssignedProperty::new()
+        )),
         Box::new(remove_useless_assign_from_property_promotion::RemoveUselessAssignFromPropertyPromotion),
         Box::new(
             remove_argument_from_default_parent_call::RemoveArgumentFromDefaultParentCall::with_collector(signatures()),
@@ -1214,14 +1236,18 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             add_private_method_array_literal_return_type::AddPrivateMethodArrayLiteralReturnType::new,
             add_private_method_array_literal_return_type::AddPrivateMethodArrayLiteralReturnType::with_version,
         )),
-        Box::new(add_private_method_array_param_type::AddPrivateMethodArrayParamType::new(data.php_version)),
+        Box::new(treated_as_final!(
+            data,
+            add_private_method_array_param_type::AddPrivateMethodArrayParamType::new(data.php_version)
+        )),
         Box::new(
             add_private_method_array_variable_return_type::AddPrivateMethodArrayVariableReturnType::new(
                 data.php_version,
             ),
         ),
-        Box::new(add_private_method_bool_param_type::AddPrivateMethodBoolParamType::new(
-            data.php_version,
+        Box::new(treated_as_final!(
+            data,
+            add_private_method_bool_param_type::AddPrivateMethodBoolParamType::new(data.php_version,)
         )),
         Box::new(
             add_private_method_call_return_type::AddPrivateMethodCallReturnType::function(
@@ -1265,7 +1291,10 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
                 registry(),
             ),
         ),
-        Box::new(add_private_method_exact_class_param_type::AddPrivateMethodExactClassParamType::new(data.php_version)),
+        Box::new(treated_as_final!(
+            data,
+            add_private_method_exact_class_param_type::AddPrivateMethodExactClassParamType::new(data.php_version)
+        )),
         Box::new(
             add_private_method_exact_class_return_type::AddPrivateMethodExactClassReturnType::function(
                 data.php_version,
@@ -1282,33 +1311,41 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
                 data.php_version,
             ),
         ),
-        Box::new(
+        Box::new(treated_as_final!(
+            data,
             add_private_method_inferred_array_param_type::AddPrivateMethodInferredArrayParamType::new(data.php_version)
-                .with_signatures(data.signatures()),
-        ),
-        Box::new(
+                .with_signatures(data.signatures())
+        )),
+        Box::new(treated_as_final!(
+            data,
             add_private_method_inferred_bool_param_type::AddPrivateMethodInferredBoolParamType::new(data.php_version)
-                .with_signatures(data.signatures()),
-        ),
-        Box::new(
+                .with_signatures(data.signatures())
+        )),
+        Box::new(treated_as_final!(
+            data,
             add_private_method_inferred_int_float_param_type::AddPrivateMethodInferredIntFloatParamType::new(
                 data.php_version,
             )
-            .with_signatures(data.signatures()),
-        ),
-        Box::new(
+            .with_signatures(data.signatures())
+        )),
+        Box::new(treated_as_final!(
+            data,
             add_private_method_inferred_object_param_type::AddPrivateMethodInferredObjectParamType::new(
                 data.php_version,
             )
-            .with_signatures(data.signatures()),
-        ),
-        Box::new(
+            .with_signatures(data.signatures())
+        )),
+        Box::new(treated_as_final!(
+            data,
             add_private_method_inferred_string_param_type::AddPrivateMethodInferredStringParamType::new(
                 data.php_version,
             )
-            .with_signatures(data.signatures()),
-        ),
-        Box::new(add_private_method_int_float_param_type::AddPrivateMethodIntFloatParamType::new(data.php_version)),
+            .with_signatures(data.signatures())
+        )),
+        Box::new(treated_as_final!(
+            data,
+            add_private_method_int_float_param_type::AddPrivateMethodIntFloatParamType::new(data.php_version)
+        )),
         Box::new(add_private_method_never_return_type::AddPrivateMethodNeverReturnType::new(data.php_version)),
         Box::new(
             add_private_method_never_return_type::AddPrivateMethodNeverReturnType::public_protected_with_registry(
@@ -1317,7 +1354,10 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             ),
         ),
         Box::new(add_private_method_never_return_type::AddPrivateMethodNeverReturnType::function(data.php_version)),
-        Box::new(add_private_method_object_param_type::AddPrivateMethodObjectParamType::new(data.php_version)),
+        Box::new(treated_as_final!(
+            data,
+            add_private_method_object_param_type::AddPrivateMethodObjectParamType::new(data.php_version)
+        )),
         Box::new(add_private_method_object_return_type::AddPrivateMethodObjectReturnType::new(data.php_version)),
         Box::new(
             add_private_method_param_return_type::AddPrivateMethodParamReturnType::public_protected(
@@ -1339,7 +1379,10 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             add_private_method_property_return_type::AddPrivateMethodPropertyReturnType::new,
             add_private_method_property_return_type::AddPrivateMethodPropertyReturnType::with_version,
         )),
-        Box::new(add_private_method_string_param_type::AddPrivateMethodStringParamType::new(data.php_version)),
+        Box::new(treated_as_final!(
+            data,
+            add_private_method_string_param_type::AddPrivateMethodStringParamType::new(data.php_version)
+        )),
         Box::new(
             add_private_method_ternary_return_type::AddPrivateMethodTernaryReturnType::function(data.php_version)
                 .with_signatures(signatures()),
@@ -1426,10 +1469,11 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             ),
         ),
         Box::new(add_scalar_array_return_tag_from_assigns::AddScalarArrayReturnTagFromAssigns),
-        Box::new(
+        Box::new(treated_as_final!(
+            data,
             add_type_to_const::AddTypeToConst::new(data.php_version)
-                .with_project_constants(Arc::clone(&project_constants)),
-        ),
+                .with_project_constants(Arc::clone(&project_constants))
+        )),
         Box::new(
             add_union_return_type::AddUnionReturnType::with_registry(data.php_version, Some(registry()))
                 .with_signatures(signatures()),
@@ -1538,7 +1582,10 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             data.php_version,
         )),
         Box::new(convert_array_shape_docblock::ConvertArrayShapeDocblock),
-        Box::new(convert_static_to_self::ConvertStaticToSelf::with_registry(registry())),
+        Box::new(treated_as_final!(
+            data,
+            convert_static_to_self::ConvertStaticToSelf::with_registry(registry())
+        )),
         Box::new(correct_near_match_param_tag_name::CorrectNearMatchParamTagName),
         Box::new(correct_param_tag_name::CorrectParamTagName),
         Box::new(data.php_version.map_or_else(
@@ -1730,7 +1777,10 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(
             new_array_item_concat_assign_to_assign::NewArrayItemConcatAssignToAssign::with_collector(signatures()),
         ),
-        Box::new(new_static_to_new_self::NewStaticToNewSelf::new()),
+        Box::new(treated_as_final!(
+            data,
+            new_static_to_new_self::NewStaticToNewSelf::new()
+        )),
         Box::new(new_without_parens::NewWithoutParens),
         Box::new(no_leading_import_slash::NoLeadingImportSlash),
         Box::new(null_coalesce_to_coalesce_assign::NullCoalesceToCoalesceAssign::new(
