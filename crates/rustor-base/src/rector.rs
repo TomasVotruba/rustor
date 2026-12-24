@@ -205,6 +205,8 @@ impl Rector {
                 std::mem::swap(&mut previous, &mut current);
                 lowercase.clone_from(&previous);
                 lowercase.make_ascii_lowercase();
+                // the nodes the rule added have no resolved names yet
+                resolve_names(arena, root);
             }
         }
         changed_by_rules
