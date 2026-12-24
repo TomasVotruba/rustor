@@ -5,9 +5,11 @@
 //! \Doctrine\Common\Collections\Collection<int, \App\Training>`.
 //!
 //! An `indexBy` mapping keys the collection by int or string, as the target
-//! class maps the field as an integer or string column. Unlike Rector it leaves
-//! a field of another or unknown column type. A target class it cannot find is
-//! written as the annotation spells it, as Rector does.
+//! class maps the field as an integer column or as a string, ascii_string, guid
+//! or text one; a column of no type on a native `string` property is a string
+//! one. Unlike Rector it leaves a field of another or unknown column type. A
+//! target class it cannot find is written as the annotation spells it, as
+//! Rector does.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -207,10 +209,67 @@ impl Rule for CompleteReturnDocblockFromToMany {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::testing::{assert_rule, with_root};
 
     fn check(source: &str, expected: &str) {
         assert_rule(&CompleteReturnDocblockFromToMany::new(), source, expected);
+    }
+
+    #[test]
+    fn keys_an_indexby_guid_or_untyped_string_column_by_string() {
+        let target = "<?php\nnamespace App\\Entity;\nuse Doctrine\\ORM\\Mapping as ORM;\nclass Training\n{\n    #[ORM\\Column(type: 'guid')]\n    private string $code;\n    #[ORM\\Column]\n    private string $slug;\n}";
+        let mut columns = ColumnCollector::new();
+        with_root(target, |_, root| columns.collect(root));
+        let rule = CompleteReturnDocblockFromToMany::with_columns(None, Arc::new(columns));
+        assert_rule(
+            &rule,
+            r#"<?php
+namespace App;
+use Doctrine\ORM\Mapping as ORM;
+use App\Entity\Training;
+#[ORM\Entity]
+class Trainer
+{
+    #[ORM\OneToMany(targetEntity: Training::class, indexBy: 'code')]
+    private $trainings;
+    #[ORM\OneToMany(targetEntity: Training::class, indexBy: 'slug')]
+    private $slugTrainings;
+    public function getTrainings()
+    {
+        return $this->trainings;
+    }
+    public function getSlugTrainings()
+    {
+        return $this->slugTrainings;
+    }
+}"#,
+            r#"<?php
+namespace App;
+use Doctrine\ORM\Mapping as ORM;
+use App\Entity\Training;
+#[ORM\Entity]
+class Trainer
+{
+    #[ORM\OneToMany(targetEntity: Training::class, indexBy: 'code')]
+    private $trainings;
+    #[ORM\OneToMany(targetEntity: Training::class, indexBy: 'slug')]
+    private $slugTrainings;
+    /**
+     * @return \Doctrine\Common\Collections\Collection<string, \App\Entity\Training>
+     */
+    public function getTrainings()
+    {
+        return $this->trainings;
+    }
+    /**
+     * @return \Doctrine\Common\Collections\Collection<string, \App\Entity\Training>
+     */
+    public function getSlugTrainings()
+    {
+        return $this->slugTrainings;
+    }
+}"#,
+        );
     }
 
     #[test]

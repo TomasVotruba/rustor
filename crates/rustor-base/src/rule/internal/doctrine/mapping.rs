@@ -391,7 +391,8 @@ impl Mapping {
 
     /// The key type of a to-many collection: int, or for one indexed by a
     /// field, int for an integer column of the target class and string for a
-    /// string one. Any other or unknown column fails.
+    /// string, ascii_string, guid or text one, or one of no type on a native
+    /// `string` property. Any other or unknown column fails.
     pub fn index_key_type(
         &self,
         list_node: &Node<'_>,
