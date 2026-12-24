@@ -201,7 +201,11 @@ impl ImportFullyQualifiedNames {
 
         let symbols = Symbols::collect(root, &namespace_name, &collector.imported_names);
         let mut importable = collector.importable_short_names(&doc_references, &namespace_name);
-        if importable.is_empty() && symbols.references.is_empty() {
+        let has_aliased = collector
+            .references
+            .iter()
+            .any(|reference| collector.aliases.contains_key(&reference.fully_qualified));
+        if importable.is_empty() && symbols.references.is_empty() && !has_aliased {
             return false;
         }
         drop_docblock_short_names(
@@ -232,19 +236,27 @@ impl ImportFullyQualifiedNames {
         let (mut replaced, mut symbol_uses) = symbols.import(&namespace_name);
         // constants before functions, as Rector's UseAddingPostRector
         symbol_uses.sort_by_key(|(symbol, _)| *symbol == Symbol::Function);
+        // a class imported under an alias is written as it, as Rector's AliasNameResolver
+        let mut aliased: HashMap<usize, &str> = HashMap::new();
         for reference in &collector.references {
+            if let Some(alias) = collector.aliases.get(&reference.fully_qualified) {
+                aliased.insert(reference.address, alias);
+                continue;
+            }
             if importable.get(&reference.short_name) != Some(&reference.fully_qualified) {
                 continue;
             }
             replaced.insert(reference.address);
             add_import(&reference.fully_qualified, &reference.short_name);
         }
-        let mut changed = !replaced.is_empty();
+        let mut changed = !replaced.is_empty() || !aliased.is_empty();
         if changed {
             nodewalk::replace(root, &mut |child| {
-                address(child)
-                    .filter(|address| replaced.contains(address))
-                    .map(|_| new_short_name(arena, child))
+                let address = address(child)?;
+                if let Some(alias) = aliased.get(&address) {
+                    return Some(new_name_as(arena, child, Some(alias)));
+                }
+                replaced.contains(&address).then(|| new_short_name(arena, child))
             });
         }
         let doc_references = if self.skip_doc_block_names {
@@ -279,6 +291,8 @@ struct Collector {
     imported_names: HashSet<String>,
     /// Lowercased fully qualified names imported under an alias.
     aliased_uses: std::vec::Vec<String>,
+    /// The alias of each class imported under one, by its fully qualified name.
+    aliases: HashMap<String, String>,
     /// Lowercased short name to the fully qualified name it already imports.
     existing_use_names: HashMap<String, String>,
 }
@@ -358,6 +372,9 @@ impl Collector {
         if let Some(Node::Identifier(alias)) = &single.alias {
             self.imported_names.insert(text(alias.value).to_lowercase());
             self.aliased_uses.push(fully_qualified.to_lowercase());
+            self.aliases
+                .entry(fully_qualified.clone())
+                .or_insert_with(|| text(alias.value).to_string());
         }
         if single.alias.is_some() {
             return;
@@ -433,16 +450,17 @@ impl Collector {
     /// the first written; docblocks take the first written. A short name a
     /// declaration of another namespace carries, or an existing `use` binds elsewhere, is dropped.
     fn importable_short_names(&self, doc_references: &[DocReference], namespace: &str) -> HashMap<String, String> {
-        let mut code_names: HashMap<&str, std::vec::Vec<&str>> = HashMap::new();
-        let mut doc_names: HashMap<&str, std::vec::Vec<&str>> = HashMap::new();
+        // grouped by the lowercased short name, as class names are case-insensitive
+        let mut code_names: HashMap<String, std::vec::Vec<(&str, &str)>> = HashMap::new();
+        let mut doc_names: HashMap<String, std::vec::Vec<(&str, &str)>> = HashMap::new();
         fn record<'s>(
-            names: &mut HashMap<&'s str, std::vec::Vec<&'s str>>,
+            names: &mut HashMap<String, std::vec::Vec<(&'s str, &'s str)>>,
             short_name: &'s str,
             fully_qualified: &'s str,
         ) {
-            let list = names.entry(short_name).or_default();
-            if !list.contains(&fully_qualified) {
-                list.push(fully_qualified);
+            let list = names.entry(short_name.to_lowercase()).or_default();
+            if !list.iter().any(|(_, each)| *each == fully_qualified) {
+                list.push((short_name, fully_qualified));
             }
         }
         for reference in &self.references {
@@ -489,14 +507,19 @@ impl Collector {
             }
             importable.insert(short_name.to_string(), fully_qualified.to_string());
         };
-        for (short_name, names) in &code_names {
+        for names in code_names.values() {
             // code goes first, a docblock name of another class stays as written
-            let winner = names.iter().rev().find(|name| *name == short_name).unwrap_or(&names[0]);
+            let Some(&(short_name, winner)) = names.iter().rev().find(|(short, fq)| short == fq).or(names.first())
+            else {
+                continue;
+            };
             claim(short_name, winner);
         }
-        for (short_name, names) in &doc_names {
-            if !code_names.contains_key(short_name) {
-                claim(short_name, names[0]);
+        for (lowered, names) in &doc_names {
+            if !code_names.contains_key(lowered)
+                && let Some(&(short_name, first)) = names.first()
+            {
+                claim(short_name, first);
             }
         }
         importable
@@ -843,6 +866,11 @@ fn address(node: &Node<'_>) -> Option<usize> {
 
 /// A plain name of the last segment, keeping the trivia ahead of the original.
 fn new_short_name<'a>(arena: &'a Arena, node: &Node<'a>) -> Node<'a> {
+    new_name_as(arena, node, None)
+}
+
+/// The name written as `alias`, else as its last segment, with the trivia of the original.
+fn new_name_as<'a>(arena: &'a Arena, node: &Node<'a>, alias: Option<&str>) -> Node<'a> {
     let (separator, parts) = match node {
         Node::NameFullyQualified(name) => (name.ns_separator_tkn, name.parts.as_deref()),
         Node::Name(name) => (None, name.parts.as_deref()),
@@ -861,8 +889,9 @@ fn new_short_name<'a>(arena: &'a Arena, node: &Node<'a>) -> Node<'a> {
                 .unwrap_or_default(),
         );
     }
-    let value = match parts.last() {
-        Some(Node::NamePart(last)) => text(last.value),
+    let value = match (alias, parts.last()) {
+        (Some(alias), _) => arena.alloc_str(alias),
+        (None, Some(Node::NamePart(last))) => text(last.value),
         _ => "",
     };
     let leading: Trivia<'a> = (!trivia.is_empty()).then(|| &*arena.alloc_slice_copy(&trivia));
@@ -993,12 +1022,28 @@ fn insert_use_statements<'a>(
             rest.push(statement);
         }
     }
-    let existing = std::mem::take(&mut merged);
+    let mut existing = std::mem::take(&mut merged);
     merged.extend(
         names
             .iter()
             .map(|(symbol, name)| new_use_statement(arena, name, *symbol)),
     );
+    // the comments of the first import go to the first new one, as Rector's mirrorUseComments
+    if let Some(comments) = existing.first_mut().and_then(|first| take_use_comments(arena, first))
+        && let Some(slot) = merged.first_mut().and_then(use_token_mut)
+        && let Some(use_tkn) = *slot
+    {
+        let mut trivia = std::vec::Vec::from(tokens::whitespace(arena, "\n").unwrap_or_default());
+        trivia.extend_from_slice(comments);
+        if !comments.last().is_some_and(|comment| comment.bytes().ends_with(b"\n")) {
+            trivia.extend_from_slice(tokens::whitespace(arena, "\n").unwrap_or_default());
+        }
+        *slot = Some(tokens::with_trivia(
+            arena,
+            use_tkn,
+            Some(arena.alloc_slice_copy(&trivia)),
+        ));
+    }
     merged.extend(existing);
 
     for (index, use_list) in merged.iter_mut().enumerate() {
@@ -1007,10 +1052,8 @@ fn insert_use_statements<'a>(
             let ends_with_newline = open_tag.last().is_some_and(|tag| tag.bytes().ends_with(b"\n"));
             leading_whitespace = if ends_with_newline { "\n" } else { "\n\n" };
         }
-        let slot = match use_list {
-            Node::StmtUseList(use_list) => &mut use_list.use_tkn,
-            Node::StmtGroupUseList(group) => &mut group.use_tkn,
-            _ => continue,
+        let Some(slot) = use_token_mut(use_list) else {
+            continue;
         };
         let Some(use_tkn) = *slot else {
             continue;
@@ -1092,6 +1135,27 @@ fn collect_doc_references<'a>(
         Edit::Keep
     });
     references
+}
+
+/// The `use` keyword of an import statement.
+fn use_token_mut<'t, 'a>(statement: &'t mut Node<'a>) -> Option<&'t mut Option<&'a Token<'a>>> {
+    match statement {
+        Node::StmtUseList(use_list) => Some(&mut use_list.use_tkn),
+        Node::StmtGroupUseList(group) => Some(&mut group.use_tkn),
+        _ => None,
+    }
+}
+
+/// Takes the comments ahead of an import, from its first to its last comment, leaving the whitespace ahead.
+fn take_use_comments<'a>(arena: &'a Arena, statement: &mut Node<'a>) -> Option<&'a [Token<'a>]> {
+    let slot = use_token_mut(statement)?;
+    let use_tkn = (*slot)?;
+    let trivia = use_tkn.free_floating.unwrap_or_default();
+    let is_comment = |token: &Token<'_>| token.id == TokenId::T_COMMENT || token.id == TokenId::T_DOC_COMMENT;
+    let first = trivia.iter().position(is_comment)?;
+    let last = trivia.iter().rposition(is_comment)?;
+    *slot = Some(tokens::with_trivia(arena, use_tkn, Some(&trivia[..first])));
+    Some(&trivia[first..=last])
 }
 
 /// Finds the class names of Doctrine annotations, `@\Some\Route(...)`, nested ones too. One written without the
@@ -2513,5 +2577,29 @@ class Controller
     fn leaves_a_class_of_another_namespace_the_file_declares_the_name_of() {
         let source = "<?php\n\nnamespace App;\n\nclass Response\n{\n    public function make(): \\Lib\\Response\n    {\n    }\n}\n";
         check(source, source);
+    }
+
+    #[test]
+    fn moves_the_comment_of_the_first_import_to_the_new_first_one() {
+        check(
+            "<?php\n\nnamespace App;\n\n/**\n * License\n */\n\nuse Lib\\A;\n\nnew A();\nnew \\Lib\\B();\n",
+            "<?php\n\nnamespace App;\n\n/**\n * License\n */\nuse Lib\\B;\nuse Lib\\A;\n\nnew A();\nnew B();\n",
+        );
+    }
+
+    #[test]
+    fn writes_a_class_imported_under_an_alias_as_the_alias() {
+        check(
+            "<?php\n\nnamespace App;\n\nuse Lib\\Item as LibItem;\n\nfinal class Box extends \\Lib\\Item\n{\n}\n",
+            "<?php\n\nnamespace App;\n\nuse Lib\\Item as LibItem;\n\nfinal class Box extends LibItem\n{\n}\n",
+        );
+    }
+
+    #[test]
+    fn imports_one_of_short_names_differing_in_case_only() {
+        check(
+            "<?php\n\nnamespace App;\n\n\\urls\\Needprofile::run();\n\\stuff\\NeedProfile::run();\n",
+            "<?php\n\nnamespace App;\n\nuse urls\\Needprofile;\n\nNeedprofile::run();\n\\stuff\\NeedProfile::run();\n",
+        );
     }
 }
