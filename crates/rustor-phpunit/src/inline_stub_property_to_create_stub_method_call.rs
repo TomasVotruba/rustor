@@ -10,6 +10,7 @@
 //! name already taken make it decline.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{
     Arena, Argument, ExprAssign, ExprMethodCall, ExprVariable, IntoNode, Node, StmtClass, StmtClassMethod,
@@ -18,6 +19,7 @@ use php_parser::ast::{
 use php_parser::token::TokenId;
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{doc_comment, method_leading_token, parse_tag_line};
 use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier, identifier_name, text};
@@ -25,13 +27,24 @@ use rustor_base::rule::internal::nodewalk::{
     indentation, inspect, inspect_mut, leading_token, remove_statements, set_leading_trivia,
 };
 use rustor_base::rule::internal::phpstring;
-use rustor_base::rule::internal::phpunit::{STUB_CLASS, class_constant, extends_test_case};
+use rustor_base::rule::internal::phpunit::{STUB_CLASS, TestClasses, class_constant};
 use rustor_base::rule::internal::tokens::{self, Trivia};
 
 const TEST_ATTRIBUTE: &str = "PHPUnit\\Framework\\Attributes\\Test";
 
 /// Inlines the stub properties.
-pub struct InlineStubPropertyToCreateStubMethodCall;
+#[derive(Default)]
+pub struct InlineStubPropertyToCreateStubMethodCall {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl InlineStubPropertyToCreateStubMethodCall {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for InlineStubPropertyToCreateStubMethodCall {
     fn name(&self) -> &'static str {
@@ -43,12 +56,13 @@ impl Rule for InlineStubPropertyToCreateStubMethodCall {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if extends_test_case(class) {
+            if test_classes.is_test_case(class) {
                 changed |= refactor_class(context.arena, class);
             }
             false
@@ -562,7 +576,7 @@ mod tests {
     use rustor_base::testing::assert_rule;
 
     fn check(source: &str, expected: &str) {
-        assert_rule(&InlineStubPropertyToCreateStubMethodCall, source, expected);
+        assert_rule(&InlineStubPropertyToCreateStubMethodCall::default(), source, expected);
     }
 
     #[test]

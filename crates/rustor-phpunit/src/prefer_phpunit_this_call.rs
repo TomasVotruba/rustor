@@ -2,15 +2,17 @@
 //! matcher calls in a test case into `$this->` calls.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprMethodCall, ExprStaticCall, ExprVariable, IntoNode, Node, StmtClass};
 use php_parser::token::TokenId;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, replace, set_leading_trivia};
-use rustor_base::rule::internal::phpunit::{extends_test_case, is_static_assert_method};
+use rustor_base::rule::internal::phpunit::{TestClasses, is_static_assert_method};
 use rustor_base::rule::internal::tokens;
 
 /// The TestCase instance methods Rector also moves to `$this->`.
@@ -31,7 +33,18 @@ const TEST_CASE_METHODS: [&str; 13] = [
 ];
 
 /// Rewrites static PHPUnit calls into `$this->` calls.
-pub struct PreferPhpunitThisCall;
+#[derive(Default)]
+pub struct PreferPhpunitThisCall {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl PreferPhpunitThisCall {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for PreferPhpunitThisCall {
     fn name(&self) -> &'static str {
@@ -54,13 +67,14 @@ impl Rule for PreferPhpunitThisCall {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if !extends_test_case(class) {
+            if !test_classes.is_test_case(class) {
                 return true;
             }
             let calls = collect_calls(class);
@@ -203,7 +217,7 @@ mod tests {
         ];
         for (source, expected) in cases {
             assert_rule(
-                &PreferPhpunitThisCall,
+                &PreferPhpunitThisCall::default(),
                 &format!("{HEADER}{source}"),
                 &format!("{HEADER}{expected}"),
             );

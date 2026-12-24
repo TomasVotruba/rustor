@@ -2,6 +2,7 @@
 //! setUp(), dropping the property.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use php_parser::ast::{
     ExprArrowFunction, ExprPropertyFetch, ExprVariable, IntoNode, Node, StmtClass, StmtClassMethod, StmtPropertyList,
@@ -10,13 +11,14 @@ use php_parser::token::TokenId;
 use php_parser::visitor::classresolver::Registry;
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classresolver::Registry as ProjectRegistry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{
     inspect, inspect_mut, leading_token, remove_statements, replace, set_leading_trivia,
 };
-use rustor_base::rule::internal::phpunit::extends_test_case;
+use rustor_base::rule::internal::phpunit::TestClasses;
 
 const TEST_CASE_CLASS: &str = "PHPUnit\\Framework\\TestCase";
 
@@ -24,7 +26,18 @@ const TEST_CASE_CLASS: &str = "PHPUnit\\Framework\\TestCase";
 const VARIABLE_SCOPE_FUNCTIONS: [&str; 4] = ["compact", "extract", "get_defined_vars", "parse_str"];
 
 /// Narrows setUp-only properties to local variables.
-pub struct NarrowUnusedSetUpDefinedProperty;
+#[derive(Default)]
+pub struct NarrowUnusedSetUpDefinedProperty {
+    class_registry: Option<Arc<ProjectRegistry>>,
+}
+
+impl NarrowUnusedSetUpDefinedProperty {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<ProjectRegistry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for NarrowUnusedSetUpDefinedProperty {
     fn name(&self) -> &'static str {
@@ -32,7 +45,8 @@ impl Rule for NarrowUnusedSetUpDefinedProperty {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let narrowed = narrowed_properties(root);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let narrowed = narrowed_properties(root, &test_classes);
         if narrowed.is_empty() {
             return false;
         }
@@ -80,7 +94,7 @@ fn class_key(class: &StmtClass<'_>) -> usize {
 }
 
 /// The properties to narrow, by class.
-fn narrowed_properties(root: &Node<'_>) -> HashMap<usize, Vec<String>> {
+fn narrowed_properties(root: &Node<'_>, test_classes: &TestClasses) -> HashMap<usize, Vec<String>> {
     let mut registry = Registry::new();
     registry.collect_with_resolved_names(root);
     let mut narrowed = HashMap::new();
@@ -88,7 +102,7 @@ fn narrowed_properties(root: &Node<'_>) -> HashMap<usize, Vec<String>> {
         let Node::StmtClass(class) = node else {
             return true;
         };
-        if !extends_test_case(class) || uses_trait(class) || has_computed_this_fetch(node) {
+        if !test_classes.is_test_case(class) || uses_trait(class) || has_computed_this_fetch(node) {
             return true;
         }
         let Some(set_up) = find_method(class, "setUp") else {
@@ -331,8 +345,6 @@ mod tests {
     use super::NarrowUnusedSetUpDefinedProperty;
     use rustor_base::testing::assert_rule;
 
-    const RULE: NarrowUnusedSetUpDefinedProperty = NarrowUnusedSetUpDefinedProperty;
-
     const HEADER: &str = "<?php use PHPUnit\\Framework\\MockObject\\MockObject;\nuse PHPUnit\\Framework\\TestCase;\n\n";
 
     fn with_header(source: &str) -> String {
@@ -342,7 +354,7 @@ mod tests {
     #[test]
     fn narrows_a_property_only_setup_uses() {
         assert_rule(
-            &RULE,
+            &NarrowUnusedSetUpDefinedProperty::default(),
             &with_header(
                 "final class DefinedOnlyInSetup extends TestCase\n{\n    private MockObject $someMock;\n\n    private MockObject $anotherMock;\n\n    protected function setUp(): void\n    {\n        $this->someMock = $this->createMock(SomeType::class);\n        $this->anotherMock = $this->createMock(SomeType::class);\n    }\n\n    public function test()\n    {\n        $this->anotherMock->expects($this->once());\n    }\n}",
             ),
@@ -355,7 +367,7 @@ mod tests {
     #[test]
     fn keeps_the_next_property_indentation_when_the_removed_one_opens_with_a_comment_at_column_zero() {
         assert_rule(
-            &RULE,
+            &NarrowUnusedSetUpDefinedProperty::default(),
             &with_header(
                 "final class CommentAtColumnZero extends TestCase\n{\n//     some comment\n    private SomeType $removed;\n    private SomeType $kept;\n\n    protected function setUp(): void\n    {\n        $this->removed = new SomeType();\n        $this->kept = new SomeType();\n    }\n\n    public function test()\n    {\n        $this->kept->run();\n    }\n}",
             ),
@@ -368,7 +380,7 @@ mod tests {
     #[test]
     fn narrows_a_protected_property_of_a_final_class() {
         assert_rule(
-            &RULE,
+            &NarrowUnusedSetUpDefinedProperty::default(),
             &with_header(
                 "final class NonPrivateOnFinalClass extends TestCase\n{\n    protected SomeType $someMock;\n\n    protected function setUp(): void\n    {\n        $this->someMock = new SomeType();\n    }\n}",
             ),
@@ -381,7 +393,7 @@ mod tests {
     #[test]
     fn skips_a_protected_property_of_an_open_class() {
         assert_rule(
-            &RULE,
+            &NarrowUnusedSetUpDefinedProperty::default(),
             &with_header(
                 "class SkipOpen extends TestCase\n{\n    protected SomeType $someMock;\n\n    protected function setUp(): void\n    {\n        $this->someMock = new SomeType();\n    }\n}",
             ),
@@ -394,7 +406,7 @@ mod tests {
     #[test]
     fn skips_a_property_read_in_a_closure() {
         assert_rule(
-            &RULE,
+            &NarrowUnusedSetUpDefinedProperty::default(),
             &with_header(
                 "final class SkipClosure extends TestCase\n{\n    private array $dataSource;\n\n    protected function setUp(): void\n    {\n        $this->dataSource = [1];\n        $this->resolver = function () {\n            return $this->dataSource;\n        };\n    }\n}",
             ),
@@ -407,7 +419,7 @@ mod tests {
     #[test]
     fn skips_a_property_an_arrow_function_reads_before_it_is_assigned() {
         assert_rule(
-            &RULE,
+            &NarrowUnusedSetUpDefinedProperty::default(),
             &with_header(
                 "final class SkipArrow extends TestCase\n{\n    private Container $container;\n\n    protected function setUp(): void\n    {\n        $this->container = new Container(fn () => $this->container);\n    }\n}",
             ),
@@ -420,7 +432,7 @@ mod tests {
     #[test]
     fn skips_a_property_with_a_default_a_static_one_and_a_variable_clash() {
         assert_rule(
-            &RULE,
+            &NarrowUnusedSetUpDefinedProperty::default(),
             &with_header(
                 "final class SkipMisc extends TestCase\n{\n    private array $items = [];\n    private static SomeType $shared;\n    private SomeType $value;\n\n    protected function setUp(): void\n    {\n        sort($this->items);\n        self::$shared = new SomeType();\n        $value = 1;\n        $this->value = new SomeType($value);\n    }\n}",
             ),

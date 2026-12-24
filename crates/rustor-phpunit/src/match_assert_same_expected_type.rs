@@ -8,10 +8,12 @@
 //! int only when it is a canonical integer, so the value is kept exactly.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, IntoNode, Node, ScalarLnumber, ScalarString, StmtClass};
 use php_parser::token::TokenId;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::classscope::{self, Kind, Scope};
@@ -36,7 +38,18 @@ enum Literal {
 }
 
 /// Matches the expected literal type to the actual value's type.
-pub struct MatchAssertSameExpectedType;
+#[derive(Default)]
+pub struct MatchAssertSameExpectedType {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl MatchAssertSameExpectedType {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for MatchAssertSameExpectedType {
     fn name(&self) -> &'static str {
@@ -48,7 +61,7 @@ impl Rule for MatchAssertSameExpectedType {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let test_classes = TestClasses::new(root, None);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut replacements = HashMap::new();
         classscope::walk(root, &mut |node, scope| {
             let Some(name) = test_classes.call_name(node, test_classes.in_test_case(scope)) else {
@@ -300,7 +313,7 @@ mod tests {
         ];
         for (body, expected) in cases {
             assert_rule(
-                &MatchAssertSameExpectedType,
+                &MatchAssertSameExpectedType::default(),
                 &TEMPLATE.replacen("BODY", body, 1),
                 &TEMPLATE.replacen("BODY", expected, 1),
             );
@@ -314,6 +327,6 @@ mod tests {
             "$this->assertSame('123', $this->getOrderId());\n    }\n\n    private function getOrderId(): int\n    {\n        return 123;",
             1,
         );
-        assert_rule(&MatchAssertSameExpectedType, &source, &source);
+        assert_rule(&MatchAssertSameExpectedType::default(), &source, &source);
     }
 }

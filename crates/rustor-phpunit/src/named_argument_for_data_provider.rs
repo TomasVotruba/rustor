@@ -3,23 +3,36 @@
 //! so a key that names no parameter breaks a test PHPUnit 10 ran by position.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprArray, ExprArrayItem, IntoNode, Node, ScalarString, StmtClass, StmtClassMethod};
 use php_parser::token::TokenId;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::string_value;
 use rustor_base::rule::internal::nodeutil::{attributes, has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::phpstring::{decode, encode};
-use rustor_base::rule::internal::phpunit::{array_items, array_items_mut, extends_test_case, variable_name};
+use rustor_base::rule::internal::phpunit::{TestClasses, array_items, array_items_mut, variable_name};
 use rustor_base::rule::internal::tokens;
 
 const DATA_PROVIDER_ATTRIBUTE: &str = "PHPUnit\\Framework\\Attributes\\DataProvider";
 
 /// Renames `'keyA' => true` to `'changeToKeyA' => true` in the rows of a
 /// `#[DataProvider]` method feeding `testFilter(bool $changeToKeyA)`, by position.
-pub struct NamedArgumentForDataProvider;
+#[derive(Default)]
+pub struct NamedArgumentForDataProvider {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl NamedArgumentForDataProvider {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for NamedArgumentForDataProvider {
     fn name(&self) -> &'static str {
@@ -27,10 +40,11 @@ impl Rule for NamedArgumentForDataProvider {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
-                && extends_test_case(class)
+                && test_classes.is_test_case(class)
             {
                 changed |= refactor_class(context.arena, class);
             }
@@ -372,7 +386,7 @@ final class SomeTest extends TestCase
             ),
         ];
         for (source, expected) in cases {
-            assert_rule(&NamedArgumentForDataProvider, &source, &expected);
+            assert_rule(&NamedArgumentForDataProvider::default(), &source, &expected);
         }
     }
 }

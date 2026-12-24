@@ -18,7 +18,7 @@ use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::localcallee;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::inspect;
-use rustor_base::rule::internal::phpunit::each_test_case_mut;
+use rustor_base::rule::internal::phpunit::TestClasses;
 use rustor_base::rule::internal::tokens;
 
 /// TestCase and Assert methods a renamed provider must not override, lowercased.
@@ -99,9 +99,10 @@ impl Rule for RemoveDataProviderTestPrefix {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let arena = context.arena;
         let mut changed = false;
-        each_test_case_mut(root, &mut |node| {
+        test_classes.each_mut(root, &mut |node| {
             let renames = match &*node {
                 Node::StmtClass(class) if self.cannot_be_extended(class) => renames(node, class),
                 _ => return,

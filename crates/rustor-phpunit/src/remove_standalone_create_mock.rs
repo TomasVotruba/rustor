@@ -1,16 +1,30 @@
 //! Drops a `$this->createMock(...)` statement whose mock is never kept - not
 //! assigned, not passed on - so creating it has no effect on the test.
 
+use std::sync::Arc;
+
 use php_parser::ast::{ExprMethodCall, Node};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, remove_statements};
-use rustor_base::rule::internal::phpunit::{droppable_mock_arguments, extends_test_case};
+use rustor_base::rule::internal::phpunit::{TestClasses, droppable_mock_arguments};
 
 /// Removes standalone createMock() statements from test methods.
-pub struct RemoveStandaloneCreateMock;
+#[derive(Default)]
+pub struct RemoveStandaloneCreateMock {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl RemoveStandaloneCreateMock {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for RemoveStandaloneCreateMock {
     fn name(&self) -> &'static str {
@@ -22,13 +36,14 @@ impl Rule for RemoveStandaloneCreateMock {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if !extends_test_case(class) {
+            if !test_classes.is_test_case(class) {
                 return true;
             }
             for statement in class.stmts.iter_mut().flatten() {
@@ -82,7 +97,7 @@ mod tests {
     #[test]
     fn removes_a_standalone_createmock() {
         assert_rule(
-            &RemoveStandaloneCreateMock,
+            &RemoveStandaloneCreateMock::default(),
             r#"<?php final class SomeTest extends \PHPUnit\Framework\TestCase
 {
     public function testSomething(): void
@@ -102,7 +117,7 @@ mod tests {
     #[test]
     fn removes_every_standalone_createmock() {
         assert_rule(
-            &RemoveStandaloneCreateMock,
+            &RemoveStandaloneCreateMock::default(),
             r#"<?php final class SomeTest extends \PHPUnit\Framework\TestCase
 {
     public function testSomething(): void
@@ -123,7 +138,7 @@ mod tests {
     #[test]
     fn removes_a_chain_configuring_the_standalone_mock() {
         assert_rule(
-            &RemoveStandaloneCreateMock,
+            &RemoveStandaloneCreateMock::default(),
             r#"<?php final class SomeTest extends \PHPUnit\Framework\TestCase
 {
     public function testSomething(): void
@@ -146,7 +161,7 @@ mod tests {
     #[test]
     fn keeps_an_assigned_mock() {
         assert_rule(
-            &RemoveStandaloneCreateMock,
+            &RemoveStandaloneCreateMock::default(),
             r#"<?php final class SomeTest extends \PHPUnit\Framework\TestCase
 {
     public function testSomething(): void
@@ -167,7 +182,7 @@ mod tests {
     #[test]
     fn keeps_a_chain_whose_argument_has_a_side_effect() {
         assert_rule(
-            &RemoveStandaloneCreateMock,
+            &RemoveStandaloneCreateMock::default(),
             r#"<?php final class SomeTest extends \PHPUnit\Framework\TestCase
 {
     public function testSomething(): void
@@ -188,7 +203,7 @@ mod tests {
     #[test]
     fn keeps_createmock_outside_a_test_case() {
         assert_rule(
-            &RemoveStandaloneCreateMock,
+            &RemoveStandaloneCreateMock::default(),
             r#"<?php final class Factory
 {
     public function run(): void

@@ -10,10 +10,12 @@
 //! every call, as willReturn() evaluates it once.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprClosure, ExprMethodCall, ExprVariable, IntoNode, Node};
 use php_parser::token::TokenId;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::positional_arguments;
 use rustor_base::rule::internal::classscope::walk;
@@ -23,7 +25,18 @@ use rustor_base::rule::internal::phpunit::{TestClasses, array_items, call_of, re
 use rustor_base::rule::internal::tokens;
 
 /// Narrows a first-call-only willReturnCallback() to with() and willReturn().
-pub struct NarrowSingleWillReturnCallback;
+#[derive(Default)]
+pub struct NarrowSingleWillReturnCallback {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl NarrowSingleWillReturnCallback {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for NarrowSingleWillReturnCallback {
     fn name(&self) -> &'static str {
@@ -38,7 +51,7 @@ impl Rule for NarrowSingleWillReturnCallback {
         let mut narrowed = HashSet::new();
         {
             let root: &Node<'a> = root;
-            let test_classes = TestClasses::new(root, None);
+            let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
             walk(root, &mut |node, scope| {
                 if let Node::ExprMethodCall(call) = node
                     && test_classes.in_test_case(scope)
@@ -368,7 +381,7 @@ mod tests {
 
     fn assert_body(body: &str, expected: &str) {
         assert_rule(
-            &NarrowSingleWillReturnCallback,
+            &NarrowSingleWillReturnCallback::default(),
             &TEST_CASE_TEMPLATE.replacen("BODY", body, 1),
             &TEST_CASE_TEMPLATE.replacen("BODY", expected, 1),
         );
@@ -429,6 +442,6 @@ mod tests {
             "$mock->expects($matcher)\n            ->method('prepare')\n            ->willReturnCallback(function (...$parameters) use ($matcher) {\n                match ($matcher->getInvocationCount()) {\n                    1 => $this->assertSame([1, 'a'], $parameters),\n                };\n            });",
             1,
         );
-        assert_rule(&NarrowSingleWillReturnCallback, &source, &source);
+        assert_rule(&NarrowSingleWillReturnCallback::default(), &source, &source);
     }
 }

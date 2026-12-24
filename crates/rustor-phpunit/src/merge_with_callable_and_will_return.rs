@@ -9,12 +9,14 @@
 //! closure return type is set only when the value's type is provable.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use php_parser::ast::{
     Arena, Argument, ExprClosure, ExprClosureUse, ExprMethodCall, ExprVariable, IntoNode, Node, Vec,
 };
 use php_parser::token::TokenId;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::positional_arguments;
 use rustor_base::rule::internal::classscope;
@@ -26,7 +28,18 @@ use rustor_base::rule::internal::tokens;
 use rustor_base::rule::internal::variablescope::{count_variable, has_hidden_access};
 
 /// Merges with(callback) and willReturn() into willReturnCallback().
-pub struct MergeWithCallableAndWillReturn;
+#[derive(Default)]
+pub struct MergeWithCallableAndWillReturn {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl MergeWithCallableAndWillReturn {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 /// What a merge adds to the callback closure.
 struct Merge {
@@ -44,7 +57,8 @@ impl Rule for MergeWithCallableAndWillReturn {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let merges = plan(root);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let merges = plan(root, &test_classes);
         if merges.is_empty() {
             return false;
         }
@@ -65,8 +79,7 @@ fn key(call: &ExprMethodCall<'_>) -> usize {
 }
 
 /// The merges of the file, known by the willReturn() call's address.
-fn plan(root: &Node<'_>) -> HashMap<usize, Merge> {
-    let test_classes = TestClasses::new(root, None);
+fn plan(root: &Node<'_>, test_classes: &TestClasses) -> HashMap<usize, Merge> {
     let mut merges = HashMap::new();
     classscope::walk(root, &mut |node, scope| {
         let Node::StmtClassMethod(method) = node else {
@@ -76,7 +89,7 @@ fn plan(root: &Node<'_>) -> HashMap<usize, Merge> {
             return true;
         }
         if let Some(Node::StmtStmtList(body)) = &method.stmt {
-            visit_function(body.stmts.as_deref().unwrap_or_default(), &test_classes, &mut merges);
+            visit_function(body.stmts.as_deref().unwrap_or_default(), test_classes, &mut merges);
         }
         false
     });
@@ -432,7 +445,7 @@ mod tests {
 
     fn assert_body(body: &str, expected: &str) {
         assert_rule(
-            &MergeWithCallableAndWillReturn,
+            &MergeWithCallableAndWillReturn::default(),
             &TEST_CASE_TEMPLATE.replacen("BODY", body, 1),
             &TEST_CASE_TEMPLATE.replacen("BODY", expected, 1),
         );
@@ -513,6 +526,6 @@ mod tests {
     #[test]
     fn skips_non_test_class() {
         let source = TEST_CASE_TEMPLATE.replacen(" extends \\PHPUnit\\Framework\\TestCase", "", 1).replacen("BODY", "$this->createMock('SomeClass')\n            ->method('someMethod')\n            ->with($this->callback(function ($arg): bool {\n                return true;\n            }))\n            ->willReturn('someValue');", 1);
-        assert_rule(&MergeWithCallableAndWillReturn, &source, &source);
+        assert_rule(&MergeWithCallableAndWillReturn::default(), &source, &source);
     }
 }

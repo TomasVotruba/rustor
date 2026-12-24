@@ -1,15 +1,16 @@
 //! Replaces the class attribute assertions PHPUnit 10 removed with
 //! assertTrue() or assertFalse() over property_exists().
 
+use std::sync::Arc;
+
 use php_parser::ast::{Arena, Node};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::paramremove::remove_items;
-use rustor_base::rule::internal::phpunit::{
-    call_name, call_of, call_positional_arguments, rename_call, test_case_calls,
-};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_name, call_of, call_positional_arguments, rename_call};
 
 /// The replacement of a removed assertion.
 fn assertion(name: &str) -> Option<&'static str> {
@@ -31,7 +32,18 @@ fn is_constraint(name: &str) -> bool {
 
 /// Rewrites `$this->assertClassHasAttribute('property', Foo::class)` to
 /// `$this->assertTrue(property_exists(Foo::class, 'property'))`.
-pub struct PropertyExistsWithoutAssert;
+#[derive(Default)]
+pub struct PropertyExistsWithoutAssert {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl PropertyExistsWithoutAssert {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for PropertyExistsWithoutAssert {
     fn name(&self) -> &'static str {
@@ -39,8 +51,9 @@ impl Rule for PropertyExistsWithoutAssert {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let arena = context.arena;
-        let calls = test_case_calls(root);
+        let calls = test_classes.calls(root);
         if calls.is_empty() {
             return false;
         }
@@ -116,7 +129,7 @@ mod tests {
     #[test]
     fn replaces_the_class_attribute_assertions() {
         assert_rule(
-            &PropertyExistsWithoutAssert,
+            &PropertyExistsWithoutAssert::default(),
             r"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -143,7 +156,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn replaces_a_constraint_factory_standing_as_a_statement() {
         assert_rule(
-            &PropertyExistsWithoutAssert,
+            &PropertyExistsWithoutAssert::default(),
             r"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -173,7 +186,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
         $this->assertThat($value, $this->classHasAttribute('property'));
     }
 }";
-        assert_rule(&PropertyExistsWithoutAssert, source, source);
+        assert_rule(&PropertyExistsWithoutAssert::default(), source, source);
     }
 
     #[test]
@@ -186,6 +199,6 @@ class SomeTest extends \PHPUnit\Framework\TestCase
         $this->assertObjectHasAttribute('property', $someObject);
     }
 }";
-        assert_rule(&PropertyExistsWithoutAssert, source, source);
+        assert_rule(&PropertyExistsWithoutAssert::default(), source, source);
     }
 }

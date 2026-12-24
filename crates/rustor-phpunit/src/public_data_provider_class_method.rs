@@ -7,12 +7,13 @@ use php_parser::ast::{Node, StmtClass, StmtClassMethod};
 use php_parser::visitor::classresolver::Registry;
 use php_parser::visitor::nsresolver::attributes_resolved_name;
 
+use rustor_base::classresolver::Registry as ProjectRegistry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::{methods, rewrite_modifiers};
 use rustor_base::rule::internal::classscope::has_final_modifier;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::phpunit::{DataProviderCollector, data_provider_methods, extends_test_case};
+use rustor_base::rule::internal::phpunit::{DataProviderCollector, TestClasses, data_provider_methods};
 
 /// Rewrites `protected function provideData()`, named by a test of the same
 /// class through `@dataProvider` or `#[DataProvider]`, to `public function
@@ -24,6 +25,7 @@ use rustor_base::rule::internal::phpunit::{DataProviderCollector, data_provider_
 #[derive(Default)]
 pub struct PublicDataProviderClassMethod {
     providers: Option<Arc<DataProviderCollector>>,
+    class_registry: Option<Arc<ProjectRegistry>>,
 }
 
 impl PublicDataProviderClassMethod {
@@ -35,7 +37,14 @@ impl PublicDataProviderClassMethod {
     pub fn with_providers(providers: Arc<DataProviderCollector>) -> Self {
         PublicDataProviderClassMethod {
             providers: Some(providers),
+            class_registry: None,
         }
+    }
+
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<ProjectRegistry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 }
 
@@ -45,6 +54,7 @@ impl Rule for PublicDataProviderClassMethod {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut picked = HashSet::new();
         {
             let mut registry = Registry::new();
@@ -53,7 +63,7 @@ impl Rule for PublicDataProviderClassMethod {
                 let Node::StmtClass(class) = node else {
                     return true;
                 };
-                for method in self.provider_methods(class) {
+                for method in self.provider_methods(class, &test_classes) {
                     if !is_public(method) && no_subclass_declares(class, method, &registry) {
                         picked.insert(method as *const StmtClassMethod<'_> as usize);
                     }
@@ -83,8 +93,12 @@ impl Rule for PublicDataProviderClassMethod {
 impl PublicDataProviderClassMethod {
     /// The class's methods that its own tests, in a test case, or the tests of
     /// its ancestors name as data providers.
-    fn provider_methods<'t, 'a>(&self, class: &'t StmtClass<'a>) -> std::vec::Vec<&'t StmtClassMethod<'a>> {
-        let mut provider_methods = if extends_test_case(class) {
+    fn provider_methods<'t, 'a>(
+        &self,
+        class: &'t StmtClass<'a>,
+        test_classes: &TestClasses,
+    ) -> std::vec::Vec<&'t StmtClassMethod<'a>> {
+        let mut provider_methods = if test_classes.is_test_case(class) {
             data_provider_methods(class)
         } else {
             std::vec::Vec::new()

@@ -1,15 +1,29 @@
 //! Aligns the `@var` docblock of a test property already typed Stub: a
 //! `MockObject` in the tag becomes `Stub` (PHPUnit 12).
 
+use std::sync::Arc;
+
 use php_parser::ast::Node;
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{count_tags, doc_comment, property_leading_token_mut, update};
-use rustor_base::rule::internal::phpunit::{STUB_CLASS, each_test_case_mut};
+use rustor_base::rule::internal::phpunit::{STUB_CLASS, TestClasses};
 
 /// Replaces MockObject with Stub in the `@var` tag of Stub-typed properties.
-pub struct MockObjectVarToStub;
+#[derive(Default)]
+pub struct MockObjectVarToStub {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl MockObjectVarToStub {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for MockObjectVarToStub {
     fn name(&self) -> &'static str {
@@ -21,8 +35,9 @@ impl Rule for MockObjectVarToStub {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut changed = false;
-        each_test_case_mut(root, &mut |class_node| {
+        test_classes.each_mut(root, &mut |class_node| {
             let Node::StmtClass(class) = class_node else {
                 return;
             };
@@ -162,13 +177,13 @@ mod tests {
     use rustor_base::testing::assert_rule;
 
     fn assert_unchanged(source: &str) {
-        assert_rule(&MockObjectVarToStub, source, source);
+        assert_rule(&MockObjectVarToStub::default(), source, source);
     }
 
     #[test]
     fn replaces_mock_object_in_a_union_var() {
         assert_rule(
-            &MockObjectVarToStub,
+            &MockObjectVarToStub::default(),
             r#"<?php
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -197,7 +212,7 @@ final class UnionTypeTest extends TestCase
     #[test]
     fn replaces_mock_object_in_an_intersection_var() {
         assert_rule(
-            &MockObjectVarToStub,
+            &MockObjectVarToStub::default(),
             r#"<?php
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
