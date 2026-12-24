@@ -392,7 +392,11 @@ fn config_rules(
         }
     }
     // a rule of Rector's own tests is in no rule list
-    configured.extend(rule_names.iter().filter_map(|name| fixture::rule(name)));
+    configured.extend(
+        rule_names
+            .iter()
+            .filter_map(|name| fixture::rule(name, &|| data.signatures())),
+    );
     // after the plain rules, as Rector registers them
     rule_names.extend(configured.iter().map(|rule| rule.name().to_string()));
     let configured_names: Vec<&'static str> = configured.iter().map(|rule| rule.name()).collect();
