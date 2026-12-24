@@ -57,6 +57,27 @@ def find_fixtures(repository):
                     yield fixture, test.parent / config[1], composer_json, test.parent, autoloaded, required
 
 
+def classmap(repository):
+    """Composer's autoload_classmap.php of the classes the repository autoloads by class map, like its stubs."""
+    composer = json.loads((repository / "composer.json").read_text()) if (repository / "composer.json").is_file() else {}
+    entries = []
+    for section in ("autoload", "autoload-dev"):
+        for path in composer.get(section, {}).get("classmap", []):
+            path = repository / path
+            for file in sorted(path.rglob("*.php")) if path.is_dir() else [path] if path.is_file() else []:
+                code = file.read_text(errors="replace")
+                namespace = re.search(r"^namespace\s+([\w\\]+)", code, re.M)
+                for class_like in CLASS_LIKE.finditer(code):
+                    name = class_like[0].split()[-1]
+                    name = f"{namespace[1]}\\{name}" if namespace is not None else name
+                    entries.append(f"    '{name.replace(chr(92), chr(92) * 2)}' => '{file}',\n")
+    return "<?php\n\nreturn array(\n" + "".join(entries) + ");\n"
+
+
+# the class map of each repository, by its path
+CLASSMAPS = {}
+
+
 def is_autoloaded(file, autoloaded):
     """Whether Rector's test sees the Source file: a class-like loads by its name, functions only from Composer's files."""
     return CLASS_LIKE.search(file.read_text(errors="replace")) is not None or file.resolve() in autoloaded
@@ -152,6 +173,9 @@ def compare(binary, fixture, config, composer_json, test_directory, autoloaded, 
         installed = project / "vendor/composer/installed.json"
         installed.parent.mkdir(parents=True)
         installed.write_text(installed_json(config, composer_json, required))
+        repository = next(repository for repository in CLASSMAPS if fixture.is_relative_to(repository))
+        (installed.parent / "autoload_classmap.php").write_text(CLASSMAPS[repository])
+        (installed.parent / "autoload_psr4.php").write_text("<?php\n\nreturn array(\n);\n")
         if (test_directory / "Source").is_dir():
             shutil.copytree(
                 test_directory / "Source",
@@ -199,6 +223,7 @@ def main():
     jobs = {}
     for repository in arguments.repositories:
         repository = repository.resolve()
+        CLASSMAPS[repository] = classmap(repository)
         for fixture, config, composer_json, directory, autoloaded, required in find_fixtures(repository):
             job = (fixture, config, composer_json, directory, autoloaded, required)
             jobs[f"{repository.name}/{fixture.relative_to(repository)}"] = job
