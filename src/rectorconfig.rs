@@ -594,7 +594,10 @@ impl Selection {
                 }
             }
             // read by rectorconfigured.rs
-            "withConfiguredRule" | "ruleWithConfiguration" | "withComposerBasedRule" => {}
+            "withConfiguredRule"
+            | "ruleWithConfiguration"
+            | "withComposerBasedRule"
+            | "ruleWithConfigurationComposerVersionBound" => {}
             // read by rectorphp.rs, here only the warning
             "withTypeGuardedClasses" | "typeGuardedClasses" => {
                 let parameter = if call.name == "typeGuardedClasses" {
@@ -1391,6 +1394,31 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
                 .as_ref()
                 .is_some_and(|(package, _)| package == "doctrine/dbal")
         }));
+    }
+
+    #[test]
+    fn takes_a_composer_version_bound_rule_without_a_warning() {
+        let config = Project::new(
+            "composer-version-bound",
+            &[
+                (
+                    "rector.php",
+                    r"<?php return static function (\Rector\Config\RectorConfig $rectorConfig): void {
+                        $rectorConfig->ruleWithConfigurationComposerVersionBound(
+                            \Rector\Renaming\Rector\Name\RenameClassRector::class, ['A' => 'B'], 'doctrine/dbal', '>=3.0'
+                        );
+                    };",
+                ),
+                (
+                    "vendor/composer/installed.json",
+                    r#"{"packages": [{"name": "doctrine/dbal", "version_normalized": "3.6.0.0"}]}"#,
+                ),
+            ],
+        )
+        .read()
+        .expect("reads");
+        assert_eq!(config.configured.len(), 1);
+        assert!(config.warnings.is_empty(), "{:?}", config.warnings);
     }
 
     #[test]
