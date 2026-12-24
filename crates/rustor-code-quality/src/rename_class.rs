@@ -20,6 +20,7 @@ use php_parser::visitor::nsresolver::{attributes_resolved_name, resolve_names, r
 use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::docclass::ClassHierarchy;
 use rustor_base::rule::internal::nodeutil;
 use rustor_base::rule::internal::nodewalk;
 
@@ -160,7 +161,7 @@ impl RenameClass {
             .is_some_and(|signatures| signatures.declares_class_constant(new_class, const_name))
     }
 
-    /// Whether the name is a scanned class or interface, or a core class.
+    /// Whether the name is a scanned or vendor class or interface, or a core class.
     fn is_declared(&self, class_name: &str) -> bool {
         if is_core_class(class_name) {
             return true;
@@ -168,6 +169,10 @@ impl RenameClass {
         self.class_registry
             .as_ref()
             .is_some_and(|registry| registry.is_unique(class_name) || registry.is_interface(class_name))
+            || self
+                .signatures
+                .as_ref()
+                .is_some_and(|signatures| ClassHierarchy::is_unique(signatures.as_ref(), class_name))
     }
 
     fn is_final(&self, class_name: &str) -> bool {
@@ -928,6 +933,19 @@ OldClass();
 echo OldClass;
 "#
         );
+    }
+
+    #[test]
+    fn declines_a_constant_fetch_of_a_vendor_class_the_new_class_lacks() {
+        let configuration = r#"{"Symfony\\Component\\Validator\\Constraint": "Nette\\ComponentModel\\IComponent"}"#;
+        let source = r#"<?php
+namespace Fixture;
+
+use Symfony\Component\Validator\Constraint;
+
+echo Constraint::DEFAULT_GROUP;
+"#;
+        assert_eq!(apply(configuration, source, ""), source);
     }
 
     #[test]
