@@ -74,13 +74,9 @@ rector-phpunit/rules-tests/PHPUnit60/Rector/ClassMethod/AddDoesNotPerformAsserti
 rector-phpunit/rules-tests/PHPUnit60/Rector/ClassMethod/AddDoesNotPerformAssertionToNonAssertingTestRector/Fixture/trait_set_up_overridden_in_class.php.inc
 rector-phpunit/rules-tests/PHPUnit60/Rector/MethodCall/GetMockBuilderGetMockToCreateMockRector/Fixture/skip_unknown_class.php.inc
 rector-phpunit/rules-tests/PHPUnit90/Rector/Class_/TestListenerToHooksRector/Fixture/before_list_hook.php.inc
-rector-phpunit/tests/AnnotationsToAttributes/Fixture/data_provider_attribute_remove_bracket.php.inc
-rector-phpunit/tests/AnnotationsToAttributes/Fixture/inline_docblock_tag.php.inc
 rector-phpunit/tests/AnnotationsToAttributes/Fixture/pre_post_condition.php.inc
-rector-phpunit/tests/AnnotationsToAttributes/Fixture/requires_fixture.php.inc
 rector-phpunit/tests/AnnotationsToAttributes/Fixture/small_fixture.php.inc
 rector-phpunit/tests/ComposerBased/Fixture/backup_static_properties.php.inc
-rector-phpunit/tests/ComposerBased/Fixture/remove_override_final_construct.php.inc
 rector-phpunit/tests/ComposerBased/Fixture/version_bound_method_renames.php.inc
 rector-phpunit/tests/Issues/AnnotationParsing/Fixture/some_test.php.inc
 rector-phpunit/tests/Issues/PHPUnit10DataProvider/Fixture/some_test.php.inc
