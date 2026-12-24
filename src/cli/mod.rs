@@ -165,6 +165,7 @@ fn run_sets(
         Some(config) => (config.php_version, config.php_version_source),
         None => php_version_root(paths)
             .and_then(|root| composer::min_php_version_with_source(&root))
+            .or_else(|| rector_php_version(paths))
             .map_or((None, None), |(version, source)| (Some(version), Some(source))),
     };
     match php_version {
@@ -172,7 +173,9 @@ fn run_sets(
             "php version: {version} - from {}",
             php_version_source.unwrap_or("require.php in composer.json")
         ),
-        None => eprintln!("php version: unrestricted - no require.php or config.platform.php in composer.json"),
+        None => eprintln!(
+            "php version: unrestricted - no require.php or config.platform.php in composer.json, no withPhpSets() version in rector.php"
+        ),
     }
     let decided_imports = match (import_flag, config) {
         (None, Some(config)) if config.import_names == Some(true) => Some(ImportNames::Partially {
@@ -552,6 +555,12 @@ fn coverage_report(counts: &Counts, show_property: bool, show_constant: bool) ->
         report += &position("constant", &counts.constant);
     }
     report
+}
+
+/// The version `withPhpSets()` of the project's rector.php names, for sets run without its rules.
+fn rector_php_version(paths: &[PathBuf]) -> Option<(Version, &'static str)> {
+    let config = rectorconfig::read(paths).ok()?;
+    Some((config.php_version?, config.php_version_source?))
 }
 
 /// The working directory when it holds a composer.json, as in Rector, else the project root of the first path.
