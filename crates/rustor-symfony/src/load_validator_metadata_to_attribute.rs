@@ -675,6 +675,41 @@ final class SomeClass
     }
 
     #[test]
+    fn reads_symfony_constraints_from_the_vendor_stubs() {
+        assert_rule(
+            &rule(8, 3),
+            r#"<?php
+namespace App;
+
+use Symfony\Component\Validator\Constraints as Assert;
+use Symfony\Component\Validator\Mapping\ClassMetadata;
+
+final class SomeClass
+{
+    private $email;
+
+    public static function loadValidatorMetadata(ClassMetadata $metadata): void
+    {
+        $metadata->addPropertyConstraint('email', new Assert\Email(['message' => 'Invalid']));
+    }
+}
+"#,
+            r#"<?php
+namespace App;
+
+use Symfony\Component\Validator\Constraints as Assert;
+use Symfony\Component\Validator\Mapping\ClassMetadata;
+
+final class SomeClass
+{
+    #[\Symfony\Component\Validator\Constraints\Email(message: 'Invalid')]
+    private $email;
+}
+"#,
+        );
+    }
+
+    #[test]
     fn moves_getter_and_class_constraints_the_options_array_becoming_named_arguments() {
         assert_rule(
             &rule(8, 3),

@@ -4779,3 +4779,392 @@ namespace Nette\Application\UI {
     }
     interface_exists(\Nette\Application\UI\IStatePersistent::class);
 }
+namespace Symfony\Component\Validator {
+    use Symfony\Component\Validator\Exception\ConstraintDefinitionException;
+    use Symfony\Component\Validator\Exception\InvalidArgumentException;
+    use Symfony\Component\Validator\Exception\InvalidOptionsException;
+    use Symfony\Component\Validator\Exception\MissingOptionsException;
+    /**
+     * Contains the properties of a constraint definition.
+     *
+     * A constraint can be defined on a class, a property or a getter method.
+     * The Constraint class encapsulates all the configuration required for
+     * validating this class, property or getter result successfully.
+     *
+     * Constraint instances are immutable and serializable.
+     *
+     * @author Bernhard Schussek <bschussek@gmail.com>
+     */
+    abstract class Constraint
+    {
+        /**
+         * The name of the group given to all constraints with no explicit group.
+         */
+        public const DEFAULT_GROUP = 'Default';
+        /**
+         * Marks a constraint that can be put onto classes.
+         */
+        public const CLASS_CONSTRAINT = 'class';
+        /**
+         * Marks a constraint that can be put onto properties.
+         */
+        public const PROPERTY_CONSTRAINT = 'property';
+        /**
+         * Maps error codes to the names of their constants.
+         *
+         * @var array<string, string>
+         */
+        protected const ERROR_NAMES = [];
+        /**
+         * @deprecated since Symfony 6.1, use protected const ERROR_NAMES instead
+         */
+        protected static $errorNames = [];
+        /**
+         * Domain-specific data attached to a constraint.
+         *
+         * @var mixed
+         */
+        public $payload;
+        /**
+         * The groups that the constraint belongs to.
+         *
+         * @var string[]
+         */
+        public $groups;
+        /**
+         * Returns the name of the given error code.
+         *
+         * @throws InvalidArgumentException If the error code does not exist
+         */
+        public static function getErrorName(string $errorCode): string
+        {
+        }
+        /**
+         * Initializes the constraint with options.
+         *
+         * You should pass an associative array. The keys should be the names of
+         * existing properties in this class. The values should be the value for these
+         * properties.
+         *
+         * Alternatively you can override the method getDefaultOption() to return the
+         * name of an existing property. If no associative array is passed, this
+         * property is set instead.
+         *
+         * You can force that certain options are set by overriding
+         * getRequiredOptions() to return the names of these options. If any
+         * option is not set here, an exception is thrown.
+         *
+         * @param mixed    $options The options (as associative array)
+         *                          or the value for the default
+         *                          option (any other type)
+         * @param string[] $groups  An array of validation groups
+         * @param mixed    $payload Domain-specific data attached to a constraint
+         *
+         * @throws InvalidOptionsException       When you pass the names of non-existing
+         *                                       options
+         * @throws MissingOptionsException       When you don't pass any of the options
+         *                                       returned by getRequiredOptions()
+         * @throws ConstraintDefinitionException When you don't pass an associative
+         *                                       array, but getDefaultOption() returns
+         *                                       null
+         */
+        public function __construct(mixed $options = null, ?array $groups = null, mixed $payload = null)
+        {
+        }
+        protected function normalizeOptions(mixed $options): array
+        {
+        }
+        /**
+         * Sets the value of a lazily initialized option.
+         *
+         * Corresponding properties are added to the object on first access. Hence
+         * this method will be called at most once per constraint instance and
+         * option name.
+         *
+         * @return void
+         *
+         * @throws InvalidOptionsException If an invalid option name is given
+         */
+        public function __set(string $option, mixed $value)
+        {
+        }
+        /**
+         * Returns the value of a lazily initialized option.
+         *
+         * Corresponding properties are added to the object on first access. Hence
+         * this method will be called at most once per constraint instance and
+         * option name.
+         *
+         * @throws InvalidOptionsException If an invalid option name is given
+         */
+        public function __get(string $option): mixed
+        {
+        }
+        public function __isset(string $option): bool
+        {
+        }
+        /**
+         * Adds the given group if this constraint is in the Default group.
+         *
+         * @return void
+         */
+        public function addImplicitGroupName(string $group)
+        {
+        }
+        /**
+         * Returns the name of the default option.
+         *
+         * Override this method to define a default option.
+         *
+         * @return string|null
+         *
+         * @see __construct()
+         */
+        public function getDefaultOption()
+        {
+        }
+        /**
+         * Returns the name of the required options.
+         *
+         * Override this method if you want to define required options.
+         *
+         * @return string[]
+         *
+         * @see __construct()
+         */
+        public function getRequiredOptions()
+        {
+        }
+        /**
+         * Returns the name of the class that validates this constraint.
+         *
+         * By default, this is the fully qualified name of the constraint class
+         * suffixed with "Validator". You can override this method to change that
+         * behavior.
+         *
+         * @return string
+         */
+        public function validatedBy()
+        {
+        }
+        /**
+         * Returns whether the constraint can be put onto classes, properties or
+         * both.
+         *
+         * This method should return one or more of the constants
+         * Constraint::CLASS_CONSTRAINT and Constraint::PROPERTY_CONSTRAINT.
+         *
+         * @return string|string[] One or more constant values
+         */
+        public function getTargets()
+        {
+        }
+        /**
+         * Optimizes the serialized value to minimize storage space.
+         *
+         * @internal
+         */
+        public function __sleep(): array
+        {
+        }
+    }
+}
+namespace Symfony\Component\Validator\Constraints {
+    use Symfony\Component\Validator\Constraint;
+    /**
+     * @Annotation
+     * @Target({"CLASS", "PROPERTY", "METHOD", "ANNOTATION"})
+     *
+     * @author Bernhard Schussek <bschussek@gmail.com>
+     */
+    #[\Attribute(\Attribute::TARGET_CLASS | \Attribute::TARGET_PROPERTY | \Attribute::TARGET_METHOD | \Attribute::IS_REPEATABLE)]
+    class Callback extends \Symfony\Component\Validator\Constraint
+    {
+        /**
+         * @var string|callable
+         */
+        public $callback;
+        public function __construct(array|string|callable|null $callback = null, ?array $groups = null, mixed $payload = null, array $options = [])
+        {
+        }
+        public function getDefaultOption(): ?string
+        {
+        }
+        public function getTargets(): string|array
+        {
+        }
+    }
+}
+namespace Symfony\Component\Validator\Constraints {
+    use Symfony\Component\Validator\Constraint;
+    /**
+     * Metadata for the CardSchemeValidator.
+     *
+     * @Annotation
+     * @Target({"PROPERTY", "METHOD", "ANNOTATION"})
+     *
+     * @author Tim Nagel <t.nagel@infinite.net.au>
+     * @author Bernhard Schussek <bschussek@gmail.com>
+     */
+    #[\Attribute(\Attribute::TARGET_PROPERTY | \Attribute::TARGET_METHOD | \Attribute::IS_REPEATABLE)]
+    class CardScheme extends \Symfony\Component\Validator\Constraint
+    {
+        public const AMEX = 'AMEX';
+        public const CHINA_UNIONPAY = 'CHINA_UNIONPAY';
+        public const DINERS = 'DINERS';
+        public const DISCOVER = 'DISCOVER';
+        public const INSTAPAYMENT = 'INSTAPAYMENT';
+        public const JCB = 'JCB';
+        public const LASER = 'LASER';
+        public const MAESTRO = 'MAESTRO';
+        public const MASTERCARD = 'MASTERCARD';
+        public const MIR = 'MIR';
+        public const UATP = 'UATP';
+        public const VISA = 'VISA';
+        public const NOT_NUMERIC_ERROR = 'a2ad9231-e827-485f-8a1e-ef4d9a6d5c2e';
+        public const INVALID_FORMAT_ERROR = 'a8faedbf-1c2f-4695-8d22-55783be8efed';
+        protected const ERROR_NAMES = [self::NOT_NUMERIC_ERROR => 'NOT_NUMERIC_ERROR', self::INVALID_FORMAT_ERROR => 'INVALID_FORMAT_ERROR'];
+        /**
+         * @deprecated since Symfony 6.1, use const ERROR_NAMES instead
+         */
+        protected static $errorNames = self::ERROR_NAMES;
+        public $message = 'Unsupported card type or invalid card number.';
+        public $schemes;
+        public function __construct(array|string|null $schemes, ?string $message = null, ?array $groups = null, mixed $payload = null, array $options = [])
+        {
+        }
+        public function getDefaultOption(): ?string
+        {
+        }
+        public function getRequiredOptions(): array
+        {
+        }
+    }
+}
+namespace Symfony\Component\Validator\Constraints {
+    use Symfony\Component\Validator\Constraint;
+    /**
+     * @Annotation
+     * @Target({"PROPERTY", "METHOD", "ANNOTATION"})
+     *
+     * @author Bernhard Schussek <bschussek@gmail.com>
+     */
+    #[\Attribute(\Attribute::TARGET_PROPERTY | \Attribute::TARGET_METHOD | \Attribute::IS_REPEATABLE)]
+    class Choice extends \Symfony\Component\Validator\Constraint
+    {
+        public const NO_SUCH_CHOICE_ERROR = '8e179f1b-97aa-4560-a02f-2a8b42e49df7';
+        public const TOO_FEW_ERROR = '11edd7eb-5872-4b6e-9f12-89923999fd0e';
+        public const TOO_MANY_ERROR = '9bd98e49-211c-433f-8630-fd1c2d0f08c3';
+        protected const ERROR_NAMES = [self::NO_SUCH_CHOICE_ERROR => 'NO_SUCH_CHOICE_ERROR', self::TOO_FEW_ERROR => 'TOO_FEW_ERROR', self::TOO_MANY_ERROR => 'TOO_MANY_ERROR'];
+        /**
+         * @deprecated since Symfony 6.1, use const ERROR_NAMES instead
+         */
+        protected static $errorNames = self::ERROR_NAMES;
+        public $choices;
+        /** @var callable|string|null */
+        public $callback;
+        public $multiple = false;
+        public $strict = true;
+        public $min;
+        public $max;
+        public $message = 'The value you selected is not a valid choice.';
+        public $multipleMessage = 'One or more of the given values is invalid.';
+        public $minMessage = 'You must select at least {{ limit }} choice.|You must select at least {{ limit }} choices.';
+        public $maxMessage = 'You must select at most {{ limit }} choice.|You must select at most {{ limit }} choices.';
+        public bool $match = true;
+        public function getDefaultOption(): ?string
+        {
+        }
+        public function __construct(string|array $options = [], ?array $choices = null, callable|string|null $callback = null, ?bool $multiple = null, ?bool $strict = null, ?int $min = null, ?int $max = null, ?string $message = null, ?string $multipleMessage = null, ?string $minMessage = null, ?string $maxMessage = null, ?array $groups = null, mixed $payload = null, ?bool $match = null)
+        {
+        }
+    }
+}
+namespace Symfony\Component\Validator\Constraints {
+    use Egulias\EmailValidator\EmailValidator as StrictEmailValidator;
+    use Symfony\Component\Validator\Constraint;
+    use Symfony\Component\Validator\Exception\InvalidArgumentException;
+    use Symfony\Component\Validator\Exception\LogicException;
+    /**
+     * @Annotation
+     * @Target({"PROPERTY", "METHOD", "ANNOTATION"})
+     *
+     * @author Bernhard Schussek <bschussek@gmail.com>
+     */
+    #[\Attribute(\Attribute::TARGET_PROPERTY | \Attribute::TARGET_METHOD | \Attribute::IS_REPEATABLE)]
+    class Email extends \Symfony\Component\Validator\Constraint
+    {
+        public const VALIDATION_MODE_HTML5_ALLOW_NO_TLD = 'html5-allow-no-tld';
+        public const VALIDATION_MODE_HTML5 = 'html5';
+        public const VALIDATION_MODE_STRICT = 'strict';
+        /**
+         * @deprecated since Symfony 6.2, use VALIDATION_MODE_HTML5 instead
+         */
+        public const VALIDATION_MODE_LOOSE = 'loose';
+        public const INVALID_FORMAT_ERROR = 'bd79c0ab-ddba-46cc-a703-a7a4b08de310';
+        public const VALIDATION_MODES = [self::VALIDATION_MODE_HTML5_ALLOW_NO_TLD, self::VALIDATION_MODE_HTML5, self::VALIDATION_MODE_STRICT, self::VALIDATION_MODE_LOOSE];
+        protected const ERROR_NAMES = [self::INVALID_FORMAT_ERROR => 'INVALID_FORMAT_ERROR'];
+        /**
+         * @deprecated since Symfony 6.1, use const ERROR_NAMES instead
+         */
+        protected static $errorNames = self::ERROR_NAMES;
+        public $message = 'This value is not a valid email address.';
+        public $mode;
+        /** @var callable|null */
+        public $normalizer;
+        public function __construct(?array $options = null, ?string $message = null, ?string $mode = null, ?callable $normalizer = null, ?array $groups = null, mixed $payload = null)
+        {
+        }
+    }
+}
+namespace Symfony\Component\Validator\Constraints {
+    use Symfony\Component\Validator\Constraint;
+    /**
+     * @Annotation
+     * @Target({"PROPERTY", "METHOD", "ANNOTATION"})
+     *
+     * @author Bernhard Schussek <bschussek@gmail.com>
+     */
+    #[\Attribute(\Attribute::TARGET_PROPERTY | \Attribute::TARGET_METHOD | \Attribute::IS_REPEATABLE)]
+    class IsTrue extends \Symfony\Component\Validator\Constraint
+    {
+        public const NOT_TRUE_ERROR = '2beabf1c-54c0-4882-a928-05249b26e23b';
+        protected const ERROR_NAMES = [self::NOT_TRUE_ERROR => 'NOT_TRUE_ERROR'];
+        /**
+         * @deprecated since Symfony 6.1, use const ERROR_NAMES instead
+         */
+        protected static $errorNames = self::ERROR_NAMES;
+        public $message = 'This value should be true.';
+        public function __construct(?array $options = null, ?string $message = null, ?array $groups = null, mixed $payload = null)
+        {
+        }
+    }
+}
+namespace Symfony\Component\Validator\Constraints {
+    use Symfony\Component\Validator\Constraint;
+    use Symfony\Component\Validator\Exception\InvalidArgumentException;
+    /**
+     * @Annotation
+     * @Target({"PROPERTY", "METHOD", "ANNOTATION"})
+     *
+     * @author Bernhard Schussek <bschussek@gmail.com>
+     * @author Kévin Dunglas <dunglas@gmail.com>
+     */
+    #[\Attribute(\Attribute::TARGET_PROPERTY | \Attribute::TARGET_METHOD | \Attribute::IS_REPEATABLE)]
+    class NotBlank extends \Symfony\Component\Validator\Constraint
+    {
+        public const IS_BLANK_ERROR = 'c1051bb4-d103-4f74-8988-acbcafc7fdc3';
+        protected const ERROR_NAMES = [self::IS_BLANK_ERROR => 'IS_BLANK_ERROR'];
+        /**
+         * @deprecated since Symfony 6.1, use const ERROR_NAMES instead
+         */
+        protected static $errorNames = self::ERROR_NAMES;
+        public $message = 'This value should not be blank.';
+        public $allowNull = false;
+        /** @var callable|null */
+        public $normalizer;
+        public function __construct(?array $options = null, ?string $message = null, ?bool $allowNull = null, ?callable $normalizer = null, ?array $groups = null, mixed $payload = null)
+        {
+        }
+    }
+}
