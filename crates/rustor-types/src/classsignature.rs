@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use php_parser::ast::{ExprFunctionCall, Node, StmtClass, StmtClassMethod, StmtFunction, StmtInterface};
+use php_parser::ast::{ExprFunctionCall, Node, StmtClass, StmtClassMethod, StmtFunction, StmtInterface, StmtTrait};
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use crate::docclass::{ClassHierarchy, Imports};
@@ -212,6 +212,8 @@ pub struct ClassConstant {
     pub value_source: String,
     /// Set when the constant is typed `int` or holds an int literal.
     pub is_int: bool,
+    /// The native type, else the type of the literal value, e.g. `int` of `0`; empty when it cannot be told.
+    pub type_name: String,
 }
 
 /// What a global or namespaced constant holds.
@@ -238,6 +240,8 @@ pub struct Collector {
     /// trait name -> the declared type of each property, keyed as [`Class::properties`]; None for a trait declared
     /// twice, using another trait or declaring a property with hooks
     trait_property_types: HashMap<String, Option<HashMap<String, Type>>>,
+    /// trait name -> the constants it declares; None for a trait declared twice or using another trait
+    trait_constants: HashMap<String, Option<HashSet<String>>>,
     /// The namespaced constants declared with `const`, normalized
     namespaced_constants: HashSet<String>,
     /// constant name as declared -> the scalar `const` gives it, None when declared twice with
@@ -333,6 +337,16 @@ impl Collector {
                 }
             }
         }
+        for (name, constants) in other.trait_constants {
+            match self.trait_constants.entry(name) {
+                Entry::Occupied(mut declared) => {
+                    declared.insert(None);
+                }
+                Entry::Vacant(slot) => {
+                    slot.insert(constants);
+                }
+            }
+        }
         self.namespaced_constants.extend(other.namespaced_constants);
         self.unset_properties.extend(other.unset_properties);
         for (name, scalar) in other.constant_scalars {
@@ -378,6 +392,7 @@ impl Collector {
                             .insert(normalize(name), trait_touched_properties(declaration));
                         self.record_trait_methods(normalize(name), declaration, &imports);
                         self.record_trait_property_types(normalize(name), declaration);
+                        self.record_trait_constants(normalize(name), declaration);
                     }
                 }
                 _ => {}
@@ -2559,6 +2574,7 @@ fn record_class_constants(declared: &mut Class, list: &php_parser::ast::StmtClas
         .unwrap_or(class_fqn)
         .rsplit_once('\\')
         .map_or("", |(namespace, _)| namespace);
+    let declared_type = list.r#type.as_ref().map(|declared| type_of(Some(declared)).source);
     let typed_int = type_of(list.r#type.as_ref()).text.eq_ignore_ascii_case("int");
     let mut visibility = "public".to_string();
     for modifier in list.modifiers.iter().flatten() {
@@ -2584,12 +2600,37 @@ fn record_class_constants(declared: &mut Class, list: &php_parser::ast::StmtClas
                     .expr
                     .as_ref()
                     .is_some_and(|expr| literal_of(expr).kind == LiteralKind::Int),
+            type_name: declared_type
+                .clone()
+                .unwrap_or_else(|| value_type(constant.expr.as_ref()).to_string()),
             ..ClassConstant::default()
         };
         if let Some(Node::ExprArray(array)) = &constant.expr {
             record_items(&mut recorded, array, namespace);
         }
         declared.class_constants.insert(name.to_string(), recorded);
+    }
+}
+
+/// The type of a constant's literal value, empty for any other value.
+fn value_type(value: Option<&Node<'_>>) -> &'static str {
+    match value {
+        Some(Node::ScalarString(_) | Node::ExprBinaryConcat(_)) => "string",
+        Some(Node::ScalarLnumber(_)) => "int",
+        Some(Node::ScalarDnumber(_)) => "float",
+        Some(Node::ExprArray(_)) => "array",
+        Some(Node::ExprUnaryMinus(minus)) => match minus.expr.as_ref() {
+            Some(Node::ScalarLnumber(_)) => "int",
+            Some(Node::ScalarDnumber(_)) => "float",
+            _ => "",
+        },
+        Some(Node::ExprClassConstFetch(fetch))
+            if identifier_name(fetch.r#const.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("class")) =>
+        {
+            "string"
+        }
+        Some(expr @ Node::ExprConstFetch(_)) if literal_of(expr).kind == LiteralKind::Bool => "bool",
+        _ => "",
     }
 }
 
@@ -2660,7 +2701,7 @@ fn portable_value(recorded: &mut ClassConstant, value: &Node<'_>, namespace: &st
 impl Collector {
     /// The constant an object of the class reads by the name: its own
     /// declaration, else the first one walking up its parents. None when a
-    /// class on the way is unknown, declared twice or uses a trait, or when
+    /// class on the way is unknown or declared twice, uses a trait that may declare it, or when
     /// nothing declares the constant.
     pub fn class_constant(&self, class_fqn: &str, constant_name: &str) -> Option<&ClassConstant> {
         let mut seen = HashSet::new();
@@ -2676,12 +2717,47 @@ impl Collector {
             if let Some(constant) = declaration.class_constants.get(constant_name) {
                 return Some(constant);
             }
-            if declaration.uses_traits {
+            if declaration.uses_traits && !self.traits_lack_constant(declaration, constant_name) {
                 return None;
             }
             name.clone_from(&declaration.parent);
         }
         None
+    }
+
+    /// Whether every trait the class uses is known and declares no constant by the name.
+    fn traits_lack_constant(&self, declaration: &Class, constant_name: &str) -> bool {
+        !declaration.traits.is_empty()
+            && declaration.traits.iter().all(|trait_name| {
+                self.trait_constants
+                    .get(trait_name)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|constants| !constants.contains(constant_name))
+            })
+    }
+
+    fn record_trait_constants(&mut self, trait_key: String, node: &StmtTrait<'_>) {
+        if let Some(existing) = self.trait_constants.get_mut(&trait_key) {
+            *existing = None;
+            return;
+        }
+        let mut constants = Some(HashSet::new());
+        for statement in node.stmts.iter().flatten() {
+            match statement {
+                Node::StmtTraitUse(_) => constants = None,
+                Node::StmtClassConstList(list) => {
+                    for constant in list.consts.iter().flatten() {
+                        if let (Some(names), Node::StmtConstant(constant)) = (constants.as_mut(), constant)
+                            && let Some(name) = identifier_name(constant.name.as_ref())
+                        {
+                            names.insert(name.to_string());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.trait_constants.insert(trait_key, constants);
     }
 
     /// The scalar a constant the collected files declare with `const` holds, by fully qualified name.
