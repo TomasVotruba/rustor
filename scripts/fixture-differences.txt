@@ -26,10 +26,6 @@ rector-src/rules-tests/DeadCode/Rector/If_/RemoveDeadIfBlockRector/Fixture/skip_
 rector-src/rules-tests/Php71/Rector/FuncCall/RemoveExtraParametersRector/Fixture/skip_phpstan_phar.php.inc
 rector-src/rules-tests/Php74/Rector/ArrayDimFetch/CurlyToSquareBracketArrayStringRector/Fixture/OnTrait.php.inc
 rector-src/rules-tests/Php74/Rector/ArrayDimFetch/CurlyToSquareBracketArrayStringRector/Fixture/fixture.php.inc
-rector-src/rules-tests/Php74/Rector/Closure/ClosureToArrowFunctionRector/Fixture/keep_multi_comments_with_variable_assign_on_return.php.inc
-rector-src/rules-tests/Php74/Rector/Closure/ClosureToArrowFunctionRector/Fixture/reference_to_inner_closure_unused.php.inc
-rector-src/rules-tests/Php74/Rector/Closure/ClosureToArrowFunctionRector/Fixture/referenced_but_not_used.php.inc
-rector-src/rules-tests/Php74/Rector/Closure/ClosureToArrowFunctionRector/Fixture/referenced_inner_class.php.inc
 rector-src/rules-tests/Php83/Rector/ClassConst/AddTypeToConstRector/FixtureMarkedAsFinal/normal_class_as_final.php.inc
 rector-src/rules-tests/Renaming/Rector/Cast/RenameCastRector/Fixture/fixture.php.inc
 rector-src/rules-tests/Renaming/Rector/Name/RenameClassRector/Fixture/skip_rename_target_interface_class_const_fetch_not_found.php.inc

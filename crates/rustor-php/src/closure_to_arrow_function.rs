@@ -1,6 +1,7 @@
 //! Rewrites a closure whose body is a single `return` of an expression into the arrow function PHP 7.4
 //! added, dropping the by-value `use` clause the arrow form captures automatically. Comments above the
-//! `return` move in front of the arrow function.
+//! `return` move in front of the arrow function. As the operand of an operator, an assignment or an arrow
+//! function it gets parentheses, as Rector prints it.
 
 use std::collections::HashSet;
 
@@ -64,13 +65,13 @@ impl Rule for ClosureToArrowFunction {
         }
         // an arrow function is not a constant expression, so a closure there has to stay a closure
         let constant_closures = constant_expression_closures(root);
+        let operands = operand_closures(root);
         let arena = context.arena;
         // the walk reaches an outer closure before its inner one, so repeat it until nothing changes
         let mut any_changed = false;
         let mut changed = true;
         while changed {
             changed = false;
-            let left_operands = left_operand_closures(root);
             nodewalk::replace(root, &mut |node| {
                 let Node::ExprClosure(closure) = node else {
                     return None;
@@ -81,8 +82,7 @@ impl Rule for ClosureToArrowFunction {
                 }
                 let arrow_function = as_arrow_function(arena, closure)?;
                 changed = true;
-                // an arrow function reaches as far right as it can, so one an operator follows keeps parentheses
-                if left_operands.contains(&closure_address) {
+                if operands.contains(&closure_address) {
                     return Some(precedence::wrap(arena, arrow_function));
                 }
                 Some(arrow_function)
@@ -97,61 +97,32 @@ fn address(closure: &ExprClosure<'_>) -> usize {
     std::ptr::from_ref(closure) as usize
 }
 
-/// Defines the read of the operand an operator follows: the left one of a binary operator, the checked one
-/// of `instanceof` and the condition of a ternary.
-macro_rules! left_operand {
-    (left: [$($binary:ident),*]) => {
-        fn left_operand<'t, 'a>(node: &'t Node<'a>) -> Option<&'t Node<'a>> {
-            match node {
-                $(Node::$binary(typed) => typed.left.as_ref(),)*
-                Node::ExprInstanceOf(instance_of) => instance_of.expr.as_ref(),
-                Node::ExprTernary(ternary) => ternary.cond.as_ref(),
-                _ => None,
-            }
-        }
-    };
-}
-
-left_operand!(
-    left: [
-        ExprBinaryBitwiseAnd,
-        ExprBinaryBitwiseOr,
-        ExprBinaryBitwiseXor,
-        ExprBinaryBooleanAnd,
-        ExprBinaryBooleanOr,
-        ExprBinaryCoalesce,
-        ExprBinaryConcat,
-        ExprBinaryDiv,
-        ExprBinaryEqual,
-        ExprBinaryGreater,
-        ExprBinaryGreaterOrEqual,
-        ExprBinaryIdentical,
-        ExprBinaryLogicalAnd,
-        ExprBinaryLogicalOr,
-        ExprBinaryLogicalXor,
-        ExprBinaryMinus,
-        ExprBinaryMod,
-        ExprBinaryMul,
-        ExprBinaryNotEqual,
-        ExprBinaryNotIdentical,
-        ExprBinaryPipe,
-        ExprBinaryPlus,
-        ExprBinaryPow,
-        ExprBinaryShiftLeft,
-        ExprBinaryShiftRight,
-        ExprBinarySmaller,
-        ExprBinarySmallerOrEqual,
-        ExprBinarySpaceship
-    ]
-);
-
-/// The closures standing left of an operator.
-fn left_operand_closures(root: &Node<'_>) -> HashSet<usize> {
+/// The closures standing as an operand of an operator, an assignment or an arrow function: the arrow
+/// function replacing one binds looser, so Rector's printer parenthesizes it there.
+fn operand_closures(root: &Node<'_>) -> HashSet<usize> {
     let mut closures = HashSet::new();
     nodewalk::inspect(root, &mut |node| {
-        if let Some(Node::ExprClosure(closure)) = left_operand(node) {
-            closures.insert(address(closure));
+        let level = precedence::level(node);
+        if level == precedence::PRIMARY || level == precedence::THROW {
+            return true;
         }
+        // between `?` and `:` nothing can reach into it
+        let delimited = match node {
+            Node::ExprTernary(ternary) => ternary.if_true.as_ref(),
+            _ => None,
+        };
+        let mut is_operator = true;
+        nodewalk::inspect(node, &mut |child| {
+            if std::mem::take(&mut is_operator) {
+                return true;
+            }
+            if let Node::ExprClosure(closure) = child
+                && !delimited.is_some_and(|delimited| std::ptr::eq(delimited, child))
+            {
+                closures.insert(address(closure));
+            }
+            false
+        });
         true
     });
     closures
@@ -464,7 +435,7 @@ mod tests {
     fn converts_a_one_line_closure() {
         check(
             "<?php $double = function ($item) { return $item * 2; };",
-            "<?php $double = fn($item) => $item * 2;",
+            "<?php $double = (fn($item) => $item * 2);",
         );
     }
 
@@ -472,7 +443,7 @@ mod tests {
     fn drops_a_by_value_use_clause() {
         check(
             "<?php $scale = function ($item) use ($rate) { return $item * $rate; };",
-            "<?php $scale = fn($item) => $item * $rate;",
+            "<?php $scale = (fn($item) => $item * $rate);",
         );
     }
 
@@ -480,7 +451,7 @@ mod tests {
     fn converts_a_closure_with_no_parameters() {
         check(
             "<?php $now = function () { return time(); };",
-            "<?php $now = fn() => time();",
+            "<?php $now = (fn() => time());",
         );
     }
 
@@ -488,7 +459,7 @@ mod tests {
     fn keeps_a_parameter_type_and_default() {
         check(
             "<?php $pad = function (string $text, int $width = 10) { return str_pad($text, $width); };",
-            "<?php $pad = fn(string $text, int $width = 10) => str_pad($text, $width);",
+            "<?php $pad = (fn(string $text, int $width = 10) => str_pad($text, $width));",
         );
     }
 
@@ -496,7 +467,7 @@ mod tests {
     fn keeps_a_return_type() {
         check(
             "<?php $double = function ($item): int { return $item * 2; };",
-            "<?php $double = fn($item): int => $item * 2;",
+            "<?php $double = (fn($item): int => $item * 2);",
         );
     }
 
@@ -504,7 +475,7 @@ mod tests {
     fn keeps_the_static_marker() {
         check(
             "<?php $double = static function ($item) { return $item * 2; };",
-            "<?php $double = static fn($item) => $item * 2;",
+            "<?php $double = (static fn($item) => $item * 2);",
         );
     }
 
@@ -512,7 +483,7 @@ mod tests {
     fn converts_a_closure_reading_this() {
         check(
             "<?php $rate = function ($item) { return $item * $this->rate; };",
-            "<?php $rate = fn($item) => $item * $this->rate;",
+            "<?php $rate = (fn($item) => $item * $this->rate);",
         );
     }
 
@@ -520,7 +491,7 @@ mod tests {
     fn converts_a_closure_reading_a_superglobal() {
         check(
             "<?php $host = function () { return $_SERVER['HTTP_HOST']; };",
-            "<?php $host = fn() => $_SERVER['HTTP_HOST'];",
+            "<?php $host = (fn() => $_SERVER['HTTP_HOST']);",
         );
     }
 
@@ -528,7 +499,7 @@ mod tests {
     fn converts_a_closure_written_over_several_lines() {
         check(
             "<?php $double = function ($item) {\n    return $item * 2;\n};",
-            "<?php $double = fn($item) => $item * 2;",
+            "<?php $double = (fn($item) => $item * 2);",
         );
     }
 
@@ -541,18 +512,18 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_multi_line_assigned_closure_without_parentheses() {
+    fn parenthesizes_a_multi_line_assigned_closure() {
         check(
             "<?php\nfunction run($b) {\n    $sum = function ($a) use ($b) {\n        return $a\n            + $b;\n    };\n}",
-            "<?php\nfunction run($b) {\n    $sum = fn($a) => $a\n        + $b;\n}",
+            "<?php\nfunction run($b) {\n    $sum = (fn($a) => $a\n        + $b);\n}",
         );
     }
 
     #[test]
-    fn keeps_an_assigned_closure_nested_in_a_call_without_parentheses() {
+    fn parenthesizes_an_assigned_closure_but_not_one_passed_as_an_argument() {
         check(
             "<?php $filter = function (array $items) { return array_filter($items, function ($item) { return $item > 1; }); };",
-            "<?php $filter = fn(array $items) => array_filter($items, fn($item) => $item > 1);",
+            "<?php $filter = (fn(array $items) => array_filter($items, fn($item) => $item > 1));",
         );
     }
 
@@ -562,6 +533,27 @@ mod tests {
             "<?php $one = (function () { return 1; })();",
             "<?php $one = (fn() => 1)();",
         );
+    }
+
+    #[test]
+    fn parenthesizes_a_closure_right_of_an_operator_or_inside_an_arrow_function() {
+        check(
+            "<?php $callback = $given ?? function () { return 1; };",
+            "<?php $callback = $given ?? (fn() => 1);",
+        );
+        check(
+            "<?php return fn($a) => function () use ($a) { return $a; };",
+            "<?php return fn($a) => (fn() => $a);",
+        );
+    }
+
+    #[test]
+    fn keeps_a_closure_delimited_by_its_parent_without_parentheses() {
+        check(
+            "<?php return $a ? function () { return 1; } : null;",
+            "<?php return $a ? fn() => 1 : null;",
+        );
+        check("<?php return [function () { return 1; }];", "<?php return [fn() => 1];");
     }
 
     #[test]
@@ -628,7 +620,7 @@ mod tests {
     fn converts_a_nested_pair_of_closures() {
         check(
             "<?php $wrap = function ($item) { return function () use ($item) { return $item; }; };",
-            "<?php $wrap = fn($item) => fn() => $item;",
+            "<?php $wrap = (fn($item) => fn() => $item);",
         );
     }
 
@@ -636,7 +628,7 @@ mod tests {
     fn converts_a_chain_of_nested_closures() {
         check(
             "<?php $wrap = function ($foo) { return function ($bar) use ($foo) { return function () use ($foo, $bar) { return [$foo, $bar]; }; }; };",
-            "<?php $wrap = fn($foo) => fn($bar) => fn() => [$foo, $bar];",
+            "<?php $wrap = (fn($foo) => fn($bar) => fn() => [$foo, $bar]);",
         );
     }
 
@@ -658,7 +650,7 @@ mod tests {
     fn drops_a_by_reference_capture_the_body_never_reads() {
         check(
             "<?php $wrap = function () use (&$total) { return 1; };",
-            "<?php $wrap = fn() => 1;",
+            "<?php $wrap = (fn() => 1);",
         );
     }
 
@@ -672,7 +664,7 @@ mod tests {
     fn converts_a_closure_returning_an_anonymous_class_whose_body_names_its_own_variables() {
         check(
             "<?php $make = function ($item) use (&$total) { return new class { public function __construct($total) {} }; };",
-            "<?php $make = fn($item) => new class { public function __construct($total) {} };",
+            "<?php $make = (fn($item) => new class { public function __construct($total) {} });",
         );
     }
 
@@ -725,7 +717,7 @@ mod tests {
     fn moves_a_comment_above_the_return_in_front_of_an_inline_arrow_function() {
         check(
             "<?php $double = function ($item) {\n    // twice\n    return $item * 2;\n};",
-            "<?php $double = \n    // twice\n    fn($item) => $item * 2;",
+            "<?php $double = \n    // twice\n    (fn($item) => $item * 2);",
         );
     }
 
@@ -759,7 +751,7 @@ mod tests {
 
     #[test]
     fn leaves_an_arrow_function_alone() {
-        let source = "<?php $double = fn($item) => $item * 2;";
+        let source = "<?php $double = (fn($item) => $item * 2);";
         check(source, source);
     }
 
