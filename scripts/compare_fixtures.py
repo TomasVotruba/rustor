@@ -109,8 +109,9 @@ def compare(binary, fixture, config, test_directory, autoloaded):
                     name for name in names if name.endswith(".php") and not is_autoloaded(Path(directory, name), autoloaded)
                 ],
             )
-        file = project / "src" / fixture.name.removesuffix(".inc")
-        file.parent.mkdir(exist_ok=True)
+        # in a directory named as the fixture's, which skip patterns like */Fixture/skip_* match
+        file = project / "src" / fixture.parent.name / fixture.name.removesuffix(".inc")
+        file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(source.encode("utf-8", "surrogateescape"))
 
         try:

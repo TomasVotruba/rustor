@@ -634,6 +634,10 @@ fn print_into(node: &Node<'_>, out: &mut Vec<u8>) {
     }
 }
 
+/// The rules importing names and removing unused imports, which `withSkip(imports: [...])` turns off, as Rector
+/// its post rectors.
+const IMPORT_RULES: [&str; 2] = ["import-fully-qualified-names", "remove-unused-imports"];
+
 /// Applies the rules to the source of the file at path, but those rector.php skips, then imports the names they added
 /// as decided, unless rector.php skips importing in the file.
 pub fn process(rector: &Rector, path: &Path, source: &[u8], decision: &ImportNames, skips: &RuleSkips) -> Outcome {
@@ -647,13 +651,14 @@ pub fn process(rector: &Rector, path: &Path, source: &[u8], decision: &ImportNam
     if print(&root) != source {
         return Outcome::Skipped("printer does not round-trip");
     }
+    let skips_imports = skips.skips_imports(path);
     let rules = rector.process_tracked(&arena, &mut root, path, source, &print_into, &|rule_name| {
-        skips.skips_rule_in(rule_name, path)
+        skips.skips_rule_in(rule_name, path) || (skips_imports && IMPORT_RULES.contains(&rule_name))
     });
     if rules.is_empty() {
         return Outcome::Unchanged;
     }
-    let imports = if skips.skips_imports(path) {
+    let imports = if skips_imports {
         importnames::FileImports::default()
     } else {
         importnames::import_added_names(&arena, &mut root, source, decision)

@@ -179,7 +179,6 @@ rector-symfony/rules-tests/CodeQuality/Rector/Class_/LoadValidatorMetadataToAttr
 rector-symfony/rules-tests/CodeQuality/Rector/Class_/LoadValidatorMetadataToAttributeRector/Fixture/some_class.php.inc
 rector-symfony/rules-tests/CodeQuality/Rector/Class_/LoadValidatorMetadataToAttributeRector/Fixture/two_conditions.php.inc
 rector-symfony/rules-tests/Configs/Rector/Closure/ServiceSetStringNameToClassNameRector/Fixture/some_class.php.inc
-rector-symfony/rules-tests/Configs/Rector/Closure/ServiceSettersToSettersAutodiscoveryRector/Fixture/some_class.php.inc
 rector-symfony/rules-tests/Symfony25/Rector/Array_/MaxLengthSymfonyFormOptionToAttrRector/Fixture/existing_attrs.php.inc
 rector-symfony/rules-tests/Symfony25/Rector/Array_/MaxLengthSymfonyFormOptionToAttrRector/Fixture/some_class.php.inc
 rector-symfony/rules-tests/Symfony25/Rector/Array_/MaxLengthSymfonyFormOptionToAttrRector/Fixture/some_form_factory.php.inc
