@@ -40,8 +40,6 @@ rector-src/rules-tests/CodeQuality/Rector/Catch_/ThrowWithPreviousExceptionRecto
 rector-src/rules-tests/CodeQuality/Rector/Catch_/ThrowWithPreviousExceptionRector/FixturePhp74/default_code.php.inc
 rector-src/rules-tests/CodingStyle/Rector/ArrowFunction/ArrowFunctionDelegatingCallToFirstClassCallableRector/Fixture/event_handler_named_call.php.inc
 rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/Fixture/global_namespace.php.inc
-rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/FixtureGeneric/repository.php.inc
-rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/FixtureGeneric/repository_generic.php.inc
 rector-src/rules-tests/DeadCode/Rector/If_/RemoveAlwaysTrueIfConditionRector/Fixture/variable_not_changed_in_loop.php.inc
 rector-src/rules-tests/DeadCode/Rector/If_/RemoveDeadIfBlockRector/Fixture/skip_multi_elseif_with_binaryop.php.inc
 rector-src/rules-tests/Php71/Rector/FuncCall/RemoveExtraParametersRector/Fixture/skip_phpstan_phar.php.inc
@@ -67,7 +65,6 @@ rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_attribute_va
 rector-src/tests/Issues/AutoImport/Fixture/DocBlock/doctrine_deep_annotation.php.inc
 rector-src/tests/Issues/AutoImport/Fixture/do_not_add_cast_valid_int_type_from_name2.php.inc
 rector-src/tests/Issues/AutoImport/Fixture/do_not_add_cast_valid_int_type_from_name_aliased.php.inc
-rector-src/tests/Issues/AutoImport/Fixture/doctrine_no_namespace.php.inc
 rector-src/tests/Issues/ChangeSwitchTernary/Fixture/fixture.php.inc
 rector-src/tests/Issues/ClassAttributeStringClassName/Fixture/discriminator_map.php.inc
 rector-src/tests/Issues/ClassReflectionRefresh/Fixture/add_trait_once.php.inc
@@ -106,18 +103,7 @@ rector-src/tests/Issues/SplitMultiAssignRemovePrivate/Fixture/multi_assign_extra
 rector-src/tests/Issues/TernaryNarrowedScopeRefresh/Fixture/keep_args_of_narrowed_call_in_ternary.php.inc
 rector-src/tests/Issues/WithPhpSets/Fixture/fixture.php.inc
 rector-src/tests/Testing/RectorRuleShouldNotBeApplied/Fixture/no_change.php.inc
-rector-symfony/rules-tests/CodeQuality/Rector/BinaryOp/ResponseStatusCodeRector/Fixture/test_assert_equals.php.inc
-rector-symfony/rules-tests/Symfony25/Rector/Array_/MaxLengthSymfonyFormOptionToAttrRector/Fixture/existing_attrs.php.inc
-rector-symfony/rules-tests/Symfony25/Rector/Array_/MaxLengthSymfonyFormOptionToAttrRector/Fixture/some_class.php.inc
-rector-symfony/rules-tests/Symfony25/Rector/Array_/MaxLengthSymfonyFormOptionToAttrRector/Fixture/some_form_factory.php.inc
-rector-symfony/rules-tests/Symfony30/Rector/MethodCall/FormTypeInstanceToClassConstRector/Fixture/form_add.php.inc
-rector-symfony/rules-tests/Symfony30/Rector/MethodCall/FormTypeInstanceToClassConstRector/Fixture/form_add_with_dependency.php.inc
-rector-symfony/rules-tests/Symfony30/Rector/MethodCall/OptionNameRector/Fixture/fixture2.php.inc
-rector-symfony/rules-tests/Symfony30/Rector/MethodCall/ReadOnlyOptionToAttributeRector/Fixture/fixture.php.inc
-rector-symfony/rules-tests/Symfony30/Rector/MethodCall/ReadOnlyOptionToAttributeRector/Fixture/fixture2.php.inc
-rector-symfony/rules-tests/Symfony30/Rector/MethodCall/StringFormTypeToClassRector/Fixture/fixture.php.inc
 rector-symfony/rules-tests/Symfony30/Rector/MethodCall/StringFormTypeToClassRector/FixtureWithContainer/fixture.php.inc
-rector-symfony/rules-tests/Symfony80/Rector/MethodCall/ApplicationAddToAddCommandRector/Fixture/add_call_on_framework_bundle_application.php.inc
 rector-symfony/tests/ComposerBased/Fixture/authorization_checker_is_granted.php.inc
 rector-symfony/tests/ComposerBased/Fixture/symfony70_attribute_renames.php.inc
 rector-symfony/tests/ComposerBased/Fixture/version_bound_renames.php.inc
