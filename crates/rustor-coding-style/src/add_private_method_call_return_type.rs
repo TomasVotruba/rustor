@@ -1366,6 +1366,28 @@ class Caller
     }
 
     #[test]
+    fn types_a_call_of_a_method_an_extended_interface_declares() {
+        let source = |return_type: &str| {
+            format!(
+                "<?php\ninterface Reader\n{{\n    public function has(string $path): bool;\n}}\n\ninterface Operator extends Reader\n{{\n}}\n\nfinal class Disk\n{{\n    /**\n     * @var Operator\n     */\n    private $driver;\n\n    private function exists(Operator $operator){return_type}\n    {{\n        return $operator->has('a');\n    }}\n\n    private function cached(){return_type}\n    {{\n        return $this->driver->has('a');\n    }}\n}}"
+            )
+        };
+        let mut signatures = Collector::new();
+        with_root(&source(""), |_, root| signatures.collect(root));
+        let rule = AddPrivateMethodCallReturnType::with_collector(Some(Version::new(8, 2)), Arc::new(signatures));
+        assert_rule(&rule, &source(""), &source(": bool"));
+    }
+
+    #[test]
+    fn leaves_a_call_extended_interfaces_declare_with_other_types_untouched() {
+        let source = "<?php\ninterface Reader\n{\n    public function get(): string;\n}\n\ninterface Writer\n{\n    public function get(): int;\n}\n\ninterface Operator extends Reader, Writer\n{\n}\n\nfinal class Disk\n{\n    private function read(Operator $operator)\n    {\n        return $operator->get();\n    }\n}";
+        let mut signatures = Collector::new();
+        with_root(source, |_, root| signatures.collect(root));
+        let rule = AddPrivateMethodCallReturnType::with_collector(Some(Version::new(8, 2)), Arc::new(signatures));
+        assert_rule(&rule, source, source);
+    }
+
+    #[test]
     fn types_a_call_on_a_property_by_its_var_tag() {
         let source = |name: &str, release: &str| {
             format!(

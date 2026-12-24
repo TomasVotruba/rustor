@@ -320,7 +320,10 @@ impl<'t, 'a> Inferrer<'t, 'a, '_> {
         let [class_name] = class_names.as_slice() else {
             return None;
         };
-        let source = match signatures.method(class_name, method_name) {
+        let declared = signatures
+            .method(class_name, method_name)
+            .or_else(|| signatures.object_interface_method(class_name, method_name));
+        let source = match declared {
             Some(method) => method.return_type.source.clone(),
             // a method of a built-in class, from its signature
             None => {
