@@ -40,6 +40,14 @@ const TYPE_TAGS: &[&str] = &[
     "property-read",
     "property-write",
     "property",
+    "method",
+    "mixin",
+    "extends",
+    "implements",
+    "use",
+    "template-extends",
+    "template-implements",
+    "template-use",
 ];
 
 /// The short names Rector never imports a class under.
@@ -192,7 +200,7 @@ impl ImportFullyQualifiedNames {
         doc_references.sort_by_key(|reference| (reference.docblock, reference.start));
 
         let symbols = Symbols::collect(root, &namespace_name, &collector.imported_names);
-        let mut importable = collector.importable_short_names(&doc_references);
+        let mut importable = collector.importable_short_names(&doc_references, &namespace_name);
         if importable.is_empty() && symbols.references.is_empty() {
             return false;
         }
@@ -423,8 +431,8 @@ impl Collector {
     /// Maps each short name safe to import to the fully qualified name it stands
     /// for. Among names sharing a short name, code prefers a global `\Name`, else
     /// the first written; docblocks take the first written. A short name a
-    /// declaration carries, or an existing `use` binds elsewhere, is dropped.
-    fn importable_short_names(&self, doc_references: &[DocReference]) -> HashMap<String, String> {
+    /// declaration of another namespace carries, or an existing `use` binds elsewhere, is dropped.
+    fn importable_short_names(&self, doc_references: &[DocReference], namespace: &str) -> HashMap<String, String> {
         let mut code_names: HashMap<&str, std::vec::Vec<&str>> = HashMap::new();
         let mut doc_names: HashMap<&str, std::vec::Vec<&str>> = HashMap::new();
         fn record<'s>(
@@ -447,7 +455,10 @@ impl Collector {
         let mut importable = HashMap::new();
         let mut claim = |short_name: &str, fully_qualified: &str| {
             let lowered = short_name.to_lowercase();
-            if self.declared_short_names.contains(&lowered) || RESERVED_CLASS_NAMES.contains(&lowered.as_str()) {
+            // a class of the file's namespace keeps its name, as Rector's isConflictingClassLikeName
+            let is_declared = self.declared_short_names.contains(&lowered)
+                && (namespace.is_empty() || !is_in_namespace(fully_qualified, namespace));
+            if is_declared || RESERVED_CLASS_NAMES.contains(&lowered.as_str()) {
                 return;
             }
             let existing = self.existing_use_names.get(&lowered);
@@ -1050,7 +1061,13 @@ fn collect_doc_references<'a>(
         for line in comment.split_inclusive('\n') {
             if let Some(prefix) = type_tag_prefix(line) {
                 let type_start = line_start + prefix;
-                let type_text = &comment[type_start..type_start + type_length(&line[prefix..])];
+                let rest = &line[prefix..];
+                let length = if is_method_tag(line) {
+                    method_length(rest)
+                } else {
+                    type_length(rest)
+                };
+                let type_text = &comment[type_start..type_start + length];
                 for (start, end) in fully_qualified_matches(type_text) {
                     if !is_type_name(type_text, start, end) {
                         continue;
@@ -1173,8 +1190,39 @@ fn type_tag_prefix(line: &str) -> Option<usize> {
     Some(skip_spaces(index + tag.len()))
 }
 
+/// Whether the tag of the line is `@method`.
+fn is_method_tag(line: &str) -> bool {
+    line.trim_start()
+        .trim_start_matches("/**")
+        .trim_start()
+        .trim_start_matches('*')
+        .trim_start()
+        .starts_with("@method")
+}
+
+/// The length of a `@method` signature: up to the close of its parameter list, else the end of the line.
+fn method_length(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let mut depth = 0i32;
+    for (index, &character) in bytes.iter().enumerate() {
+        match character {
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return index + 1;
+                }
+            }
+            b'\r' | b'\n' => return index,
+            b'*' if text[index..].starts_with("*/") => return index,
+            _ => {}
+        }
+    }
+    bytes.len()
+}
+
 /// The length of the type opening text: up to the first whitespace outside
-/// brackets, or the docblock's closing `*/`.
+/// brackets, or the docblock's closing `*/`. A callable's `: ` goes on to its return type.
 fn type_length(text: &str) -> usize {
     let bytes = text.as_bytes();
     let mut depth = 0i32;
@@ -1182,6 +1230,8 @@ fn type_length(text: &str) -> usize {
         match character {
             b'<' | b'{' | b'(' | b'[' => depth += 1,
             b'>' | b'}' | b')' | b']' => depth -= 1,
+            b' ' | b'\t'
+                if depth <= 0 && index > 0 && bytes[index - 1] == b':' && index > 1 && bytes[index - 2] == b')' => {}
             b' ' | b'\t' | b'\r' | b'\n' if depth <= 0 => return index,
             b'*' if depth <= 0 && text[index..].starts_with("*/") => return index,
             _ => {}
@@ -2431,5 +2481,37 @@ class Controller
             "<?php\n\nnamespace App;\n\n/**\n * @\\Sym\\Route(\"/\")\n * @return \\DateTimeImmutable\n */\nfunction run()\n{\n}\n",
             "<?php\n\nnamespace App;\n\nuse Sym\\Route;\nuse DateTimeImmutable;\n\n/**\n * @Route(\"/\")\n * @return DateTimeImmutable\n */\nfunction run()\n{\n}\n",
         );
+    }
+
+    #[test]
+    fn imports_names_of_method_mixin_and_extends_tags() {
+        check_configured(
+            SHORT_CLASSES,
+            "<?php\n\nnamespace App;\n\n/**\n * @method \\DateTimeImmutable at(\\DateTimeZone $zone, int $hour = 0) The \\Exception text\n * @mixin \\ArrayObject\n * @extends \\ArrayIterator<int, \\Stringable>\n */\nclass Day\n{\n}\n",
+            "<?php\n\nnamespace App;\n\nuse DateTimeImmutable;\nuse DateTimeZone;\nuse ArrayObject;\nuse ArrayIterator;\nuse Stringable;\n\n/**\n * @method DateTimeImmutable at(DateTimeZone $zone, int $hour = 0) The \\Exception text\n * @mixin ArrayObject\n * @extends ArrayIterator<int, Stringable>\n */\nclass Day\n{\n}\n",
+        );
+    }
+
+    #[test]
+    fn imports_the_return_type_of_a_callable() {
+        check_configured(
+            SHORT_CLASSES,
+            "<?php\n\nnamespace App;\n\n/**\n * @param callable(\\DateTimeZone): \\DateTimeImmutable $factory\n */\nfunction run($factory)\n{\n}\n",
+            "<?php\n\nnamespace App;\n\nuse DateTimeZone;\nuse DateTimeImmutable;\n\n/**\n * @param callable(DateTimeZone): DateTimeImmutable $factory\n */\nfunction run($factory)\n{\n}\n",
+        );
+    }
+
+    #[test]
+    fn shortens_the_declared_class_of_the_file_namespace() {
+        check(
+            "<?php\n\nnamespace App;\n\nclass Response\n{\n    public static function make(): \\App\\Response\n    {\n        return new \\App\\Response();\n    }\n}\n",
+            "<?php\n\nnamespace App;\n\nclass Response\n{\n    public static function make(): Response\n    {\n        return new Response();\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn leaves_a_class_of_another_namespace_the_file_declares_the_name_of() {
+        let source = "<?php\n\nnamespace App;\n\nclass Response\n{\n    public function make(): \\Lib\\Response\n    {\n    }\n}\n";
+        check(source, source);
     }
 }
