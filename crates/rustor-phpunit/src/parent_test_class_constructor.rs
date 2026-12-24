@@ -52,9 +52,8 @@ impl Rule for ParentTestClassConstructor {
                 .iter()
                 .rposition(|statement| matches!(statement, Node::StmtTraitUse(_)))
                 .map_or(0, |position| position + 1);
-            let line_breaks = if after_traits == 0 { "\n" } else { "\n\n" };
             let code = format!(
-                "{line_breaks}{indent}public function __construct()\n{indent}{{\n{indent}    \
+                "\n{indent}public function __construct()\n{indent}{{\n{indent}    \
                  parent::__construct(static::class);\n{indent}}}"
             );
             let Some(members) = parse_members(arena, &code) else {
@@ -161,7 +160,6 @@ final class MockingHelper extends \PHPUnit\Framework\TestCase
 final class MockingHelper extends \PHPUnit\Framework\TestCase
 {
     use SomeTrait;
-
     public function __construct()
     {
         parent::__construct(static::class);

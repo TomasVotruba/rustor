@@ -14,7 +14,6 @@ rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/NarrowIdenticalWithCons
 rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/NarrowIdenticalWithConsecutiveRector/Fixture/variable_arguments.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/NarrowIdenticalWithConsecutiveRector/Fixture/will_return_on_consecutive_calls.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/SingleWithConsecutiveToWithRector/Fixture/with_assert_inside.php.inc
-rector-phpunit/rules-tests/PHPUnit100/Rector/Class_/ParentTestClassConstructorRector/Fixture/after_trait_use.php.inc
 rector-phpunit/rules-tests/PHPUnit100/Rector/StmtsAwareInterface/WithConsecutiveRector/Fixture/avoid_duplicated_variables.php.inc
 rector-phpunit/rules-tests/PHPUnit100/Rector/StmtsAwareInterface/WithConsecutiveRector/Fixture/avoid_nested_uses.php.inc
 rector-phpunit/rules-tests/PHPUnit100/Rector/StmtsAwareInterface/WithConsecutiveRector/Fixture/combine_with_will_return_on_consecutive_calls_variable.php.inc
