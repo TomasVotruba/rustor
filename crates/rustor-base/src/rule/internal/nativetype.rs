@@ -30,9 +30,9 @@ use super::phpstring;
 use crate::rector::FileContext;
 
 mod narrowing;
+mod scope;
 
 pub use narrowing::Narrowings;
-mod scope;
 
 /// A native type the resolver can prove.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1171,9 +1171,9 @@ fn native_constant_kind(fetch: &ExprClassConstFetch<'_>) -> Kind {
 
 #[cfg(test)]
 mod tests {
-    use php_parser::ast::Node;
-
     use std::rc::Rc;
+
+    use php_parser::ast::Node;
 
     use super::{ByValue, Kind, Options, Resolver};
     use crate::rector::FileContext;

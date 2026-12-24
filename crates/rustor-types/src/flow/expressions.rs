@@ -388,11 +388,12 @@ impl<'a> Flow<'a, '_> {
                     self.document(expr, documented);
                     return known;
                 }
-                let documented = object
-                    .as_ref()
-                    .and_then(|object| self.documented_read(object, property));
+                let (declared, documented) = match &object {
+                    Some(object) => self.property(object, property),
+                    None => (None, None),
+                };
                 self.document(expr, documented);
-                self.property(&object?, property)
+                declared
             }
             Node::ExprFunctionCall(call) => self.function_call(expr, call),
             Node::ExprMethodCall(call) => {

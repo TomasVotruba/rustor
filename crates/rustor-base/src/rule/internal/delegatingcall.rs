@@ -17,7 +17,7 @@ use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use super::localcallee::{self, Signature};
 use super::nativefunction::{self, Function};
-use super::nodeutil::{identifier_name, text};
+use super::nodeutil::{identifier_name, node_id, text};
 use super::nodewalk::{self, comment_text, leading_token, set_leading_trivia, token_comments};
 use super::tokens;
 use crate::classresolver::Registry;
@@ -677,8 +677,4 @@ fn mark_rebinding_arguments<'a>(
             skipped.insert(node_id(expr));
         }
     }
-}
-
-fn node_id(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }

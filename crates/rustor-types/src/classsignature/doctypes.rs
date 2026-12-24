@@ -8,7 +8,7 @@ use php_parser::token::{Token, TokenId};
 use super::{Collector, Method, method, normalize};
 use crate::docclass::Imports;
 use crate::flow;
-use crate::nodeutil::{identifier_name, text};
+use crate::nodeutil::{has_modifier_in, identifier_name, text};
 
 /// Lowercased docblock type keywords, kept as they are.
 const DOC_KEYWORDS: &[&str] = &[
@@ -191,11 +191,7 @@ pub(super) fn record_property_doc_types(
     if list.hooks.is_some() || list.r#type.is_some() {
         return;
     }
-    let is_static = list
-        .modifiers
-        .iter()
-        .flatten()
-        .any(|modifier| identifier_name(Some(modifier)).is_some_and(|name| name.eq_ignore_ascii_case("static")));
+    let is_static = has_modifier_in(list.modifiers.as_deref(), "static");
     let prefix = if is_static { "::" } else { "" };
     let carrier = first_carrier(list.attr_groups.as_deref(), list.modifiers.as_deref());
     let doc = last_doc_comment(carrier);
@@ -241,11 +237,7 @@ pub(super) fn record_property_var_types(
     list: &StmtPropertyList<'_>,
     imports: &Imports,
 ) {
-    let is_static = list
-        .modifiers
-        .iter()
-        .flatten()
-        .any(|modifier| identifier_name(Some(modifier)).is_some_and(|name| name.eq_ignore_ascii_case("static")));
+    let is_static = has_modifier_in(list.modifiers.as_deref(), "static");
     if list.hooks.is_some() || is_static {
         return;
     }

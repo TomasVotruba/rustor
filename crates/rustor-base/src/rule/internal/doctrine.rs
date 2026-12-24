@@ -279,9 +279,7 @@ pub fn remove_arguments(call: &mut ExprMethodCall<'_>) {
 }
 
 /// The address identifying a node while the tree is not changed.
-pub fn node_address(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
-}
+pub use super::nodeutil::node_id as node_address;
 
 /// A call's arguments, unless it is a first-class callable `name(...)` or one of them is not a plain argument.
 pub fn arguments<'t, 'a>(arguments: Option<&'t [Node<'a>]>) -> Option<std::vec::Vec<&'t Argument<'a>>> {

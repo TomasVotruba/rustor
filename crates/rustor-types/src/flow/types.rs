@@ -347,7 +347,12 @@ impl<'s> Parser<'s, '_> {
         let mut is_mixed = false;
         loop {
             match self.member()? {
-                Some(member) => union = Some(union.map_or(member.clone(), |known| known.union(&member))),
+                Some(member) => {
+                    union = Some(match union {
+                        Some(known) => known.union(&member),
+                        None => member,
+                    });
+                }
                 None => is_mixed = true,
             }
             if !self.eat("|") {
@@ -462,7 +467,10 @@ impl<'s> Parser<'s, '_> {
                 Atom::Int.into()
             };
             let entry = self.union()?;
-            key = Some(key.map_or(entry_key.clone(), |known| known.union(&entry_key)));
+            key = Some(match key {
+                Some(known) => known.union(&entry_key),
+                None => entry_key,
+            });
             value = Some(match (value, entry) {
                 (None, entry) => entry,
                 (Some(Some(known)), Some(entry)) => Some(known.union(&entry)),

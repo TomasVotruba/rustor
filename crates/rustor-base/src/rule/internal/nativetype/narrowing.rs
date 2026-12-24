@@ -3,8 +3,7 @@
 //! after the `if` where the branches that do not exit meet; a webmozart `Assert::*()` call, for the code after
 //! it. A `false` comparison narrows a local assigned from a native function returning `T|false`. A loop, `switch`
 //! or `try` forgets every local it writes; any other write forgets the local, a plain assignment of `null` makes it
-//! null. An `int`
-//! parameter an `if` condition proves truthy is remembered the same way.
+//! null. An `int` parameter an `if` condition proves truthy is remembered the same way.
 
 use std::collections::{HashMap, HashSet};
 

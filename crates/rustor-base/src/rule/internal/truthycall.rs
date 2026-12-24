@@ -9,7 +9,7 @@ use php_parser::visitor::walk::for_each_child;
 
 use super::callarg::is_first_class_callable;
 use super::literalvalue::{self, Value};
-use super::nodeutil::identifier_name;
+use super::nodeutil::{identifier_name, node_id};
 use super::nodewalk::inspect;
 
 /// The repeated calls, by node id, whose value the condition proved truthy.
@@ -165,10 +165,6 @@ fn has_effect(node: &Node<'_>) -> bool {
             | Node::ExprShellExec(_)
             | Node::ExprThrow(_)
     )
-}
-
-fn node_id(node: &Node<'_>) -> usize {
-    std::ptr::from_ref(node.attributes()) as usize
 }
 
 #[cfg(test)]

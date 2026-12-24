@@ -14,8 +14,7 @@ use php_parser::ast::{
 };
 use php_parser::token::TokenId;
 
-use super::nodeutil::node_id;
-use super::nodeutil::{identifier_name, text};
+use super::nodeutil::{identifier_name, node_id, text};
 use super::nodewalk::{self, comment_text, indentation, leading_token, set_leading_trivia, token_comments};
 use super::{arrayvariable, funccall, methodreturn, tokens, variablescope};
 

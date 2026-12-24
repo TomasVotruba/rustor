@@ -6,8 +6,7 @@ use std::collections::HashSet;
 use php_parser::ast::{Node, Vec as ArenaVec};
 use php_parser::visitor::walk::for_each_child;
 
-use super::nodeutil::identifier_name;
-use super::nodeutil::node_id;
+use super::nodeutil::{identifier_name, node_id};
 use super::nodewalk::inspect;
 
 /// The by-reference variables under a node, by address.

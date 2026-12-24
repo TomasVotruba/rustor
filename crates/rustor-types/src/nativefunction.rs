@@ -211,17 +211,10 @@ pub fn return_type(expr: &Node<'_>) -> Option<&'static str> {
 /// Types `version_compare()` as PHPStan does: `int` with two arguments, `bool`
 /// with a third one naming a valid operator.
 fn version_compare_type(args: &[Node<'_>]) -> Option<&'static str> {
-    let positional = args.iter().all(|argument| {
-        matches!(argument, Node::Argument(argument)
-            if argument.name.is_none() && argument.variadic_tkn.is_none() && argument.placeholder_tkn.is_none())
-    });
-    if !positional {
-        return None;
-    }
-    match args {
+    match positional(args)?[..] {
         [_, _] => Some("int"),
-        [_, _, Node::Argument(operator)] => {
-            let operator = string_value(operator.expr.as_ref()?)?;
+        [_, _, operator] => {
+            let operator = string_value(operator)?;
             [
                 "<", "lt", "<=", "le", ">", "gt", ">=", "ge", "==", "eq", "!=", "<>", "ne",
             ]
@@ -236,22 +229,18 @@ fn version_compare_type(args: &[Node<'_>]) -> Option<&'static str> {
 /// Types `pathinfo()` as PHPStan does: `string` with a flag naming one path
 /// part, the union otherwise.
 fn pathinfo_type(args: &[Node<'_>]) -> Option<&'static str> {
-    let [Node::Argument(path), Node::Argument(flag)] = args else {
+    let [_, flag] = positional(args)?[..] else {
         return None;
     };
-    let positional = [path, flag].iter().all(|argument| {
-        argument.name.is_none() && argument.variadic_tkn.is_none() && argument.placeholder_tkn.is_none()
-    });
-    let flag = flag.expr.as_ref()?;
-    let names_part = [
+    [
         "PATHINFO_DIRNAME",
         "PATHINFO_BASENAME",
         "PATHINFO_EXTENSION",
         "PATHINFO_FILENAME",
     ]
     .iter()
-    .any(|name| is_constant(flag, name));
-    (positional && names_part).then_some("string")
+    .any(|name| is_constant(flag, name))
+    .then_some("string")
 }
 
 /// The positional arguments, None when one is named, unpacked or a placeholder.

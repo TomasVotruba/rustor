@@ -313,9 +313,10 @@ impl<'t, 'a> Inferrer<'t, 'a, '_> {
     fn declared_return(&self, object: &Node<'_>, method: Option<&Node<'_>>, scope: &Scope<'t, 'a>) -> Option<Members> {
         let signatures = self.signatures?;
         let method_name = identifier_name(method)?;
-        let class_names = match self.documented_receivers {
-            true => self.objects.documented_object_types(object, scope)?,
-            false => self.objects.object_types(object, scope)?,
+        let class_names = if self.documented_receivers {
+            self.objects.documented_object_types(object, scope)?
+        } else {
+            self.objects.object_types(object, scope)?
         };
         let [class_name] = class_names.as_slice() else {
             return None;

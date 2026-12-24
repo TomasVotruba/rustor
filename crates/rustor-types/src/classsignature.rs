@@ -2165,11 +2165,7 @@ fn record_properties(declared: &mut Class, list: &php_parser::ast::StmtPropertyL
         record_hooked_properties(declared, list);
         return;
     }
-    let is_static = list
-        .modifiers
-        .iter()
-        .flatten()
-        .any(|modifier| identifier_name(Some(modifier)).is_some_and(|name| name.eq_ignore_ascii_case("static")));
+    let is_static = has_modifier_in(list.modifiers.as_deref(), "static");
     let prefix = if is_static { "::" } else { "" };
     let is_private = has_modifier_in(list.modifiers.as_deref(), "private");
     for property in list.props.iter().flatten() {
@@ -2611,8 +2607,9 @@ fn record_class_constants(declared: &mut Class, list: &php_parser::ast::StmtClas
         .unwrap_or(class_fqn)
         .rsplit_once('\\')
         .map_or("", |(namespace, _)| namespace);
-    let declared_type = list.r#type.as_ref().map(|declared| type_of(Some(declared)).source);
-    let typed_int = type_of(list.r#type.as_ref()).text.eq_ignore_ascii_case("int");
+    let native = type_of(list.r#type.as_ref());
+    let typed_int = native.text.eq_ignore_ascii_case("int");
+    let declared_type = list.r#type.is_some().then_some(native.source);
     let mut visibility = "public".to_string();
     for modifier in list.modifiers.iter().flatten() {
         if let Node::Identifier(identifier) = modifier {

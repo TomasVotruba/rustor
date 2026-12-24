@@ -225,7 +225,8 @@ impl<'a> Flow<'a, '_> {
             return None;
         }
         let object = self.object(env, object)?;
-        self.documented(&object, &self.receiver(&object)?, property)
+        let receiver = self.receiver(&object)?;
+        self.documented(&object, &receiver, property)
     }
 
     fn object(&self, env: &Env<'a>, name: &str) -> Option<Type> {
@@ -283,42 +284,35 @@ impl<'a> Flow<'a, '_> {
     /// The `@var` type of a property where it fits the declared type, null added when the declared type takes it,
     /// as PHPStan reads it; None without one.
     fn documented(&self, object: &Type, receiver: &Receiver, property: &str) -> Option<Type> {
-        let documented = self
-            .signatures?
-            .read_property_var_type(&receiver.class_name, property)
-            .and_then(Type::parse)?;
-        let Some(declared) = self.declared(object, receiver, property) else {
-            return Some(documented);
-        };
-        let documented = match declared.atoms().contains(&Atom::Null) {
-            true => documented.union(&Atom::Null.into()),
-            false => documented,
-        };
-        Some(if documented.is_subtype_of(&declared) {
-            documented
-        } else {
-            declared
+        let documented = self.var_type(receiver, property)?;
+        Some(match self.declared(object, receiver, property) {
+            Some(declared) => fit_declared(documented, declared),
+            None => documented,
         })
     }
 
-    /// A property read through anything but a variable.
-    pub(super) fn property(&mut self, object: &Type, property: &'a str) -> Option<Type> {
-        if self.facts.narrows_property(property) {
-            return None;
-        }
-        let receiver = self.receiver(object)?;
-        let declared = self.declared(object, &receiver, property)?;
-        // a check may narrow a union, which the pass does not follow here
-        (declared.atoms().len() == 1).then_some(declared)
+    fn var_type(&self, receiver: &Receiver, property: &str) -> Option<Type> {
+        self.signatures?
+            .read_property_var_type(&receiver.class_name, property)
+            .and_then(Type::parse)
     }
 
-    /// Like [`Self::property`], by the `@var` of the property.
-    pub(super) fn documented_read(&self, object: &Type, property: &str) -> Option<Type> {
+    /// A property read through anything but a variable: its declared type, and the one its `@var` gives.
+    pub(super) fn property(&self, object: &Type, property: &str) -> (Option<Type>, Option<Type>) {
         if self.facts.narrows_property(property) {
-            return None;
+            return (None, None);
         }
-        let documented = self.documented(object, &self.receiver(object)?, property)?;
-        (documented.atoms().len() == 1).then_some(documented)
+        let Some(receiver) = self.receiver(object) else {
+            return (None, None);
+        };
+        let declared = self.declared(object, &receiver, property);
+        let documented = self.var_type(&receiver, property).map(|documented| match &declared {
+            Some(declared) => fit_declared(documented, declared.clone()),
+            None => documented,
+        });
+        // a check may narrow a union, which the pass does not follow here
+        let single = |known: &Type| known.atoms().len() == 1;
+        (declared.filter(single), documented.filter(single))
     }
 
     fn receiver(&self, object: &Type) -> Option<Receiver> {
@@ -487,5 +481,19 @@ fn by_reference<'p>(
         None => parameters.enumerate().any(|(index, (_, by_reference, variadic))| {
             by_reference && (index == position || (variadic && index < position))
         }),
+    }
+}
+
+/// A `@var` type where it fits the declared one, null added when the declared type takes it; else the declared one.
+fn fit_declared(documented: Type, declared: Type) -> Type {
+    let documented = if declared.atoms().contains(&Atom::Null) {
+        documented.union(&Atom::Null.into())
+    } else {
+        documented
+    };
+    if documented.is_subtype_of(&declared) {
+        documented
+    } else {
+        declared
     }
 }

@@ -8,8 +8,7 @@ use std::collections::HashMap;
 
 use php_parser::ast::{Node, StmtClassMethod};
 
-use super::nodeutil::node_id;
-use super::nodeutil::{identifier_name, text};
+use super::nodeutil::{identifier_name, node_id, text};
 use super::phpstring;
 use super::privatize::has_modifier;
 

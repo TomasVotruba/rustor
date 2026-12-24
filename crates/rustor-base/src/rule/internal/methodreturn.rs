@@ -288,8 +288,6 @@ fn write_count(target: Option<&Node<'_>>, name: &str) -> usize {
         .sum()
 }
 
-/// Renders a declared type node back to source text: identifiers, class
-/// names, nullable, union and intersection types.
 /// The return type as declared before the run, as Rector reads one of another method through PHPStan's reflection
 /// of the parsed files: None for a type a rule added, whose tokens come from no position in the source.
 pub fn declared_return_type<'t, 'a>(return_type: Option<&'t Node<'a>>) -> Option<&'t Node<'a>> {
@@ -299,6 +297,8 @@ pub fn declared_return_type<'t, 'a>(return_type: Option<&'t Node<'a>>) -> Option
     parsed.then_some(return_type)
 }
 
+/// Renders a declared type node back to source text: identifiers, class
+/// names, nullable, union and intersection types.
 pub fn type_text(type_node: &Node<'_>) -> Option<String> {
     match type_node {
         Node::Identifier(node) => Some(text(node.value).to_string()),
