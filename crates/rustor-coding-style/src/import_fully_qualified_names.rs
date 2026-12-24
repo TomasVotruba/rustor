@@ -301,9 +301,24 @@ impl Collector {
     fn collect(&mut self, root: &Node<'_>) {
         // function and constant names live apart from class names
         let mut other_names = HashSet::new();
+        // a return type is met after the parameters, as Rector's traversal reaches it
+        let mut return_types = HashSet::new();
         nodewalk::inspect(root, &mut |node| {
             if symbol_of_use_list(node).is_some() {
                 return false;
+            }
+            if return_types.remove(&std::ptr::from_ref(node).addr()) {
+                self.consider(Some(node));
+            }
+            let return_type = match node {
+                Node::StmtClassMethod(method) => method.return_type.as_ref(),
+                Node::StmtFunction(function) => function.return_type.as_ref(),
+                Node::ExprClosure(closure) => closure.return_type.as_ref(),
+                Node::ExprArrowFunction(function) => function.return_type.as_ref(),
+                _ => None,
+            };
+            if let Some(return_type) = return_type {
+                return_types.insert(std::ptr::from_ref(return_type).addr());
             }
             match node {
                 Node::StmtGroupUseList(group) => {
@@ -331,10 +346,6 @@ impl Collector {
                     }
                 }
                 Node::Parameter(parameter) => self.consider(parameter.r#type.as_ref()),
-                Node::StmtClassMethod(method) => self.consider(method.return_type.as_ref()),
-                Node::StmtFunction(function) => self.consider(function.return_type.as_ref()),
-                Node::ExprClosure(closure) => self.consider(closure.return_type.as_ref()),
-                Node::ExprArrowFunction(function) => self.consider(function.return_type.as_ref()),
                 Node::ExprNew(new) => self.consider(new.class.as_ref()),
                 Node::Attribute(attribute) => self.consider(attribute.name.as_ref()),
                 Node::ExprClassConstFetch(fetch) => self.consider(fetch.class.as_ref()),
@@ -2164,6 +2175,37 @@ class Controller
 {
     public function run(Item $item)
     {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn adds_the_import_of_a_parameter_type_before_the_return_type_one() {
+        check(
+            r#"<?php
+
+namespace App;
+
+final class ImportNames
+{
+    public function run(\PhpParser\Node\Expr\Assign $assign): \PhpParser\Node\Expr
+    {
+        return $assign->expr;
+    }
+}"#,
+            r#"<?php
+
+namespace App;
+
+use PhpParser\Node\Expr\Assign;
+use PhpParser\Node\Expr;
+
+final class ImportNames
+{
+    public function run(Assign $assign): Expr
+    {
+        return $assign->expr;
     }
 }"#,
         );

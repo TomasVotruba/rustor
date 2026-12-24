@@ -213,6 +213,32 @@ fn skips_importing_names_in_the_skipped_import_paths() {
 }
 
 #[test]
+fn skips_importing_and_removing_imports_in_the_skipped_import_paths() {
+    let source = "<?php\n\nnamespace App;\n\nuse App\\Models\\Unused;\n\nnew \\App\\Models\\Photo();\n";
+    let root = project(
+        "skip-imports-only",
+        &[
+            (
+                "rector.php",
+                "<?php\nreturn \\Rector\\Config\\RectorConfig::configure()\n    ->withPaths([__DIR__ . '/src'])\n    \
+                 ->withImportNames(removeUnusedImports: true)\n    ->withSkip(imports: ['*/Legacy/*']);\n",
+            ),
+            ("src/A.php", source),
+            ("src/Legacy/B.php", source),
+        ],
+    );
+    let run = rustor(&root, &[]);
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+    let read = |file: &str| fs::read_to_string(root.join(file)).expect("read file");
+    assert_eq!(
+        read("src/A.php"),
+        "<?php\n\nnamespace App;\n\nuse App\\Models\\Photo;\n\nnew Photo();\n"
+    );
+    assert_eq!(read("src/Legacy/B.php"), source);
+    fs::remove_dir_all(root).expect("clean up");
+}
+
+#[test]
 fn keeps_annotations_of_the_skipped_attributes() {
     let source = "<?php\n\nnamespace App;\n\nuse Doctrine\\ORM\\Mapping as ORM;\n\n/**\n * @ORM\\Entity\n * @ORM\\Table(name=\"photos\")\n */\nclass Photo\n{\n}\n";
     let root = project(
