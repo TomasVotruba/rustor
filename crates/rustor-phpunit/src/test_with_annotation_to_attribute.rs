@@ -2,27 +2,39 @@
 //! `#[TestWith]` attributes, one per JSON data set line - port of Rector's
 //! TestWithAnnotationToAttributeRector. Requires PHP 8.0+.
 
+use std::sync::Arc;
+
 use php_parser::ast::{Arena, Node, StmtClassMethod};
 use php_parser::version::Version;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{count_tags, doc_comment, method_leading_token};
 use rustor_base::rule::internal::doctrineannotation::string_literal;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{indentation, set_leading_trivia};
 use rustor_base::rule::internal::phpunit::{
-    DocTags, append_attributes, attribute, each_test_method_mut, has_short_named_attribute, parse_attributes,
+    DocTags, TestClasses, append_attributes, attribute, has_short_named_attribute, parse_attributes,
 };
 use rustor_base::rule::internal::tokens;
 
 /// Converts `@testWith` tags to attributes.
 pub struct TestWithAnnotationToAttribute {
     pub php_version: Option<Version>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl TestWithAnnotationToAttribute {
     pub fn new(php_version: Option<Version>) -> Self {
-        TestWithAnnotationToAttribute { php_version }
+        TestWithAnnotationToAttribute {
+            php_version,
+            class_registry: None,
+        }
+    }
+
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 }
 
@@ -38,8 +50,9 @@ impl Rule for TestWithAnnotationToAttribute {
         {
             return false;
         }
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut changed = false;
-        each_test_method_mut(root, &mut |node| {
+        test_classes.each_test_method_mut(root, &mut |node| {
             if matches!(node, Node::StmtClassMethod(method) if is_test_method(method)) {
                 changed |= refactor(context.arena, node);
             }

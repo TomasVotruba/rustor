@@ -9,12 +9,14 @@
 //! `list<...>` becomes the `\Iterator<...>` Rector prints.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprArray, ExprYield, IntoNode, Node, StmtClassMethod, StmtExpression};
 use php_parser::token::{Token, TokenId};
 use php_parser::visitor::classresolver::Registry;
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classresolver::Registry as ClassRegistry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arraydoc;
 use rustor_base::rule::internal::docblock::{self, doc_comment, method_leading_token, method_leading_token_mut};
@@ -25,12 +27,22 @@ use rustor_base::rule::internal::nodewalk::{
     indentation, inspect, inspect_mut, leading_token, reindent, set_leading_trivia, token_comments,
 };
 use rustor_base::rule::internal::phpstring;
-use rustor_base::rule::internal::phpunit::{data_provider_names, each_test_case};
+use rustor_base::rule::internal::phpunit::{TestClasses, data_provider_names};
 use rustor_base::rule::internal::tokens::{self, Trivia};
 
 /// Turns array-returning data providers into generators. The class registry
 /// is built from the file alone.
-pub struct YieldDataProvider;
+#[derive(Default)]
+pub struct YieldDataProvider {
+    class_registry: Option<Arc<ClassRegistry>>,
+}
+
+impl YieldDataProvider {
+    pub fn with_class_registry(mut self, class_registry: Arc<ClassRegistry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for YieldDataProvider {
     fn name(&self) -> &'static str {
@@ -38,7 +50,8 @@ impl Rule for YieldDataProvider {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let targets = provider_methods(root);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let targets = provider_methods(root, &test_classes);
         if targets.is_empty() {
             return false;
         }
@@ -56,13 +69,13 @@ impl Rule for YieldDataProvider {
 }
 
 /// The data providers no caller, parent or subclass ties to an array.
-fn provider_methods<'a>(root: &Node<'a>) -> HashSet<*const StmtClassMethod<'a>> {
+fn provider_methods<'a>(root: &Node<'a>, test_classes: &TestClasses) -> HashSet<*const StmtClassMethod<'a>> {
     let mut registry = Registry::new();
     registry.collect_with_resolved_names(root);
     let mut overridden = None;
     let mut referenced = None;
     let mut targets = HashSet::new();
-    each_test_case(root, &mut |class| {
+    test_classes.each(root, &mut |class| {
         let providers = data_provider_names(class);
         if providers.is_empty() {
             return;
@@ -483,7 +496,7 @@ mod tests {
     #[test]
     fn yields_the_returned_items_after_the_assignments() {
         assert_rule(
-            &YieldDataProvider,
+            &YieldDataProvider::default(),
             "<?php\nuse PHPUnit\\Framework\\TestCase;\nfinal class MultiTest extends TestCase\n{\n    #[\\PHPUnit\\Framework\\Attributes\\DataProvider('dataProvider')]\n    public function test(string $one, string $two): void\n    {\n    }\n\n    public static function dataProvider(): iterable\n    {\n        $a = 1;\n        $b = 2;\n\n        return [\n            [$a, $b],\n            'named' => [$b, $a]\n        ];\n    }\n}",
             "<?php\nuse PHPUnit\\Framework\\TestCase;\nfinal class MultiTest extends TestCase\n{\n    #[\\PHPUnit\\Framework\\Attributes\\DataProvider('dataProvider')]\n    public function test(string $one, string $two): void\n    {\n    }\n\n    public static function dataProvider(): \\Iterator\n    {\n        $a = 1;\n        $b = 2;\n        yield [$a, $b];\n        yield 'named' => [$b, $a];\n    }\n}",
         );
@@ -492,7 +505,7 @@ mod tests {
     #[test]
     fn keeps_comments_and_drops_a_non_array_return_tag() {
         assert_rule(
-            &YieldDataProvider,
+            &YieldDataProvider::default(),
             "<?php\nfinal class CommentsTest extends TestCase\n{\n    /**\n     * @dataProvider provideData()\n     */\n    public function testSomething(string $value): void\n    {\n    }\n\n    /**\n     * @return mixed\n     */\n    public function provideData()\n    {\n        // Important.\n        return [\n            // Another.\n            ['item1'],\n\n            /**\n             * Final.\n             */\n            ['item2'],\n        ];\n    }\n}",
             "<?php\nfinal class CommentsTest extends TestCase\n{\n    /**\n     * @dataProvider provideData()\n     */\n    public function testSomething(string $value): void\n    {\n    }\n\n    public function provideData(): \\Iterator\n    {\n        // Important.\n        // Another.\n        yield ['item1'];\n        /**\n         * Final.\n         */\n        yield ['item2'];\n    }\n}",
         );
@@ -501,7 +514,7 @@ mod tests {
     #[test]
     fn turns_a_yield_from_into_yields() {
         assert_rule(
-            &YieldDataProvider,
+            &YieldDataProvider::default(),
             "<?php\nfinal class YieldFromTest extends TestCase\n{\n    #[\\PHPUnit\\Framework\\Attributes\\DataProvider('dataProvider')]\n    public function test(string $value): void\n    {\n    }\n\n    public static function dataProvider(): iterable\n    {\n        yield from [\n            ['value1'],\n            ['value2'],\n        ];\n    }\n}",
             "<?php\nfinal class YieldFromTest extends TestCase\n{\n    #[\\PHPUnit\\Framework\\Attributes\\DataProvider('dataProvider')]\n    public function test(string $value): void\n    {\n    }\n\n    public static function dataProvider(): \\Iterator\n    {\n        yield ['value1'];\n        yield ['value2'];\n    }\n}",
         );
@@ -510,7 +523,7 @@ mod tests {
     #[test]
     fn keeps_a_provider_called_as_an_array() {
         assert_rule(
-            &YieldDataProvider,
+            &YieldDataProvider::default(),
             "<?php\nfinal class UsedTest extends TestCase\n{\n    #[\\PHPUnit\\Framework\\Attributes\\DataProvider('provideData')]\n    public function test(string $value): void\n    {\n        $first = self::provideData()[0];\n    }\n\n    public static function provideData()\n    {\n        return [['value']];\n    }\n}",
             "<?php\nfinal class UsedTest extends TestCase\n{\n    #[\\PHPUnit\\Framework\\Attributes\\DataProvider('provideData')]\n    public function test(string $value): void\n    {\n        $first = self::provideData()[0];\n    }\n\n    public static function provideData()\n    {\n        return [['value']];\n    }\n}",
         );
@@ -519,7 +532,7 @@ mod tests {
     #[test]
     fn keeps_a_provider_with_control_flow_duplicate_keys_or_an_array_return_tag() {
         assert_rule(
-            &YieldDataProvider,
+            &YieldDataProvider::default(),
             "<?php\nfinal class SkipTest extends TestCase\n{\n    /**\n     * @dataProvider provideIf\n     * @dataProvider provideDuplicate\n     * @dataProvider provideTagged\n     */\n    public function test(string $value): void\n    {\n    }\n\n    public static function provideIf()\n    {\n        if (PHP_VERSION_ID < 80100) {\n            return [];\n        }\n        return [['value']];\n    }\n\n    public static function provideDuplicate()\n    {\n        return ['a' => ['one'], 'a' => ['two']];\n    }\n\n    /** @return string[][] */\n    public static function provideTagged()\n    {\n        return [['value']];\n    }\n}",
             "<?php\nfinal class SkipTest extends TestCase\n{\n    /**\n     * @dataProvider provideIf\n     * @dataProvider provideDuplicate\n     * @dataProvider provideTagged\n     */\n    public function test(string $value): void\n    {\n    }\n\n    public static function provideIf()\n    {\n        if (PHP_VERSION_ID < 80100) {\n            return [];\n        }\n        return [['value']];\n    }\n\n    public static function provideDuplicate()\n    {\n        return ['a' => ['one'], 'a' => ['two']];\n    }\n\n    /** @return string[][] */\n    public static function provideTagged()\n    {\n        return [['value']];\n    }\n}",
         );
@@ -528,7 +541,7 @@ mod tests {
     #[test]
     fn rewrites_an_array_return_tag_to_the_iterator_type() {
         assert_rule(
-            &YieldDataProvider,
+            &YieldDataProvider::default(),
             "<?php\nfinal class SomeTest extends TestCase\n{\n    /**\n     * @dataProvider provideList\n     * @dataProvider provideArray\n     */\n    public function test(string $value): void\n    {\n    }\n\n    /** @return list<array<string>> */\n    public static function provideList()\n    {\n        return [['one'], ['two']];\n    }\n\n    /** @return array<int, string> */\n    public static function provideArray()\n    {\n        return ['one'];\n    }\n}",
             "<?php\nfinal class SomeTest extends TestCase\n{\n    /**\n     * @dataProvider provideList\n     * @dataProvider provideArray\n     */\n    public function test(string $value): void\n    {\n    }\n\n    /** @return \\Iterator<int<0, max>, string[]> */\n    public static function provideList(): \\Iterator\n    {\n        yield ['one'];\n        yield ['two'];\n    }\n\n    /** @return \\Iterator<int, string> */\n    public static function provideArray(): \\Iterator\n    {\n        yield 'one';\n    }\n}",
         );
@@ -537,7 +550,7 @@ mod tests {
     #[test]
     fn keeps_a_method_outside_a_test_case() {
         assert_rule(
-            &YieldDataProvider,
+            &YieldDataProvider::default(),
             "<?php\nfinal class SkipNonTestCase\n{\n    /**\n     * @dataProvider provideData\n     */\n    public function test($value)\n    {\n    }\n\n    public static function provideData()\n    {\n        return [['value']];\n    }\n}",
             "<?php\nfinal class SkipNonTestCase\n{\n    /**\n     * @dataProvider provideData\n     */\n    public function test($value)\n    {\n    }\n\n    public static function provideData()\n    {\n        return [['value']];\n    }\n}",
         );

@@ -2,6 +2,7 @@
 //! willReturnCallback() closure asserting the parameters of each call.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, Argument, ExprMethodCall, IntoNode, Node, Vec};
 use php_parser::token::{Token, TokenId};
@@ -9,6 +10,7 @@ use php_parser::version::Version;
 use php_parser::visitor::printer::{Printer, PrinterState};
 use php_parser::{Config, parse};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
@@ -18,7 +20,7 @@ use rustor_base::rule::internal::nodewalk::{
     token_comments,
 };
 use rustor_base::rule::internal::phpunit::{
-    CallSet, call_name, call_positional_arguments, extends_test_case, rewrite_call_in_place, test_case_calls,
+    CallSet, TestClasses, call_name, call_positional_arguments, rewrite_call_in_place,
 };
 use rustor_base::rule::internal::tokens::{self, Trivia};
 
@@ -93,7 +95,17 @@ const LINE_MARKER: &str = "/*reco-line-marker*/";
 /// closure is compared with assertEquals(). A call to another method may build
 /// a constraint, so it leaves the statement alone, and so does a method
 /// already using `$matcher` or `$parameters`.
-pub struct WithConsecutive;
+#[derive(Default)]
+pub struct WithConsecutive {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl WithConsecutive {
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for WithConsecutive {
     fn name(&self) -> &'static str {
@@ -101,7 +113,8 @@ impl Rule for WithConsecutive {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let calls = test_case_calls(root);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let calls = test_classes.calls(root);
         if calls.is_empty() {
             return false;
         }
@@ -112,7 +125,7 @@ impl Rule for WithConsecutive {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if !extends_test_case(class) {
+            if !test_classes.is_test_case(class) {
                 return true;
             }
             for statement in class.stmts.iter_mut().flatten() {
@@ -758,7 +771,7 @@ mod tests {
     use super::WithConsecutive;
 
     fn check(source: &str, expected: &str) {
-        rustor_base::testing::assert_rule(&WithConsecutive, source, expected);
+        rustor_base::testing::assert_rule(&WithConsecutive::default(), source, expected);
     }
 
     #[test]

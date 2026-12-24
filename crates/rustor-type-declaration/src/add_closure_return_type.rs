@@ -37,6 +37,7 @@ use php_parser::position::Position;
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::{Collector, Method};
 
 use rustor_base::rector::{FileContext, Rule};
@@ -51,6 +52,7 @@ use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, has_return_annotation, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut};
 use rustor_base::rule::internal::nullargument;
+use rustor_base::rule::internal::phpunit::TestClasses;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 use crate::add_arrow_function_return_type::{
@@ -63,12 +65,22 @@ use crate::add_arrow_function_return_type::{
 pub struct AddClosureReturnType {
     php_version: Option<Version>,
     collector: Option<Arc<Collector>>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl AddClosureReturnType {
     /// Also reads the return types of static methods declared in other files.
     pub fn with_collector(php_version: Option<Version>, collector: Option<Arc<Collector>>) -> Self {
-        AddClosureReturnType { php_version, collector }
+        AddClosureReturnType {
+            php_version,
+            collector,
+            class_registry: None,
+        }
+    }
+
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 
     fn allows(&self, major: u64, minor: u64) -> bool {
@@ -108,7 +120,8 @@ impl Rule for AddClosureReturnType {
         }
         let object_allowed = self.allows(7, 2);
         let static_allowed = self.allows(8, 0);
-        let scopes = closure_scopes(root);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let scopes = closure_scopes(root, &test_classes);
         let class_scopes = arrow_function_scopes(root);
         let no_scope = Scope::default();
         let php = Php {
@@ -1664,7 +1677,7 @@ fn is_variable_named(node: Option<&Node<'_>>, name: &str) -> bool {
 
 /// Collects the closures declared in a class-like, the property types those
 /// bound to a class instance read, and the closures of PHPUnit test cases.
-fn closure_scopes(root: &Node<'_>) -> ClosureScopes {
+fn closure_scopes(root: &Node<'_>, test_classes: &TestClasses) -> ClosureScopes {
     let mut scopes = ClosureScopes::default();
     inspect(root, &mut |node| {
         let statements = match node {
@@ -1689,7 +1702,7 @@ fn closure_scopes(root: &Node<'_>) -> ClosureScopes {
         }
         if let Node::StmtClass(class) = node {
             collect_this_properties(class, &mut scopes.this_properties);
-            if extends_test_case(class) {
+            if test_classes.is_test_case(class) {
                 inspect(node, &mut |inner| {
                     if let Node::ExprClosure(closure) = inner {
                         scopes.in_test_case.insert(closure_address(closure));
@@ -2176,17 +2189,6 @@ fn is_named(node: &Node<'_>, expected: &str) -> bool {
         return false;
     };
     matches!(name.parts.as_deref(), Some([Node::NamePart(part)]) if text(part.value).eq_ignore_ascii_case(expected))
-}
-
-/// Whether the class extends a PHPUnit test case, judged by the parent's
-/// short name ending in `TestCase`.
-fn extends_test_case(class: &php_parser::ast::StmtClass<'_>) -> bool {
-    let parts = match &class.extends {
-        Some(Node::Name(name)) => name.parts.as_deref(),
-        Some(Node::NameFullyQualified(name)) => name.parts.as_deref(),
-        _ => return false,
-    };
-    matches!(parts.unwrap_or_default().last(), Some(Node::NamePart(part)) if text(part.value).ends_with("TestCase"))
 }
 
 #[cfg(test)]

@@ -1,12 +1,15 @@
 //! Splits the `&&`-joined checks a `with($this->callback(...))` closure returns
 //! into standalone PHPUnit asserts, which say which check failed and why.
 
+use std::sync::Arc;
+
 use php_parser::ast::{
     Arena, Argument, ExprArrowFunction, ExprClassConstFetch, ExprClosure, ExprClosureUse, ExprConstFetch,
     ExprMethodCall, ExprStaticCall, ExprVariable, IntoNode, Node, StmtExpression, StmtReturn, Vec,
 };
 use php_parser::token::TokenId;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope::keyword;
 use rustor_base::rule::internal::funccall;
@@ -15,7 +18,7 @@ use rustor_base::rule::internal::nodeutil::{identifier, name_part, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, indentation, inspect, leading_token, line_indentations, set_leading_trivia,
 };
-use rustor_base::rule::internal::phpunit::{call_arguments, call_of, inspect_test_classes};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_arguments, call_of};
 use rustor_base::rule::internal::tokens::{self, Trivia};
 
 /// Rewrites `$this->callback(fn ($args) => count($args) === 2 && $args[0] === 'a')`
@@ -25,7 +28,17 @@ use rustor_base::rule::internal::tokens::{self, Trivia};
 /// Unlike Rector, the closure still ends with `return true;` and keeps its
 /// return type, as PHPUnit's callback constraint returns the closure's result
 /// from a `bool` method. An isset() check is left alone too.
-pub struct WithCallbackIdenticalToStandaloneAsserts;
+#[derive(Default)]
+pub struct WithCallbackIdenticalToStandaloneAsserts {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl WithCallbackIdenticalToStandaloneAsserts {
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for WithCallbackIdenticalToStandaloneAsserts {
     fn name(&self) -> &'static str {
@@ -49,7 +62,8 @@ impl Rule for WithCallbackIdenticalToStandaloneAsserts {
         let indentations = line_indentations(root, &starts);
 
         let mut changed = false;
-        inspect_test_classes(root, &mut |node| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.inspect_bodies(root, &mut |node| {
             if !matches!(node, Node::ExprMethodCall(_)) || call_arguments(node, &["with"]).is_none() {
                 return true;
             }
@@ -612,56 +626,56 @@ mod tests {
     fn splits_a_closure_return_into_asserts() {
         let source = "<?php\nfinal class WithCallbackAssert extends TestCase\n{\n    public function test()\n    {\n        $someMock->expects($this->any())\n            ->method('trans')\n            ->with($this->callback(function ($args): bool {\n                $item = 100;\n                return count($args) === 5 && $args[0] === 'some_value' && $args[1] instanceof \\stdClass;\n            }));\n    }\n}";
         let expected = "<?php\nfinal class WithCallbackAssert extends TestCase\n{\n    public function test()\n    {\n        $someMock->expects($this->any())\n            ->method('trans')\n            ->with($this->callback(function ($args): bool {\n                $item = 100;\n                $this->assertCount(5, $args);\n                $this->assertSame('some_value', $args[0]);\n                $this->assertInstanceOf(\\stdClass::class, $args[1]);\n                return true;\n            }));\n    }\n}";
-        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts::default(), source, expected);
     }
 
     #[test]
     fn uses_self_in_a_static_closure() {
         let source = "<?php\nfinal class OnStaticClosure extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(static function (array $args): bool {\n            return count($args) === 2 && $args[0] == 'correct';\n        }));\n    }\n}";
         let expected = "<?php\nfinal class OnStaticClosure extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(static function (array $args): bool {\n            self::assertCount(2, $args);\n            self::assertEquals('correct', $args[0]);\n            return true;\n        }));\n    }\n}";
-        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts::default(), source, expected);
     }
 
     #[test]
     fn turns_an_arrow_function_into_a_closure_capturing_its_outer_variables() {
         let source = "<?php\nfinal class UseVariable extends TestCase\n{\n    public function test()\n    {\n        $someMock->expects($this->any())\n            ->with($this->callback(fn ($item): bool => $item instanceof $type && array_key_exists(5, $item->all()) && $item->isReady()));\n    }\n}";
         let expected = "<?php\nfinal class UseVariable extends TestCase\n{\n    public function test()\n    {\n        $someMock->expects($this->any())\n            ->with($this->callback(function ($item) use ($type): bool {\n                $this->assertInstanceOf($type, $item);\n                $this->assertArrayHasKey(5, $item->all());\n                $this->assertTrue($item->isReady());\n                return true;\n            }));\n    }\n}";
-        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts::default(), source, expected);
     }
 
     #[test]
     fn turns_a_multi_line_arrow_function_into_a_closure() {
         let source = "<?php\nfinal class HandleSoloCompare extends TestCase\n{\n    public function test()\n    {\n        $someMock->with(\n            $this->callback(\n                fn ($args): bool => count($args) === 5\n            )\n        );\n    }\n}";
         let expected = "<?php\nfinal class HandleSoloCompare extends TestCase\n{\n    public function test()\n    {\n        $someMock->with(\n            $this->callback(\n                function ($args): bool {\n                    $this->assertCount(5, $args);\n                    return true;\n                }\n            )\n        );\n    }\n}";
-        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts::default(), source, expected);
     }
 
     #[test]
     fn skips_an_or_an_isset_and_a_count_compared_to_a_variable() {
         let source = "<?php\nfinal class SkipOr extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            return count($args) === 5 || $args[0] === 'some_value';\n        }), $this->callback(fn ($args) => isset($args['key'])), $this->callback(fn ($args) => count($args) === $expected));\n    }\n}";
         let expected = "<?php\nfinal class SkipOr extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            return count($args) === 5 || $args[0] === 'some_value';\n        }), $this->callback(fn ($args) => isset($args['key'])), $this->callback(fn ($args) => count($args) === $expected));\n    }\n}";
-        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts::default(), source, expected);
     }
 
     #[test]
     fn keeps_the_layout_of_a_declined_closure() {
         let source = "<?php\nfinal class IssetArrayKeys extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            return count( $args) ===5 && isset($args[0]) && $args[0] === 'some_value';\n        }));\n    }\n}";
         let expected = "<?php\nfinal class IssetArrayKeys extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            return count( $args) ===5 && isset($args[0]) && $args[0] === 'some_value';\n        }));\n    }\n}";
-        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts::default(), source, expected);
     }
 
     #[test]
     fn keeps_a_yoda_expected_value_first() {
         let source = "<?php\nfinal class YodaCompare extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($c): bool {\n            return 'example.com' === $c->getHost() && 'x' === $c->getName();\n        }), $this->callback(fn ($item): bool => self::URL === $item->getUrl()), $this->callback(fn ($m): bool => ['a' => 1] === json_decode($m, true)));\n    }\n}";
         let expected = "<?php\nfinal class YodaCompare extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($c): bool {\n            $this->assertSame('example.com', $c->getHost());\n            $this->assertSame('x', $c->getName());\n            return true;\n        }), $this->callback(function ($item): bool {\n            $this->assertSame(self::URL, $item->getUrl());\n            return true;\n        }), $this->callback(function ($m): bool {\n            $this->assertSame(['a' => 1], json_decode($m, true));\n            return true;\n        }));\n    }\n}";
-        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts::default(), source, expected);
     }
 
     #[test]
     fn keeps_the_right_side_first_when_neither_side_is_a_literal() {
         let source = "<?php\nfinal class BothDynamic extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($a): bool {\n            return $a === $b && static::URL === $a->getUrl();\n        }));\n    }\n}";
         let expected = "<?php\nfinal class BothDynamic extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($a): bool {\n            $this->assertSame($b, $a);\n            $this->assertSame($a->getUrl(), static::URL);\n            return true;\n        }));\n    }\n}";
-        assert_rule(&WithCallbackIdenticalToStandaloneAsserts, source, expected);
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts::default(), source, expected);
     }
 
     #[test]
@@ -673,7 +687,7 @@ mod tests {
             let context = FileContext::new(arena, root);
             for rule in [
                 &BareCreateMockAssignToDirectUse::default() as &dyn Rule,
-                &WithCallbackIdenticalToStandaloneAsserts,
+                &WithCallbackIdenticalToStandaloneAsserts::default(),
             ] {
                 let before = print(root);
                 let changed = rule.apply(root, &context);

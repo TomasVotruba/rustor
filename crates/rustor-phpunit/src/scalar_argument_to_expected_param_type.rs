@@ -15,6 +15,7 @@ use php_parser::ast::{Argument, ExprNew, IntoNode, Node, ScalarLnumber, ScalarSt
 use php_parser::token::TokenId;
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::{self, Collector};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg;
@@ -23,7 +24,7 @@ use rustor_base::rule::internal::nodeutil::{
     has_modifier, has_modifier_in, identifier_name, move_leading_trivia, text,
 };
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, token_text};
-use rustor_base::rule::internal::phpunit::extends_test_case;
+use rustor_base::rule::internal::phpunit::TestClasses;
 use rustor_base::rule::internal::tokens;
 
 const BEHAT_CONTEXT: &str = "Behat\\Behat\\Context\\Context";
@@ -34,6 +35,7 @@ const BEHAT_CONTEXT: &str = "Behat\\Behat\\Context\\Context";
 #[derive(Default)]
 pub struct ScalarArgumentToExpectedParamType {
     signatures: Option<Arc<Collector>>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl ScalarArgumentToExpectedParamType {
@@ -46,7 +48,13 @@ impl ScalarArgumentToExpectedParamType {
     pub fn with_collector(signatures: Arc<Collector>) -> Self {
         ScalarArgumentToExpectedParamType {
             signatures: Some(signatures),
+            class_registry: None,
         }
+    }
+
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 }
 
@@ -70,7 +78,8 @@ impl Rule for ScalarArgumentToExpectedParamType {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let replacements = self.replacements(root);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let replacements = self.replacements(root, &test_classes);
         if replacements.is_empty() {
             return false;
         }
@@ -117,7 +126,7 @@ impl Rule for ScalarArgumentToExpectedParamType {
 
 impl ScalarArgumentToExpectedParamType {
     /// The literal each converted argument takes, by the argument's address.
-    fn replacements(&self, root: &Node<'_>) -> HashMap<usize, Replacement> {
+    fn replacements(&self, root: &Node<'_>, test_classes: &TestClasses) -> HashMap<usize, Replacement> {
         let mut classes: HashMap<String, &StmtClass<'_>> = HashMap::new();
         let mut caller_classes = Vec::new();
         inspect(root, &mut |node| {
@@ -127,7 +136,7 @@ impl ScalarArgumentToExpectedParamType {
             if let Some(name) = attributes_resolved_name(&class.attributes) {
                 classes.insert(name.to_lowercase(), class);
             }
-            if extends_test_case(class) || implements(class, BEHAT_CONTEXT) {
+            if test_classes.is_test_case(class) || implements(class, BEHAT_CONTEXT) {
                 caller_classes.push((&**class, node));
             }
             true

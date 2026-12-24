@@ -1,16 +1,29 @@
 //! Turns `->with($this->equalTo($value))` into `->with($value)` inside a test
 //! case: a plain value already matches by equality.
 
+use std::sync::Arc;
+
 use php_parser::ast::{Argument, Node};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodewalk::{leading_token, set_leading_trivia};
-use rustor_base::rule::internal::phpunit::{call_arguments, call_of, inspect_test_classes};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_arguments, call_of};
 
 /// Unwraps the equalTo() arguments of with(). An equalTo() with extra
 /// arguments, like an old delta, is kept.
-pub struct UseSpecificWithMethod;
+#[derive(Default)]
+pub struct UseSpecificWithMethod {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl UseSpecificWithMethod {
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for UseSpecificWithMethod {
     fn name(&self) -> &'static str {
@@ -24,7 +37,8 @@ impl Rule for UseSpecificWithMethod {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;
-        inspect_test_classes(root, &mut |node| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.inspect_bodies(root, &mut |node| {
             if call_arguments(node, &["with"]).is_none() {
                 return true;
             }
@@ -87,7 +101,7 @@ mod tests {
     #[test]
     fn unwraps_equalto_arguments() {
         assert_rule(
-            &UseSpecificWithMethod,
+            &UseSpecificWithMethod::default(),
             "<?php\nclass With extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test()\n    {\n        $translator->expects($this->any())\n            ->method('trans')\n            ->with($this->equalTo('old max {{ max }}!'))\n            ->with($this->equalTo($log), $this->equalTo($parameters));\n    }\n}",
             "<?php\nclass With extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test()\n    {\n        $translator->expects($this->any())\n            ->method('trans')\n            ->with('old max {{ max }}!')\n            ->with($log, $parameters);\n    }\n}",
         );
@@ -96,7 +110,7 @@ mod tests {
     #[test]
     fn skips_an_equalto_with_a_delta() {
         assert_rule(
-            &UseSpecificWithMethod,
+            &UseSpecificWithMethod::default(),
             "<?php\nclass SomeTest extends TestCase\n{\n    public function test()\n    {\n        $mock->with($this->equalTo(1.0, 0.1), $other->equalTo(2));\n    }\n}",
             "<?php\nclass SomeTest extends TestCase\n{\n    public function test()\n    {\n        $mock->with($this->equalTo(1.0, 0.1), $other->equalTo(2));\n    }\n}",
         );
@@ -105,7 +119,7 @@ mod tests {
     #[test]
     fn skips_a_class_that_is_not_a_test_case() {
         assert_rule(
-            &UseSpecificWithMethod,
+            &UseSpecificWithMethod::default(),
             "<?php\nclass SomeService\n{\n    public function run()\n    {\n        $mock->with($this->equalTo(1));\n    }\n}",
             "<?php\nclass SomeService\n{\n    public function run()\n    {\n        $mock->with($this->equalTo(1));\n    }\n}",
         );

@@ -2,21 +2,34 @@
 //! method, which the test then names in `@dataProvider`. The provider is
 //! static, as PHPUnit 10 deprecates and 11 rejects an instance one.
 
+use std::sync::Arc;
+
 use php_parser::ast::{Arena, Node, StmtClass};
 use php_parser::version::Version;
 use php_parser::{Config, parse};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{
     count_tags, doc_comment, method_leading_token, method_leading_token_mut, tidy, update,
 };
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{indentation, inspect_mut, set_leading_trivia};
-use rustor_base::rule::internal::phpunit::extends_test_case;
+use rustor_base::rule::internal::phpunit::TestClasses;
 use rustor_base::rule::internal::tokens;
 
 /// Turns `@testWith` annotations into data provider methods.
-pub struct TestWithToDataProvider;
+#[derive(Default)]
+pub struct TestWithToDataProvider {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl TestWithToDataProvider {
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for TestWithToDataProvider {
     fn name(&self) -> &'static str {
@@ -28,12 +41,13 @@ impl Rule for TestWithToDataProvider {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if !extends_test_case(class) {
+            if !test_classes.is_test_case(class) {
                 return true;
             }
             let methods: Vec<usize> = class.stmts.iter().flatten().filter_map(method_key).collect();
@@ -446,7 +460,7 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         assert_rule(
-            &TestWithToDataProvider,
+            &TestWithToDataProvider::default(),
             &format!("{HEADER}{source}"),
             &format!("{HEADER}{expected}"),
         );

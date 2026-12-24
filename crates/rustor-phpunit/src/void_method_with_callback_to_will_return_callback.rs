@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprClosure, ExprMethodCall, IntoNode, Node, StmtExpression};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::is_constant;
@@ -19,13 +20,14 @@ use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, inspect_mut, leading_token, remove_statements, rewrite_statements, set_leading_trivia,
     token_comments,
 };
-use rustor_base::rule::internal::phpunit::{extends_test_case, mocked_method, rename_call};
+use rustor_base::rule::internal::phpunit::{TestClasses, mocked_method, rename_call};
 use rustor_base::rule::internal::tokens;
 
 /// Turns a callback matcher on a void mocked method into willReturnCallback().
 #[derive(Default)]
 pub struct VoidMethodWithCallbackToWillReturnCallback {
     signatures: Option<Arc<Collector>>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl VoidMethodWithCallbackToWillReturnCallback {
@@ -37,7 +39,13 @@ impl VoidMethodWithCallbackToWillReturnCallback {
     pub fn with_collector(signatures: Arc<Collector>) -> Self {
         Self {
             signatures: Some(signatures),
+            class_registry: None,
         }
+    }
+
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 }
 
@@ -61,12 +69,13 @@ impl Rule for VoidMethodWithCallbackToWillReturnCallback {
                 &local
             }
         };
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut flips: HashSet<*const ExprMethodCall<'static>> = HashSet::new();
         inspect(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if !extends_test_case(class) {
+            if !test_classes.is_test_case(class) {
                 return true;
             }
             for statement in class.stmts.iter().flatten() {
