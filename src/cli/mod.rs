@@ -475,6 +475,7 @@ fn post_rules(config: &RectorConfig, data: &ProjectData) -> Result<Vec<Box<dyn R
             "remove_unused_imports": config.remove_unused_imports,
             "import_short_classes": config.import_short_classes.unwrap_or(true),
             "import_doc_block_names": config.import_doc_block_names.unwrap_or(true),
+            "partial_imports": config.partial_imports,
         });
         rule.configure(&configuration.to_string())?;
         return Ok(vec![Box::new(rule)]);

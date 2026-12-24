@@ -109,7 +109,7 @@ calls are read, with the meaning they have in Rector dev-main:
 - levels: `withTypeCoverageLevel()`, `withTypeCoverageDocblockLevel()`, `withDeadCodeLevel()`,
   `withCodeQualityLevel()`, `withCodingStyleLevel()`, `withPhpLevel()`
 - `withPhpVersion()` and `withImportNames()`: as Rector's post rectors, names are imported and unused imports removed
-  in every file after the rules, `partialImports` applies to the names rules add
+  in every file after the rules, a class under a `partialImports` namespace is written under that namespace
 - in a closure: `paths()`, `skip()`, `rule()`, `rules()`, `sets()`, `phpVersion()`, `importNames()`,
   `importShortClasses()`, `removeUnusedImports()`
 

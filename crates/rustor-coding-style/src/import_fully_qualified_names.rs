@@ -1,8 +1,10 @@
 //! Rewrites a fully qualified class name in a typeable position, or a qualified
 //! name relative to the namespace, into a short name backed by a `use`
 //! import, in a single semicolon-form namespace or a file without one, when the
-//! short name is unambiguous. Docblock tag types are shortened for known
-//! classes. Configured with remove_unused_imports, it then drops unused imports
+//! short name is unambiguous. In a single braced namespace only the names needing no
+//! import are shortened. Docblock tag types are shortened for known
+//! classes. A class under a namespace of partial_imports is written under that namespace,
+//! which is imported instead. Configured with remove_unused_imports, it then drops unused imports
 //! and repeats until the file settles.
 
 use std::collections::{HashMap, HashSet};
@@ -64,6 +66,8 @@ pub struct ImportFullyQualifiedNames {
     import_short_classes: bool,
     /// Leaves the names in docblocks as they are written.
     skip_doc_block_names: bool,
+    /// The namespaces imported instead of their classes, as `Node\Expr\Assign` with `use PhpParser\Node;`.
+    partial_imports: std::vec::Vec<String>,
 }
 
 impl ImportFullyQualifiedNames {
@@ -79,8 +83,8 @@ impl ImportFullyQualifiedNames {
         }
     }
 
-    /// Reads `{"remove_unused_imports": bool, "import_short_classes": bool, "import_doc_block_names": bool}`, the
-    /// last one true unless set.
+    /// Reads `{"remove_unused_imports": bool, "import_short_classes": bool, "import_doc_block_names": bool,
+    /// "partial_imports": [string]}`, the docblock names imported unless set.
     pub fn configure(&mut self, configuration: &str) -> Result<(), String> {
         let value: Value = serde_json::from_str(configuration).map_err(|error| error.to_string())?;
         let option = |key: &str, default: bool| match value.get(key) {
@@ -91,6 +95,19 @@ impl ImportFullyQualifiedNames {
         self.remove_unused_imports = option("remove_unused_imports", false)?;
         self.import_short_classes = option("import_short_classes", false)?;
         self.skip_doc_block_names = !option("import_doc_block_names", true)?;
+        self.partial_imports = match value.get("partial_imports") {
+            None | Some(Value::Null) => std::vec::Vec::new(),
+            Some(Value::Array(namespaces)) => namespaces
+                .iter()
+                .map(
+                    |namespace| match namespace.as_str().map(|namespace| namespace.trim_matches('\\')) {
+                        Some(namespace) if !namespace.is_empty() => Ok(namespace.to_string()),
+                        _ => Err("partial_imports must be a list of namespaces".to_string()),
+                    },
+                )
+                .collect::<Result<_, _>>()?,
+            Some(_) => return Err("partial_imports must be a list of namespaces".to_string()),
+        };
         Ok(())
     }
 }
@@ -136,6 +153,8 @@ struct Reference {
     fully_qualified: String,
     short_name: String,
     address: usize,
+    /// The name as written, of a class under a partially imported namespace.
+    written: Option<String>,
 }
 
 /// One fully qualified name in a docblock type, at byte offsets of its comment.
@@ -150,6 +169,18 @@ struct DocReference {
     /// Only a class known to exist is imported; an unknown one still claims its
     /// short name.
     known: bool,
+    /// Written under its partially imported namespace, `short_name` being the whole name then.
+    partial: bool,
+}
+
+/// A class name in a docblock type, of a class under a partially imported namespace.
+struct PartialDocName {
+    comment: usize,
+    docblock: usize,
+    start: usize,
+    end: usize,
+    class_name: String,
+    written: String,
 }
 
 impl ImportFullyQualifiedNames {
@@ -159,7 +190,7 @@ impl ImportFullyQualifiedNames {
             return false;
         };
         let statements = file.stmts.as_deref().unwrap_or_default();
-        let Some(namespace_index) = semicolon_namespace_index(statements) else {
+        let Some((namespace_index, is_braced)) = single_namespace_index(statements) else {
             return false;
         };
         if has_inline_html(root) {
@@ -177,6 +208,7 @@ impl ImportFullyQualifiedNames {
 
         let mut collector = Collector {
             import_short_classes: self.import_short_classes,
+            partial_imports: &self.partial_imports,
             ..Collector::default()
         };
         collector.collect(root);
@@ -197,7 +229,14 @@ impl ImportFullyQualifiedNames {
             &collector.imported_names,
             &known,
         ));
+        // a class under a partially imported namespace is never imported itself
+        doc_references.retain(|reference| self.partial_namespace(&reference.fully_qualified).is_none());
         doc_references.sort_by_key(|reference| (reference.docblock, reference.start));
+        let partial_doc_names = if self.partial_imports.is_empty() || self.skip_doc_block_names {
+            std::vec::Vec::new()
+        } else {
+            collect_partial_doc_names(arena, root, &collector, &namespace_name)
+        };
 
         let symbols = Symbols::collect(root, &namespace_name, &collector.imported_names);
         let mut importable = collector.importable_short_names(&doc_references, &namespace_name);
@@ -205,8 +244,42 @@ impl ImportFullyQualifiedNames {
             .references
             .iter()
             .any(|reference| collector.aliases.contains_key(&reference.fully_qualified));
-        if importable.is_empty() && symbols.references.is_empty() && !has_aliased {
+        let has_partial =
+            !partial_doc_names.is_empty() || collector.references.iter().any(|reference| reference.written.is_some());
+        if importable.is_empty() && symbols.references.is_empty() && !has_aliased && !has_partial {
             return false;
+        }
+        if has_partial {
+            let class_names = collector
+                .references
+                .iter()
+                .filter(|reference| reference.written.is_some())
+                .map(|reference| &reference.fully_qualified)
+                .chain(partial_doc_names.iter().map(|name| &name.class_name));
+            for class_name in class_names {
+                if let Some(namespace) = self.partial_namespace(class_name)
+                    && collector.imported_as(namespace).is_none()
+                    && !collector
+                        .imported_names
+                        .contains(&last_segment(namespace).to_lowercase())
+                    && !importable
+                        .keys()
+                        .any(|short_name| short_name.eq_ignore_ascii_case(last_segment(namespace)))
+                    && (namespace.contains('\\') || self.import_short_classes)
+                    && collector.is_claimable(last_segment(namespace), namespace, &namespace_name)
+                {
+                    importable.insert(last_segment(namespace).to_string(), namespace.to_string());
+                }
+            }
+        }
+        if is_braced {
+            // no import is added inside the braces: only the names needing none are shortened
+            importable.retain(|short_name, fully_qualified| {
+                let existing = collector.existing_use_names.get(&short_name.to_lowercase());
+                existing.is_some_and(|existing| existing.eq_ignore_ascii_case(fully_qualified))
+                    || is_in_namespace(fully_qualified, &namespace_name)
+                    || (namespace_name.is_empty() && !fully_qualified.contains('\\'))
+            });
         }
         drop_docblock_short_names(
             arena,
@@ -234,13 +307,26 @@ impl ImportFullyQualifiedNames {
         };
 
         let (mut replaced, mut symbol_uses) = symbols.import(&namespace_name);
+        if is_braced && !symbol_uses.is_empty() {
+            replaced.clear();
+            symbol_uses.clear();
+        }
         // constants before functions, as Rector's UseAddingPostRector
         symbol_uses.sort_by_key(|(symbol, _)| *symbol == Symbol::Function);
         // a class imported under an alias is written as it, as Rector's AliasNameResolver
-        let mut aliased: HashMap<usize, &str> = HashMap::new();
+        let mut aliased: HashMap<usize, String> = HashMap::new();
         for reference in &collector.references {
+            if let Some(written) = &reference.written {
+                if let Some((name, namespace)) =
+                    self.partial_name(&collector, &importable, &reference.fully_qualified, written)
+                {
+                    aliased.insert(reference.address, name);
+                    add_import(namespace, last_segment(namespace));
+                }
+                continue;
+            }
             if let Some(alias) = collector.aliases.get(&reference.fully_qualified) {
-                aliased.insert(reference.address, alias);
+                aliased.insert(reference.address, alias.clone());
                 continue;
             }
             if importable.get(&reference.short_name) != Some(&reference.fully_qualified) {
@@ -259,13 +345,30 @@ impl ImportFullyQualifiedNames {
                 replaced.contains(&address).then(|| new_name_as(arena, child, None))
             });
         }
-        let doc_references = if self.skip_doc_block_names {
+        let mut doc_references = if self.skip_doc_block_names {
             std::vec::Vec::new()
         } else {
             doc_references
         };
+        for name in partial_doc_names {
+            if let Some((partial_name, namespace)) =
+                self.partial_name(&collector, &importable, &name.class_name, &name.written)
+            {
+                doc_references.push(DocReference {
+                    comment: name.comment,
+                    docblock: name.docblock,
+                    start: name.start,
+                    end: name.end,
+                    fully_qualified: namespace.to_string(),
+                    short_name: partial_name,
+                    known: true,
+                    partial: true,
+                });
+            }
+        }
+        doc_references.sort_by_key(|reference| (reference.docblock, reference.start));
         for reference in shorten_doc_references(arena, root, &doc_references, &importable) {
-            add_import(&reference.fully_qualified, &reference.short_name);
+            add_import(&reference.fully_qualified, last_segment(&reference.fully_qualified));
             changed = true;
         }
 
@@ -276,13 +379,61 @@ impl ImportFullyQualifiedNames {
         insert_use_statements(arena, root, block_start, &uses);
         changed
     }
+
+    /// The configured namespace the class is under, the most specific one, as Rector's PartialNameImporter.
+    fn partial_namespace(&self, class_name: &str) -> Option<&str> {
+        partial_namespace(&self.partial_imports, class_name)
+    }
+
+    /// The name of the class under its partially imported namespace with that namespace, none to keep it as written.
+    fn partial_name<'s>(
+        &'s self,
+        collector: &Collector<'_>,
+        importable: &HashMap<String, String>,
+        class_name: &str,
+        written: &str,
+    ) -> Option<(String, &'s str)> {
+        let namespace = self.partial_namespace(class_name)?;
+        if !written.starts_with('\\') {
+            // an explicit alias is kept
+            if class_name != written && !class_name.ends_with(&format!("\\{written}")) {
+                return None;
+            }
+            // a short name without import is a class of the same namespace
+            if !written.contains('\\') && !collector.has_import(class_name) {
+                return None;
+            }
+        }
+        let imported = match collector.imported_as(namespace) {
+            Some(imported) => imported,
+            None if importable.get(last_segment(namespace)).map(String::as_str) == Some(namespace) => {
+                last_segment(namespace)
+            }
+            None => return None,
+        };
+        let partial_name = format!("{imported}{}", &class_name[namespace.len()..]);
+        (partial_name != written).then_some((partial_name, namespace))
+    }
+}
+
+fn partial_namespace<'s>(partial_imports: &'s [String], class_name: &str) -> Option<&'s str> {
+    partial_imports
+        .iter()
+        .filter(|namespace| {
+            class_name
+                .strip_prefix(namespace.as_str())
+                .is_some_and(|rest| rest.starts_with('\\'))
+        })
+        .max_by_key(|namespace| namespace.len())
+        .map(String::as_str)
 }
 
 /// Every fully qualified name in a typeable position, plus the short names a
 /// declaration or an existing `use` already claims.
 #[derive(Default)]
-struct Collector {
+struct Collector<'c> {
     import_short_classes: bool,
+    partial_imports: &'c [String],
     references: std::vec::Vec<Reference>,
     declared_short_names: HashSet<String>,
     /// Lowercased single-segment names the code writes, to the class they resolve to, as Rector's ShortNameResolver.
@@ -297,7 +448,7 @@ struct Collector {
     existing_use_names: HashMap<String, String>,
 }
 
-impl Collector {
+impl Collector<'_> {
     fn collect(&mut self, root: &Node<'_>) {
         // function and constant names live apart from class names
         let mut other_names = HashSet::new();
@@ -404,6 +555,10 @@ impl Collector {
         let Some(type_node) = type_node else {
             return;
         };
+        if let Some(reference) = self.partial_reference(type_node) {
+            self.references.push(reference);
+            return;
+        }
         let fully_qualified = match type_node {
             Node::Nullable(nullable) => return self.consider(nullable.expr.as_ref()),
             Node::Union(union) => return self.consider_all(union.types.as_deref()),
@@ -443,7 +598,108 @@ impl Collector {
             short_name: last_segment(&fully_qualified).to_string(),
             fully_qualified,
             address,
+            written: None,
         });
+    }
+
+    /// The name of a class under a partially imported namespace, however it is written.
+    fn partial_reference(&self, name: &Node<'_>) -> Option<Reference> {
+        if self.partial_imports.is_empty() {
+            return None;
+        }
+        let (fully_qualified, written) = match name {
+            Node::NameFullyQualified(fully_qualified) => {
+                let joined = join_parts(fully_qualified.parts.as_deref().unwrap_or_default())?;
+                let written = format!("\\{joined}");
+                (joined, written)
+            }
+            Node::Name(plain) => {
+                let resolved = resolved_name(name)?;
+                let written = join_parts(plain.parts.as_deref().unwrap_or_default())?;
+                (resolved.strip_prefix('\\').unwrap_or(resolved).to_string(), written)
+            }
+            _ => return None,
+        };
+        partial_namespace(self.partial_imports, &fully_qualified)?;
+        Some(Reference {
+            short_name: last_segment(&fully_qualified).to_string(),
+            fully_qualified,
+            address: address(name)?,
+            written: Some(written),
+        })
+    }
+
+    /// Whether the class can be imported under its short name: no declaration, other import, alias or bare name of
+    /// another class takes it.
+    fn is_claimable(&self, short_name: &str, fully_qualified: &str, namespace: &str) -> bool {
+        let lowered = short_name.to_lowercase();
+        // a class of the file's namespace keeps its name, as Rector's isConflictingClassLikeName
+        let is_declared = self.declared_short_names.contains(&lowered)
+            && (namespace.is_empty() || !is_in_namespace(fully_qualified, namespace));
+        if is_declared || RESERVED_CLASS_NAMES.contains(&lowered.as_str()) {
+            return false;
+        }
+        let existing = self.existing_use_names.get(&lowered);
+        let is_imported = existing.is_some_and(|existing| existing.eq_ignore_ascii_case(fully_qualified));
+        // class names are case-insensitive, `foo::class` keeps `Bar\Foo` from taking its name
+        if self
+            .bare_names
+            .get(&lowered)
+            .is_some_and(|resolved| !resolved.eq_ignore_ascii_case(fully_qualified))
+            && !is_imported
+        {
+            return false;
+        }
+        // an aliased import of a class of that short name, as Rector's isConflictingAlias
+        let fully_qualified_lowered = fully_qualified.to_lowercase();
+        if !is_imported
+            && self.aliased_uses.iter().any(|aliased| {
+                aliased.ends_with(&format!("\\{lowered}"))
+                    || (*aliased == lowered && fully_qualified_lowered == lowered)
+            })
+        {
+            return false;
+        }
+        existing.is_none() || is_imported
+    }
+
+    /// The class a docblock name stands for: by its leading backslash, an import or the namespace. None for a
+    /// plain name without import and for one under an alias, that Rector keeps.
+    fn resolve_doc_name(&self, written: &str, namespace: &str) -> Option<String> {
+        if let Some(fully_qualified) = written.strip_prefix('\\') {
+            return Some(fully_qualified.to_string());
+        }
+        let (first, rest) = match written.split_once('\\') {
+            Some((first, rest)) => (first, Some(rest)),
+            None => (written, None),
+        };
+        if self.aliases.values().any(|alias| alias == first) {
+            return None;
+        }
+        match (self.existing_use_names.get(&first.to_lowercase()), rest) {
+            (Some(imported), Some(rest)) => Some(format!("{imported}\\{rest}")),
+            (Some(imported), None) => Some(imported.clone()),
+            (None, Some(_)) => Some(prefixed(namespace, written.to_string())),
+            (None, None) => None,
+        }
+    }
+
+    /// Whether an import names the class, under its own name.
+    fn has_import(&self, class_name: &str) -> bool {
+        self.existing_use_names
+            .values()
+            .any(|imported| imported.eq_ignore_ascii_case(class_name))
+    }
+
+    /// The name an import gives the class or namespace, its alias where it has one.
+    fn imported_as(&self, class_name: &str) -> Option<&str> {
+        if let Some(alias) = self.aliases.get(class_name) {
+            return Some(alias);
+        }
+        self.existing_use_names
+            .get(&last_segment(class_name).to_lowercase())
+            .filter(|imported| *imported == class_name)
+            .map(|imported| last_segment(imported))
     }
 
     fn record_declared_name(&mut self, name: Option<&Node<'_>>) {
@@ -470,7 +726,7 @@ impl Collector {
                 list.push((short_name, fully_qualified));
             }
         }
-        for reference in &self.references {
+        for reference in self.references.iter().filter(|reference| reference.written.is_none()) {
             record(&mut code_names, &reference.short_name, &reference.fully_qualified);
         }
         for reference in doc_references {
@@ -479,38 +735,9 @@ impl Collector {
 
         let mut importable = HashMap::new();
         let mut claim = |short_name: &str, fully_qualified: &str| {
-            let lowered = short_name.to_lowercase();
-            // a class of the file's namespace keeps its name, as Rector's isConflictingClassLikeName
-            let is_declared = self.declared_short_names.contains(&lowered)
-                && (namespace.is_empty() || !is_in_namespace(fully_qualified, namespace));
-            if is_declared || RESERVED_CLASS_NAMES.contains(&lowered.as_str()) {
-                return;
+            if self.is_claimable(short_name, fully_qualified, namespace) {
+                importable.insert(short_name.to_string(), fully_qualified.to_string());
             }
-            let existing = self.existing_use_names.get(&lowered);
-            let is_imported = existing.is_some_and(|existing| existing.eq_ignore_ascii_case(fully_qualified));
-            // class names are case-insensitive, `foo::class` keeps `Bar\Foo` from taking its name
-            if self
-                .bare_names
-                .get(&lowered)
-                .is_some_and(|resolved| !resolved.eq_ignore_ascii_case(fully_qualified))
-                && !is_imported
-            {
-                return;
-            }
-            // an aliased import of a class of that short name, as Rector's isConflictingAlias
-            let fully_qualified_lowered = fully_qualified.to_lowercase();
-            if !is_imported
-                && self.aliased_uses.iter().any(|aliased| {
-                    aliased.ends_with(&format!("\\{lowered}"))
-                        || (*aliased == lowered && fully_qualified_lowered == lowered)
-                })
-            {
-                return;
-            }
-            if existing.is_some() && !is_imported {
-                return;
-            }
-            importable.insert(short_name.to_string(), fully_qualified.to_string());
         };
         for names in code_names.values() {
             // code goes first, a docblock name of another class stays as written
@@ -834,20 +1061,22 @@ fn leading_declare_count(statements: &[Node<'_>]) -> usize {
         .count()
 }
 
-/// The index of the single semicolon-form namespace, none inside when there is
-/// none; none at all for a braced namespace or several namespaces.
-fn semicolon_namespace_index(statements: &[Node<'_>]) -> Option<Option<usize>> {
+/// The index of the single namespace and whether it is a braced one, none inside when there is
+/// none; none at all for several namespaces.
+fn single_namespace_index(statements: &[Node<'_>]) -> Option<(Option<usize>, bool)> {
     let mut found = None;
+    let mut is_braced = false;
     for (index, statement) in statements.iter().enumerate() {
         let Node::StmtNamespace(namespace) = statement else {
             continue;
         };
-        if namespace.open_curly_bracket_tkn.is_some() || found.is_some() {
+        if found.is_some() {
             return None;
         }
         found = Some(index);
+        is_braced = namespace.open_curly_bracket_tkn.is_some();
     }
-    Some(found)
+    Some((found, is_braced))
 }
 
 /// The address identifying a name node.
@@ -859,7 +1088,7 @@ fn address(node: &Node<'_>) -> Option<usize> {
     }
 }
 
-/// The name written as `alias`, else as its last segment, with the trivia of the original.
+/// The name written as `alias`, a qualified one too, else as its last segment, with the trivia of the original.
 fn new_name_as<'a>(arena: &'a Arena, node: &Node<'a>, alias: Option<&str>) -> Node<'a> {
     let (separator, parts) = match node {
         Node::NameFullyQualified(name) => (name.ns_separator_tkn, name.parts.as_deref()),
@@ -880,23 +1109,32 @@ fn new_name_as<'a>(arena: &'a Arena, node: &Node<'a>, alias: Option<&str>) -> No
         );
     }
     let value = match (alias, parts.last()) {
-        (Some(alias), _) => arena.alloc_str(alias),
+        (Some(alias), _) => alias,
         (None, Some(Node::NamePart(last))) => text(last.value),
         _ => "",
     };
     let leading: Trivia<'a> = (!trivia.is_empty()).then(|| &*arena.alloc_slice_copy(&trivia));
-    let token = tokens::with_trivia(arena, tokens::token(arena, TokenId::T_STRING, value), leading);
     let mut name_parts = Vec::new_in(arena);
-    name_parts.push(
-        NamePart {
-            string_tkn: Some(token),
-            value: token.value,
-            ..Default::default()
+    let mut separators = Vec::new_in(arena);
+    for (index, segment) in value.split('\\').enumerate() {
+        let mut token = tokens::token(arena, TokenId::T_STRING, segment);
+        if index == 0 {
+            token = tokens::with_trivia(arena, token, leading);
+        } else {
+            separators.push(tokens::token(arena, TokenId::T_NS_SEPARATOR, "\\"));
         }
-        .node(arena),
-    );
+        name_parts.push(
+            NamePart {
+                string_tkn: Some(token),
+                value: token.value,
+                ..Default::default()
+            }
+            .node(arena),
+        );
+    }
     Name {
         parts: Some(name_parts),
+        separator_tkns: Some(separators),
         ..Default::default()
     }
     .node(arena)
@@ -1082,6 +1320,66 @@ fn collect_doc_references<'a>(
     known: &dyn Fn(&str) -> bool,
 ) -> std::vec::Vec<DocReference> {
     let mut references = std::vec::Vec::new();
+    for_each_doc_type(arena, root, &mut |comment, docblock, type_start, type_text| {
+        for (start, end) in fully_qualified_matches(type_text) {
+            if !is_type_name(type_text, start, end) {
+                continue;
+            }
+            let fully_qualified = &type_text[start + 1..end];
+            if !fully_qualified.contains('\\') && !import_short_classes {
+                continue;
+            }
+            references.push(DocReference {
+                comment,
+                docblock,
+                start: type_start + start,
+                end: type_start + end,
+                fully_qualified: fully_qualified.to_string(),
+                short_name: last_segment(fully_qualified).to_string(),
+                known: known(fully_qualified),
+                partial: false,
+            });
+        }
+    });
+    references
+}
+
+/// Finds the names in the types of the docblock tags, however written, of classes under a partially imported
+/// namespace.
+fn collect_partial_doc_names<'a>(
+    arena: &'a Arena,
+    root: &mut Node<'a>,
+    collector: &Collector<'_>,
+    namespace_name: &str,
+) -> std::vec::Vec<PartialDocName> {
+    let mut names = std::vec::Vec::new();
+    for_each_doc_type(arena, root, &mut |comment, docblock, type_start, type_text| {
+        for (start, end) in name_matches(type_text) {
+            if !is_type_name(type_text, start, end) {
+                continue;
+            }
+            let written = &type_text[start..end];
+            let Some(class_name) = collector.resolve_doc_name(written, namespace_name) else {
+                continue;
+            };
+            if partial_namespace(collector.partial_imports, &class_name).is_some() {
+                names.push(PartialDocName {
+                    comment,
+                    docblock,
+                    start: type_start + start,
+                    end: type_start + end,
+                    class_name,
+                    written: written.to_string(),
+                });
+            }
+        }
+    });
+    names
+}
+
+/// Calls back with the type of each docblock tag: the address of its comment, the index of the docblock in the
+/// file, the offset of the type in the comment and its text.
+fn for_each_doc_type<'a>(arena: &'a Arena, root: &mut Node<'a>, visit: &mut dyn FnMut(usize, usize, usize, &str)) {
     let mut docblock = 0;
     commentwalk::edit(arena, root, &mut |comment| {
         if !comment.starts_with("/**") {
@@ -1099,30 +1397,12 @@ fn collect_doc_references<'a>(
                     type_length(rest)
                 };
                 let type_text = &comment[type_start..type_start + length];
-                for (start, end) in fully_qualified_matches(type_text) {
-                    if !is_type_name(type_text, start, end) {
-                        continue;
-                    }
-                    let fully_qualified = &type_text[start + 1..end];
-                    if !fully_qualified.contains('\\') && !import_short_classes {
-                        continue;
-                    }
-                    references.push(DocReference {
-                        comment: comment.as_ptr() as usize,
-                        docblock,
-                        start: type_start + start,
-                        end: type_start + end,
-                        fully_qualified: fully_qualified.to_string(),
-                        short_name: last_segment(fully_qualified).to_string(),
-                        known: known(fully_qualified),
-                    });
-                }
+                visit(comment.as_ptr() as usize, docblock, type_start, type_text);
             }
             line_start += line.len();
         }
         Edit::Keep
     });
-    references
 }
 
 /// The `use` keyword of an import statement.
@@ -1194,6 +1474,7 @@ fn collect_annotation_references<'a>(
                 fully_qualified: fully_qualified.to_string(),
                 short_name: last_segment(fully_qualified).to_string(),
                 known: is_known,
+                partial: false,
             });
         }
         Edit::Keep
@@ -1320,6 +1601,35 @@ fn fully_qualified_matches(text: &str) -> std::vec::Vec<(usize, usize)> {
     matches
 }
 
+/// The byte ranges of the names in text, plain, qualified and fully qualified.
+fn name_matches(text: &str) -> std::vec::Vec<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let is_word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let mut matches = std::vec::Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if !is_word(bytes[index]) && bytes[index] != b'\\' {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < bytes.len() && (is_word(bytes[index]) || bytes[index] == b'\\') {
+            index += 1;
+        }
+        let name = text[start..index].strip_prefix('\\').unwrap_or(&text[start..index]);
+        let is_name = name.split('\\').all(|segment| {
+            segment
+                .bytes()
+                .next()
+                .is_some_and(|first| first.is_ascii_alphabetic() || first == b'_')
+        });
+        if is_name {
+            matches.push((start, index));
+        }
+    }
+    matches
+}
+
 /// Rejects a match inside a quoted literal, after a variable sign, the tail of a
 /// qualified name, or part of a constant fetch.
 fn is_type_name(type_text: &str, start: usize, end: usize) -> bool {
@@ -1349,7 +1659,9 @@ fn shorten_doc_references<'r, 'a>(
     let mut shortened = std::vec::Vec::new();
     let mut by_comment: HashMap<usize, std::vec::Vec<&DocReference>> = HashMap::new();
     for reference in references {
-        if reference.known && importable.get(&reference.short_name) == Some(&reference.fully_qualified) {
+        if reference.partial
+            || (reference.known && importable.get(&reference.short_name) == Some(&reference.fully_qualified))
+        {
             by_comment.entry(reference.comment).or_default().push(reference);
             shortened.push(reference);
         }
@@ -1365,10 +1677,76 @@ fn shorten_doc_references<'r, 'a>(
         let mut value = comment.to_string();
         for reference in comment_references.iter() {
             value.replace_range(reference.start..reference.end, &reference.short_name);
+            // a changed annotation is printed anew, as Rector's DoctrineAnnotationTagValueNode
+            let arguments = reference.start + reference.short_name.len();
+            if value[..reference.start].ends_with('@')
+                && let Some(normalized) = normalized_annotation_arguments(&value[arguments..])
+            {
+                let length = annotation_arguments_length(&value[arguments..]).unwrap_or_default();
+                value.replace_range(arguments..arguments + length, &normalized);
+            }
         }
         Edit::Rewrite(value)
     });
     shortened
+}
+
+/// The length of the `(...)` opening text, up to its closing parenthesis; none when it is not closed or spans lines.
+fn annotation_arguments_length(text: &str) -> Option<usize> {
+    if !text.starts_with('(') {
+        return None;
+    }
+    let mut depth = 0usize;
+    let mut in_string = false;
+    for (index, byte) in text.bytes().enumerate() {
+        match byte {
+            b'\n' => return None,
+            b'"' => in_string = !in_string,
+            b'(' if !in_string => depth += 1,
+            b')' if !in_string => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The `(...)` opening text as Rector prints the values of an annotation: `key=value` and items split by `, `.
+fn normalized_annotation_arguments(text: &str) -> Option<String> {
+    let arguments = &text[..annotation_arguments_length(text)?];
+    let mut normalized = String::with_capacity(arguments.len());
+    let mut in_string = false;
+    let mut characters = arguments.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character == '"' {
+            in_string = !in_string;
+        }
+        if in_string {
+            normalized.push(character);
+            continue;
+        }
+        match character {
+            ' ' | '\t' => {
+                let after_opening = normalized.ends_with(['(', '{', '=', ' ']);
+                let before_closing = matches!(characters.peek(), Some(')' | '}' | '=' | ',' | ' ' | '\t'));
+                if !after_opening && !before_closing {
+                    normalized.push(' ');
+                }
+            }
+            ',' => {
+                normalized.push_str(", ");
+                while matches!(characters.peek(), Some(' ' | '\t')) {
+                    characters.next();
+                }
+            }
+            _ => normalized.push(character),
+        }
+    }
+    Some(normalized)
 }
 
 /// A plain, relative or fully qualified name joined by `\`.
@@ -2560,6 +2938,14 @@ class Controller
     }
 
     #[test]
+    fn prints_the_values_of_an_imported_annotation_as_rector_does() {
+        check(
+            "<?php\n\nnamespace App;\n\nclass Entity\n{\n    /**\n     * @\\Doc\\ManyToMany( targetEntity = \"Comment, one\" , cascade={\"persist\",\"remove\"})\n     * @\\Doc\\OrderBy({\"createdAt\" = \"DESC\"})\n     */\n    public $property;\n}\n",
+            "<?php\n\nnamespace App;\n\nuse Doc\\ManyToMany;\nuse Doc\\OrderBy;\n\nclass Entity\n{\n    /**\n     * @ManyToMany(targetEntity=\"Comment, one\", cascade={\"persist\", \"remove\"})\n     * @OrderBy({\"createdAt\"=\"DESC\"})\n     */\n    public $property;\n}\n",
+        );
+    }
+
+    #[test]
     fn skips_an_annotation_written_without_leading_backslash_in_a_namespace() {
         let source = "<?php\n\nnamespace App;\n\n/**\n * @ORM\\Table(\"name\")\n * @Some\\Mapping\\Entity()\n */\nclass Entry\n{\n}\n";
         check(source, source);
@@ -2628,5 +3014,72 @@ class Controller
             "<?php\n\nnamespace App;\n\n\\urls\\Needprofile::run();\n\\stuff\\NeedProfile::run();\n",
             "<?php\n\nnamespace App;\n\nuse urls\\Needprofile;\n\nNeedprofile::run();\n\\stuff\\NeedProfile::run();\n",
         );
+    }
+
+    const PARTIAL: &str =
+        r#"{"remove_unused_imports": true, "import_short_classes": true, "partial_imports": ["PhpParser\\Node"]}"#;
+
+    #[test]
+    fn writes_fully_qualified_names_under_the_partially_imported_namespace() {
+        check_configured(
+            PARTIAL,
+            "<?php\n\nnamespace App;\n\nfinal class Some\n{\n    /**\n     * @return \\PhpParser\\Node\\Expr\\Assign[]\n     */\n    public function run(\\PhpParser\\Node $node, \\PhpParser\\NodeTraverser $traverser): array\n    {\n        return [new \\PhpParser\\Node\\Expr\\Assign($node, $node)];\n    }\n}\n",
+            "<?php\n\nnamespace App;\n\nuse PhpParser\\Node;\nuse PhpParser\\NodeTraverser;\n\nfinal class Some\n{\n    /**\n     * @return Node\\Expr\\Assign[]\n     */\n    public function run(Node $node, NodeTraverser $traverser): array\n    {\n        return [new Node\\Expr\\Assign($node, $node)];\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn writes_imported_classes_under_the_partially_imported_namespace() {
+        check_configured(
+            PARTIAL,
+            "<?php\n\nnamespace App;\n\nuse PhpParser\\Node\\Expr\\Assign;\nuse PhpParser\\Node\\Expr\\Variable;\n\nfinal class Some\n{\n    /**\n     * @param Variable[] $variables\n     * @return iterable<Assign>\n     */\n    public function run(array $variables): iterable\n    {\n        yield new Assign($variables[0], $variables[1]);\n    }\n}\n",
+            "<?php\n\nnamespace App;\n\nuse PhpParser\\Node;\n\nfinal class Some\n{\n    /**\n     * @param Node\\Expr\\Variable[] $variables\n     * @return iterable<Node\\Expr\\Assign>\n     */\n    public function run(array $variables): iterable\n    {\n        yield new Node\\Expr\\Assign($variables[0], $variables[1]);\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn writes_a_nested_partial_name_under_the_configured_namespace() {
+        check_configured(
+            PARTIAL,
+            "<?php\n\nnamespace App;\n\nuse PhpParser\\Node\\Expr;\n\nfunction run(Expr $expr): bool\n{\n    return $expr instanceof Expr\\Assign;\n}\n",
+            "<?php\n\nnamespace App;\n\nuse PhpParser\\Node;\n\nfunction run(Node\\Expr $expr): bool\n{\n    return $expr instanceof Node\\Expr\\Assign;\n}\n",
+        );
+    }
+
+    #[test]
+    fn writes_a_partial_name_under_the_alias_of_the_namespace() {
+        check_configured(
+            PARTIAL,
+            "<?php\n\nnamespace App;\n\nuse PhpParser\\Node as PhpParserNode;\nuse PhpParser\\Node\\Expr\\Assign;\n\nfunction run(PhpParserNode $node): bool\n{\n    return $node instanceof Assign;\n}\n",
+            "<?php\n\nnamespace App;\n\nuse PhpParser\\Node as PhpParserNode;\n\nfunction run(PhpParserNode $node): bool\n{\n    return $node instanceof PhpParserNode\\Expr\\Assign;\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_partial_names_an_alias_a_conflict_or_the_namespace_gives() {
+        for source in [
+            "<?php\n\nnamespace App;\n\nuse PhpParser\\Node\\Expr\\Assign as AssignExpr;\n\n/**\n * @return AssignExpr[]\n */\nfunction run(AssignExpr $assign): array\n{\n    return [$assign];\n}\n",
+            "<?php\n\nnamespace App;\n\nuse PhpParser\\Node;\n\n/**\n * @return iterable<Node\\Expr\\Assign>\n */\nfunction run(Node\\Expr $expr): iterable\n{\n    yield new Node\\Expr\\Assign($expr, $expr);\n}\n",
+            "<?php\n\nnamespace App;\n\nuse PhpParser\\Node\\Expr\\Assign;\n\nfinal class Node\n{\n    public function run(Assign $assign): void\n    {\n    }\n}\n",
+            "<?php\n\nnamespace App;\n\nuse PhpParser\\Node\\Expr\\Assign;\nuse PHPStan\\PhpDocParser\\Ast\\Node;\n\n/**\n * @return Assign[]\n */\nfunction run(Node $node, Assign $assign): array\n{\n    return [$assign];\n}\n",
+            "<?php\n\nnamespace App;\n\nuse Lib\\Tree as Node;\n\nfunction run(\\PhpParser\\Node\\Expr\\Assign $assign, Node\\Leaf $leaf): void\n{\n}\n",
+            "<?php\n\nnamespace PhpParser\\Node\\Expr;\n\n/**\n * @return Assign[]\n */\nfunction run(Assign $assign): array\n{\n    return [$assign];\n}\n",
+            "<?php\n\nnamespace App;\n\nfunction run(\\PhpParser\\Node\\Expr\\Assign $assign, Node $node): void\n{\n}\n",
+        ] {
+            check_configured(PARTIAL, source, source);
+        }
+    }
+
+    #[test]
+    fn shortens_a_global_class_in_a_braced_namespace_without_import() {
+        let configuration = r#"{"import_short_classes": true}"#;
+        check_configured(
+            configuration,
+            "<?php\n\nnamespace\n{\n    function create()\n    {\n        return new \\DateTime();\n    }\n}\n",
+            "<?php\n\nnamespace\n{\n    function create()\n    {\n        return new DateTime();\n    }\n}\n",
+        );
+        let source =
+            "<?php\n\nnamespace App\n{\n    function create()\n    {\n        return new \\Lib\\Item();\n    }\n}\n";
+        check_configured(configuration, source, source);
     }
 }
