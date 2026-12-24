@@ -22,12 +22,8 @@ rector-doctrine/tests/Set/TypedCollections/Fixture/param_type_position.php.inc
 rector-doctrine/tests/Set/TypedCollections/Fixture/remove_nullable_on_param_array.php.inc
 rector-doctrine/tests/Set/TypedCollectionsWithoutImportNames/Fixture/param_type_position.php.inc
 rector-doctrine/tests/Set/TypedCollectionsWithoutImportNames/Fixture/remove_nullable_on_param_array.php.inc
-rector-downgrade-php/rules-tests/DowngradePhp80/Rector/Expression/DowngradeMatchToSwitchRector/Fixture/assign_method_call_on_match.php.inc
-rector-downgrade-php/rules-tests/DowngradePhp80/Rector/Expression/DowngradeMatchToSwitchRector/Fixture/method_call_on_match.php.inc
-rector-downgrade-php/rules-tests/DowngradePhp80/Rector/Expression/DowngradeMatchToSwitchRector/Fixture/return_method_call_on_match.php.inc
 rector-downgrade-php/rules-tests/DowngradePhp80/Rector/MethodCall/DowngradeNamedArgumentRector/Fixture/rector_configuration.php.inc
 rector-downgrade-php/rules-tests/DowngradePhp84/Rector/FuncCall/DowngradeExitNamedArgumentRector/Fixture/fixture.php.inc
-rector-downgrade-php/rules-tests/DowngradePhp85/Rector/StmtsAwareInterface/DowngradePipeOperatorRector/Fixture/pipe_with_call_returning_callable.php.inc
 rector-downgrade-php/tests/Issues/DowngradeAttributeSameLineWithPromotion/Fixture/fixture.php.inc
 rector-downgrade-php/tests/Issues/DowngradeNamedTrailing/Fixture/fixture.php.inc
 rector-downgrade-php/tests/Issues/DowngradeNewInArrayInitializerPromotion/Fixture/new_in_array.php.inc
@@ -153,6 +149,9 @@ rector-src/tests/Issues/PrintAnonymousClassSpaced/Fixture/skip_space_changed_par
 rector-src/tests/Issues/PrintStringNowDocUnderAttributeTarget/Fixture/fixture.php.inc
 rector-src/tests/Issues/ReturnEmptyNodes/Fixture/empty_if_stmts.php.inc
 rector-src/tests/Issues/ScopeNotAvailable/FixtureForeachValue/fixture.php.inc
+rector-src/tests/Issues/SkipImportPaths/Fixture/import_names.php.inc
+rector-src/tests/Issues/SkipImportPaths/Fixture/skip_import_names.php.inc
+rector-src/tests/Issues/SkipImportPaths/Fixture/skip_unused_import.php.inc
 rector-src/tests/Issues/SplitMultiAssignRemovePrivate/Fixture/multi_assign_extract.php.inc
 rector-src/tests/Issues/TernaryNarrowedScopeRefresh/Fixture/keep_args_of_narrowed_call_in_ternary.php.inc
 rector-src/tests/Issues/WithPhpSets/Fixture/fixture.php.inc
