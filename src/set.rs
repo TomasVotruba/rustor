@@ -1373,7 +1373,7 @@ const ANNOTATION_TO_ATTRIBUTE_RULES: [&str; 2] = ["annotation-to-attribute", "ne
 
 /// Rules that change what another one leaves, with that rule: they run after it whatever the given order, as Rector
 /// runs the rules again on a file they changed.
-const RUN_AFTER: [(&str, &str); 7] = [
+const RUN_AFTER: [(&str, &str); 8] = [
     ("add-return-type-declaration", "rename-class"),
     (
         "assert-false-strpos-to-contains",
@@ -1381,6 +1381,7 @@ const RUN_AFTER: [(&str, &str); 7] = [
     ),
     ("command-configure-to-attribute", "command-property-to-attribute"),
     ("downgrade-new-in-initializer", "downgrade-property-promotion"),
+    ("downgrade-new-in-initializer", "downgrade-readonly-property"),
     ("remove-dead-instance-of", "explicit-nullable-object-instance"),
     ("remove-dead-statement", "remove-unused-variable-assign"),
     ("split-double-assign", "remove-unused-private-property"),
@@ -1666,6 +1667,10 @@ final class BridgeImplementationTest extends \\PHPUnit\\Framework\\TestCase
                 "command-property-to-attribute",
                 "command-configure-to-attribute"
             ]
+        );
+        assert_eq!(
+            names(&["downgrade-new-in-initializer", "downgrade-readonly-property"]),
+            ["downgrade-readonly-property", "downgrade-new-in-initializer"]
         );
         assert_eq!(
             names(&["command-property-to-attribute", "command-configure-to-attribute"]),
