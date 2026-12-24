@@ -1,4 +1,4 @@
-use php_parser::ast::{Arena, Argument, ExprClassConstFetch, IntoNode, Node, Vec};
+use php_parser::ast::{Arena, Argument, ExprClassConstFetch, IntoNode, Node, StmtClass, Vec};
 use php_parser::token::{Token, TokenId};
 
 use crate::rule::internal::nodeutil::{fully_qualified_name, identifier};
@@ -6,7 +6,8 @@ use crate::rule::internal::nodewalk::{leading_token, set_leading_trivia};
 use crate::rule::internal::tokens::{self, Trivia, whitespace_only};
 
 use super::call::{call_name, call_of, call_positional_arguments, rename_call};
-use super::test_case_call::{inspect_scoped, is_test_case_call};
+use super::extends_test_case;
+use super::test_case_call::{inspect_scoped_by, is_test_case_call};
 
 /// A call to a PHPUnit assertion method: `$this->name()`, `self::name()`,
 /// `static::name()` or `parent::name()` inside a test case, or
@@ -20,7 +21,17 @@ pub struct AssertCall<'t, 'a> {
 /// Calls visit for every assertion call under root, parents before the calls
 /// in their arguments.
 pub fn inspect_assert_calls<'a>(arena: &'a Arena, root: &mut Node<'a>, visit: &mut dyn FnMut(&mut AssertCall<'_, 'a>)) {
-    inspect_scoped(root, false, &mut |node, in_test_case| {
+    inspect_assert_calls_by(arena, root, &|class| extends_test_case(class), visit);
+}
+
+/// Like [`inspect_assert_calls`], is_test_case telling which classes are test cases.
+pub(super) fn inspect_assert_calls_by<'a>(
+    arena: &'a Arena,
+    root: &mut Node<'a>,
+    is_test_case: &dyn Fn(&StmtClass<'_>) -> bool,
+    visit: &mut dyn FnMut(&mut AssertCall<'_, 'a>),
+) {
+    inspect_scoped_by(root, false, is_test_case, &mut |node, in_test_case| {
         if let Some(mut call) = assert_call_of(arena, node, in_test_case) {
             visit(&mut call);
         }

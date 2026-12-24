@@ -1,4 +1,4 @@
-use php_parser::ast::{Node, StmtClassMethod, StmtTrait};
+use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtTrait};
 use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use crate::rule::internal::docblock::{count_tags, doc_comment, method_leading_token};
@@ -27,9 +27,18 @@ pub fn is_test_method(method: &StmtClassMethod<'_>) -> bool {
 /// namespace, or a method named `test*` - as Rector's TestsNodeAnalyzer reads
 /// a trait, whose using class it cannot see.
 pub fn each_test_method<'t, 'a>(root: &'t Node<'a>, visit: &mut dyn FnMut(&'t StmtClassMethod<'a>)) {
+    each_test_method_by(root, &|class| extends_test_case(class), visit);
+}
+
+/// Like [`each_test_method`], is_test_case telling which classes are test cases.
+pub(super) fn each_test_method_by<'t, 'a>(
+    root: &'t Node<'a>,
+    is_test_case: &dyn Fn(&StmtClass<'_>) -> bool,
+    visit: &mut dyn FnMut(&'t StmtClassMethod<'a>),
+) {
     inspect(root, &mut |node| {
         let (statements, trait_filter) = match node {
-            Node::StmtClass(class) if extends_test_case(class) => (class.stmts.as_deref(), None),
+            Node::StmtClass(class) if is_test_case(class) => (class.stmts.as_deref(), None),
             Node::StmtTrait(r#trait) => (r#trait.stmts.as_deref(), Some(in_tests_namespace(r#trait))),
             _ => return true,
         };
@@ -46,9 +55,18 @@ pub fn each_test_method<'t, 'a>(root: &'t Node<'a>, visit: &mut dyn FnMut(&'t St
 
 /// Like [`each_test_method`], handing over the `Node::StmtClassMethod` to change.
 pub fn each_test_method_mut<'a>(root: &mut Node<'a>, visit: &mut dyn FnMut(&mut Node<'a>)) {
+    each_test_method_mut_by(root, &|class| extends_test_case(class), visit);
+}
+
+/// Like [`each_test_method_mut`], is_test_case telling which classes are test cases.
+pub(super) fn each_test_method_mut_by<'a>(
+    root: &mut Node<'a>,
+    is_test_case: &dyn Fn(&StmtClass<'_>) -> bool,
+    visit: &mut dyn FnMut(&mut Node<'a>),
+) {
     inspect_mut(root, &mut |node| {
         let (statements, trait_filter) = match node {
-            Node::StmtClass(class) if extends_test_case(class) => (class.stmts.as_deref_mut(), None),
+            Node::StmtClass(class) if is_test_case(class) => (class.stmts.as_deref_mut(), None),
             Node::StmtTrait(r#trait) => {
                 let in_tests = in_tests_namespace(r#trait);
                 (r#trait.stmts.as_deref_mut(), Some(in_tests))

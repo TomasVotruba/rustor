@@ -19,7 +19,7 @@ use crate::rule::internal::localcallee::is_this;
 use crate::rule::internal::methodreturn::file_registry;
 use crate::rule::internal::nodeutil::identifier_name;
 use crate::rule::internal::nodewalk::{inspect, inspect_mut, leading_token};
-use crate::rule::internal::phpunit::extends_test_case;
+use crate::rule::internal::phpunit::TestClasses;
 use crate::rule::internal::propertyinit::has_modifier;
 use crate::rule::internal::propertywrite;
 use crate::rule::internal::tokens;
@@ -45,11 +45,12 @@ pub fn apply<'a>(
         }
     };
     let imports = docclass::collect(root);
+    let test_classes = TestClasses::with_class_registry(root, Some(class_registry));
 
     let mut changed = false;
     inspect_mut(root, &mut |node| {
         if matches!(node, Node::StmtClass(_)) {
-            changed |= type_class(arena, node, class_registry, &imports, is_target);
+            changed |= type_class(arena, node, class_registry, &test_classes, &imports, is_target);
         }
         true
     });
@@ -68,10 +69,11 @@ fn type_class<'a>(
     arena: &'a Arena,
     class_node: &mut Node<'a>,
     class_registry: &Registry,
+    test_classes: &TestClasses,
     imports: &Imports,
     is_target: &dyn Fn(&Node<'_>) -> bool,
 ) -> bool {
-    let typings = typings(class_node, class_registry, imports, is_target);
+    let typings = typings(class_node, class_registry, test_classes, imports, is_target);
     let Node::StmtClass(class) = class_node else {
         return false;
     };
@@ -98,6 +100,7 @@ fn type_class<'a>(
 fn typings(
     class_node: &Node<'_>,
     class_registry: &Registry,
+    test_classes: &TestClasses,
     imports: &Imports,
     is_target: &dyn Fn(&Node<'_>) -> bool,
 ) -> Vec<Typing> {
@@ -105,7 +108,7 @@ fn typings(
     let Node::StmtClass(class) = class_node else {
         return typings;
     };
-    if class.name.is_none() || !extends_test_case(class) || !set_up_always_runs(class, class_registry) {
+    if class.name.is_none() || !test_classes.is_test_case(class) || !set_up_always_runs(class, class_registry) {
         return typings;
     }
     let Some(set_up) = find_method(class, "setUp") else {

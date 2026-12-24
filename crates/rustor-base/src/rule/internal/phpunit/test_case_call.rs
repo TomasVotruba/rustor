@@ -66,37 +66,57 @@ pub fn is_test_case_call(call: &Node<'_>, in_test_case: bool) -> bool {
 /// node sits in a test case, judged by [`extends_test_case`]; a class nested
 /// inside one starts afresh. Children are walked only when visit returns true.
 pub fn inspect_scoped<'a>(node: &mut Node<'a>, in_test_case: bool, visit: &mut dyn FnMut(&mut Node<'a>, bool) -> bool) {
+    inspect_scoped_by(node, in_test_case, &|class| extends_test_case(class), visit);
+}
+
+/// Like [`inspect_scoped`], is_test_case telling which classes are test cases.
+pub(super) fn inspect_scoped_by<'a>(
+    node: &mut Node<'a>,
+    in_test_case: bool,
+    is_test_case: &dyn Fn(&StmtClass<'_>) -> bool,
+    visit: &mut dyn FnMut(&mut Node<'a>, bool) -> bool,
+) {
     if !visit(node, in_test_case) {
         return;
     }
     for_each_child_mut(node, &mut |child| {
         let child_in_test_case = match child {
-            Node::StmtClass(class) => class.name.is_some() && extends_test_case(class),
+            Node::StmtClass(class) => class.name.is_some() && is_test_case(class),
             Node::StmtTrait(_) | Node::StmtInterface(_) | Node::StmtEnum(_) => false,
             _ => in_test_case,
         };
-        inspect_scoped(child, child_in_test_case, visit);
+        inspect_scoped_by(child, child_in_test_case, is_test_case, visit);
     });
 }
 
 /// Like [`inspect_scoped`], read-only and always descending.
-pub(super) fn walk_scoped<'t, 'a>(node: &'t Node<'a>, in_test_case: bool, visit: &mut dyn FnMut(&'t Node<'a>, bool)) {
+pub(super) fn walk_scoped<'t, 'a>(
+    node: &'t Node<'a>,
+    in_test_case: bool,
+    is_test_case: &dyn Fn(&StmtClass<'_>) -> bool,
+    visit: &mut dyn FnMut(&'t Node<'a>, bool),
+) {
     visit(node, in_test_case);
     for_each_child(node, &mut |child| {
         let child_in_test_case = match child {
-            Node::StmtClass(class) => class.name.is_some() && extends_test_case(class),
+            Node::StmtClass(class) => class.name.is_some() && is_test_case(class),
             Node::StmtTrait(_) | Node::StmtInterface(_) | Node::StmtEnum(_) => false,
             _ => in_test_case,
         };
-        walk_scoped(child, child_in_test_case, visit);
+        walk_scoped(child, child_in_test_case, is_test_case, visit);
     });
 }
 
 /// The [`is_test_case_call`] calls under root that name a method, a call
 /// judged in test case context when its innermost class extends a test case.
 pub fn test_case_calls(root: &Node<'_>) -> CallSet {
+    test_case_calls_by(root, &|class| extends_test_case(class))
+}
+
+/// Like [`test_case_calls`], is_test_case telling which classes are test cases.
+pub(super) fn test_case_calls_by(root: &Node<'_>, is_test_case: &dyn Fn(&StmtClass<'_>) -> bool) -> CallSet {
     let mut calls = CallSet::default();
-    walk_scoped(root, false, &mut |node, in_test_case| {
+    walk_scoped(root, false, is_test_case, &mut |node, in_test_case| {
         let is_call = matches!(node, Node::ExprMethodCall(_) | Node::ExprStaticCall(_));
         if is_call && is_test_case_call(node, in_test_case) && call_name(node).is_some() {
             calls.insert(node);
@@ -107,9 +127,18 @@ pub fn test_case_calls(root: &Node<'_>) -> CallSet {
 
 /// Calls visit for every class of the tree extending a test case.
 pub fn each_test_case<'t, 'a>(root: &'t Node<'a>, visit: &mut dyn FnMut(&'t StmtClass<'a>)) {
+    each_test_case_by(root, &|class| extends_test_case(class), visit);
+}
+
+/// Like [`each_test_case`], is_test_case telling which classes are test cases.
+pub(super) fn each_test_case_by<'t, 'a>(
+    root: &'t Node<'a>,
+    is_test_case: &dyn Fn(&StmtClass<'_>) -> bool,
+    visit: &mut dyn FnMut(&'t StmtClass<'a>),
+) {
     inspect(root, &mut |node| {
         if let Node::StmtClass(class) = node
-            && extends_test_case(class)
+            && is_test_case(class)
         {
             visit(class);
         }
@@ -119,8 +148,17 @@ pub fn each_test_case<'t, 'a>(root: &'t Node<'a>, visit: &mut dyn FnMut(&'t Stmt
 
 /// Like [`each_test_case`], handing over the `Node::StmtClass` to change.
 pub fn each_test_case_mut<'a>(root: &mut Node<'a>, visit: &mut dyn FnMut(&mut Node<'a>)) {
+    each_test_case_mut_by(root, &|class| extends_test_case(class), visit);
+}
+
+/// Like [`each_test_case_mut`], is_test_case telling which classes are test cases.
+pub(super) fn each_test_case_mut_by<'a>(
+    root: &mut Node<'a>,
+    is_test_case: &dyn Fn(&StmtClass<'_>) -> bool,
+    visit: &mut dyn FnMut(&mut Node<'a>),
+) {
     inspect_mut(root, &mut |node| {
-        if matches!(node, Node::StmtClass(class) if extends_test_case(class)) {
+        if matches!(node, Node::StmtClass(class) if is_test_case(class)) {
             visit(node);
         }
         true
@@ -161,11 +199,20 @@ pub fn is_own_call(node: &Node<'_>, names: &[&str]) -> bool {
 /// Walks the body of every class that extends a PHPUnit test case, handing
 /// each node to visit like [`inspect_mut`].
 pub fn inspect_test_classes<'a>(root: &mut Node<'a>, visit: &mut dyn FnMut(&mut Node<'a>) -> bool) {
+    inspect_test_classes_by(root, &|class| extends_test_case(class), visit);
+}
+
+/// Like [`inspect_test_classes`], is_test_case telling which classes are test cases.
+pub(super) fn inspect_test_classes_by<'a>(
+    root: &mut Node<'a>,
+    is_test_case: &dyn Fn(&StmtClass<'_>) -> bool,
+    visit: &mut dyn FnMut(&mut Node<'a>) -> bool,
+) {
     inspect_mut(root, &mut |node| {
         let Node::StmtClass(class) = node else {
             return true;
         };
-        if extends_test_case(class) {
+        if is_test_case(class) {
             for statement in class.stmts.iter_mut().flatten() {
                 inspect_mut(statement, visit);
             }

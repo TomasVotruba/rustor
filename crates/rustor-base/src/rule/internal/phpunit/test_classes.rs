@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use php_parser::ast::{Node, StmtClass};
+use php_parser::ast::{Arena, Node, StmtClass, StmtClassMethod};
 use php_parser::visitor::classresolver::Registry;
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
@@ -9,14 +9,20 @@ use crate::rule::internal::classscope::{Kind, Scope};
 use crate::rule::internal::nodeutil::identifier_name;
 use crate::rule::internal::nodewalk::inspect;
 
+use super::assert_call::{AssertCall, inspect_assert_calls_by};
+use super::by_value::by_value_assert_calls_by;
 use super::call::read_call;
-use super::test_case_call::{is_self_reference, is_test_case_call};
+use super::test_case_call::{
+    CallSet, each_test_case_by, each_test_case_mut_by, inspect_scoped_by, inspect_test_classes_by, is_self_reference,
+    is_test_case_call, test_case_calls_by,
+};
+use super::test_method::{each_test_method_by, each_test_method_mut_by};
 use super::{TEST_CASE_CLASS, extends_test_case};
 
 /// Answers which classes of one file are PHPUnit test cases: a class whose
 /// parent ends in `TestCase`, or one the registry proves extends
 /// PHPUnit\Framework\TestCase or a class ending in `TestCase`, e.g. a vendor
-/// one, through collected classes. The registry is
+/// one, through collected and vendor classes. The registry is
 /// asked up front for the classes the file declares and calls statically.
 #[derive(Debug, Default)]
 pub struct TestClasses {
@@ -42,11 +48,11 @@ impl TestClasses {
         match class_registry {
             Some(registry) => Self::collect(root, &|class_fqn| {
                 registry.is_subtype_of(class_fqn, TEST_CASE_CLASS)
-                    || registry.parent_names(class_fqn).iter().any(|parent| {
+                    || registry.ancestor_names(class_fqn).iter().any(|parent| {
                         parent
                             .rsplit('\\')
                             .next()
-                            .is_some_and(|name| name.ends_with("TestCase"))
+                            .is_some_and(|name| name.to_ascii_lowercase().ends_with("testcase"))
                     })
             }),
             None => Self::new(root, None),
@@ -88,6 +94,61 @@ impl TestClasses {
         extends_test_case(class)
             || attributes_resolved_name(&class.attributes)
                 .is_some_and(|class_fqn| self.test_case_subclasses.contains(class_fqn))
+    }
+
+    /// Calls visit for every test case class of the tree, see [`super::each_test_case`].
+    pub fn each<'t, 'a>(&self, root: &'t Node<'a>, visit: &mut dyn FnMut(&'t StmtClass<'a>)) {
+        each_test_case_by(root, &|class| self.is_test_case(class), visit);
+    }
+
+    /// Like [`TestClasses::each`], handing over the `Node::StmtClass` to change.
+    pub fn each_mut<'a>(&self, root: &mut Node<'a>, visit: &mut dyn FnMut(&mut Node<'a>)) {
+        each_test_case_mut_by(root, &|class| self.is_test_case(class), visit);
+    }
+
+    /// Walks the body of every test case class, see [`super::inspect_test_classes`].
+    pub fn inspect_bodies<'a>(&self, root: &mut Node<'a>, visit: &mut dyn FnMut(&mut Node<'a>) -> bool) {
+        inspect_test_classes_by(root, &|class| self.is_test_case(class), visit);
+    }
+
+    /// The test case calls under root, see [`super::test_case_calls`].
+    pub fn calls(&self, root: &Node<'_>) -> CallSet {
+        test_case_calls_by(root, &|class| self.is_test_case(class))
+    }
+
+    /// Walks node telling whether each node sits in a test case, see [`super::inspect_scoped`].
+    pub fn inspect_scoped<'a>(
+        &self,
+        node: &mut Node<'a>,
+        in_test_case: bool,
+        visit: &mut dyn FnMut(&mut Node<'a>, bool) -> bool,
+    ) {
+        inspect_scoped_by(node, in_test_case, &|class| self.is_test_case(class), visit);
+    }
+
+    /// Calls visit for every assertion call under root, see [`super::inspect_assert_calls`].
+    pub fn inspect_assert_calls<'a>(
+        &self,
+        arena: &'a Arena,
+        root: &mut Node<'a>,
+        visit: &mut dyn FnMut(&mut AssertCall<'_, 'a>),
+    ) {
+        inspect_assert_calls_by(arena, root, &|class| self.is_test_case(class), visit);
+    }
+
+    /// The by-value assert calls under root, see [`super::by_value_assert_calls`].
+    pub fn by_value_assert_calls(&self, root: &Node<'_>) -> CallSet {
+        by_value_assert_calls_by(root, &|class| self.is_test_case(class))
+    }
+
+    /// Calls visit for every test method, see [`super::each_test_method`].
+    pub fn each_test_method<'t, 'a>(&self, root: &'t Node<'a>, visit: &mut dyn FnMut(&'t StmtClassMethod<'a>)) {
+        each_test_method_by(root, &|class| self.is_test_case(class), visit);
+    }
+
+    /// Like [`TestClasses::each_test_method`], handing over the `Node::StmtClassMethod` to change.
+    pub fn each_test_method_mut<'a>(&self, root: &mut Node<'a>, visit: &mut dyn FnMut(&mut Node<'a>)) {
+        each_test_method_mut_by(root, &|class| self.is_test_case(class), visit);
     }
 
     /// Whether a node in scope sits in a test case class body.

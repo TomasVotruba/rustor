@@ -7,7 +7,7 @@ use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::mockpropertyvar::{self, Options};
-use rustor_base::rule::internal::phpunit::STUB_CLASS;
+use rustor_base::rule::internal::phpunit::{STUB_CLASS, TestClasses};
 
 /// Adds the intersection @var tags.
 pub struct AddStubIntersectionVarToStubProperty;
@@ -22,9 +22,11 @@ impl Rule for AddStubIntersectionVarToStubProperty {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::new(root, None);
         mockpropertyvar::apply(
             context.arena,
             root,
+            &test_classes,
             &Options {
                 double_class: STUB_CLASS,
                 create_method: "createStub",

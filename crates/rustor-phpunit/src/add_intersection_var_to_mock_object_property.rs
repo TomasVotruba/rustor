@@ -7,7 +7,7 @@ use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::mockpropertyvar::{self, Options};
-use rustor_base::rule::internal::phpunit::MOCK_OBJECT_CLASS;
+use rustor_base::rule::internal::phpunit::{MOCK_OBJECT_CLASS, TestClasses};
 
 /// Adds the intersection @var tags.
 pub struct AddIntersectionVarToMockObjectProperty;
@@ -23,7 +23,8 @@ impl Rule for AddIntersectionVarToMockObjectProperty {
             create_method: "createMock",
             var_tag_fallback: false,
         };
-        mockpropertyvar::apply(context.arena, root, &options)
+        let test_classes = TestClasses::new(root, None);
+        mockpropertyvar::apply(context.arena, root, &test_classes, &options)
     }
 }
 

@@ -16,7 +16,7 @@ use super::docblock::{
 };
 use super::nodeutil::{has_modifier_in, identifier_name};
 use super::nodewalk::inspect_mut;
-use super::phpunit::extends_test_case;
+use super::phpunit::TestClasses;
 use super::propertywrite;
 
 /// Which double the property is typed with.
@@ -31,13 +31,13 @@ pub struct Options {
 }
 
 /// Documents the eligible properties of every test case under root.
-pub fn apply<'a>(arena: &'a Arena, root: &mut Node<'a>, options: &Options) -> bool {
+pub fn apply<'a>(arena: &'a Arena, root: &mut Node<'a>, test_classes: &TestClasses, options: &Options) -> bool {
     let mut changed = false;
     inspect_mut(root, &mut |node| {
         if !matches!(node, Node::StmtClass(_)) {
             return true;
         }
-        if matches!(node, Node::StmtClass(class) if extends_test_case(class)) {
+        if matches!(node, Node::StmtClass(class) if test_classes.is_test_case(class)) {
             changed |= refactor_class(arena, node, options);
         }
         false
@@ -277,7 +277,7 @@ fn trim_backslash(name: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::{Options, apply};
+    use super::{Options, TestClasses, apply};
     use crate::testing::{print, with_root};
 
     const MOCK_OBJECT: Options = Options {
@@ -288,7 +288,8 @@ mod tests {
 
     fn assert_applied(source: &str, expected: &str) {
         let actual = with_root(source, |arena, root| {
-            apply(arena, root, &MOCK_OBJECT);
+            let test_classes = TestClasses::new(root, None);
+            apply(arena, root, &test_classes, &MOCK_OBJECT);
             print(root)
         });
         assert_eq!(actual, expected);

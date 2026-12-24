@@ -666,6 +666,25 @@ impl Registry {
             .any(|interface_fqn| self.is_subtype_of_seen(interface_fqn, ancestor_fqn, seen))
     }
 
+    /// The parents of the class, nearest first, through collected declarations,
+    /// then vendor ones. The last one may be a class neither holds. Vendor
+    /// parents come lowercased.
+    pub fn ancestor_names(&self, class_fqn: &str) -> Vec<String> {
+        let mut parents: Vec<String> = self.parent_names(class_fqn).into_iter().map(str::to_string).collect();
+        let Some(signatures) = self.signatures.as_deref() else {
+            return parents;
+        };
+        let mut current = parents.last().cloned().unwrap_or_else(|| class_fqn.to_string());
+        while let Some(parent) = signatures.parent(&current)
+            && !parent.is_empty()
+            && !parents.iter().any(|known| known.eq_ignore_ascii_case(parent))
+        {
+            parents.push(parent.to_string());
+            current = parent.to_string();
+        }
+        parents
+    }
+
     /// The parents of the class, nearest first, through collected declarations.
     /// The last one may be a class the registry does not hold.
     pub fn parent_names(&self, class_fqn: &str) -> Vec<&str> {
