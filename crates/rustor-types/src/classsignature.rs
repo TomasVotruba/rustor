@@ -724,6 +724,11 @@ impl Collector {
             .is_some_and(|declaration| !declaration.ambiguous && declaration.final_constants.contains(constant_name))
     }
 
+    /// Whether a class-like of the name is collected, autoloaded from vendor or one of the known vendor stubs.
+    pub fn declares(&self, class_fqn: &str) -> bool {
+        self.class(&normalize(class_fqn)).is_some()
+    }
+
     /// Whether the name is known to be a class, not an interface: declared once
     /// in a collected file, or one of PHP's own throwable classes.
     pub fn is_class(&self, class_fqn: &str) -> bool {
