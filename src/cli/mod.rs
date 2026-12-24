@@ -33,6 +33,8 @@ use crate::typeguard;
 
 /// The grammar files are parsed with.
 const PHP_VERSION: Version = Version::new(8, 4);
+/// The grammar for files the first one rejects: `$name{0}` or a class named `Match` is PHP 7 only.
+const LEGACY_PHP_VERSION: Version = Version::new(7, 4);
 
 #[derive(Parser)]
 #[command(name = "rustor", version, about = "Fixes PHP code, a Rust port of Rector")]
@@ -655,9 +657,11 @@ fn collect_php_files(path: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<(
 }
 
 fn parse_source<'a>(arena: &'a Arena, source: &'a [u8]) -> Option<Node<'a>> {
-    let config = Config {
-        version: Some(PHP_VERSION),
-    };
+    parse_as(arena, source, PHP_VERSION).or_else(|| parse_as(arena, source, LEGACY_PHP_VERSION))
+}
+
+fn parse_as<'a>(arena: &'a Arena, source: &'a [u8], version: Version) -> Option<Node<'a>> {
+    let config = Config { version: Some(version) };
     let result = parse(arena, source, config).ok()?;
     if !result.errors.is_empty() {
         return None;
@@ -815,6 +819,19 @@ mod tests {
             ),
             Outcome::Skipped("parse error")
         );
+    }
+
+    #[test]
+    fn parses_php7_only_syntax() {
+        let arena = Arena::new();
+        assert!(
+            parse_source(
+                &arena,
+                b"<?php\nuse A\\Match;\nfunction run(Match $match) { return $name{0}; }\n"
+            )
+            .is_some()
+        );
+        assert!(parse_source(&arena, b"<?php match ($a) { 1 => $name{0} };\n").is_none());
     }
 
     #[test]

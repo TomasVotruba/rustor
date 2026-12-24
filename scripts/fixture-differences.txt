@@ -1,8 +1,5 @@
-rector-doctrine/tests/ComposerBased/Fixture/version_bound_odm_renames.php.inc
 rector-downgrade-php/tests/Issues/DowngradeThrowNullsafe/Fixture/fixture.php.inc
 rector-phpunit/tests/Issues/PHPUnit10DataProvider/Fixture/some_test.php.inc
-rector-src/rules-tests/Php74/Rector/ArrayDimFetch/CurlyToSquareBracketArrayStringRector/Fixture/OnTrait.php.inc
-rector-src/rules-tests/Php74/Rector/ArrayDimFetch/CurlyToSquareBracketArrayStringRector/Fixture/fixture.php.inc
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_arg_value.php.inc
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_attribute_value.php.inc
 rector-src/tests/Issues/InheritedConstructorFromOtherFile/Fixture/inherited_constructor_from_other_file.php.inc

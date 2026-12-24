@@ -57,7 +57,7 @@ impl Rule for Php4ConstructorToConstruct {
         {
             return false;
         }
-        if declares_namespace(root) {
+        if declares_namespace(root) || has_curly_offset(root) {
             return false;
         }
         let local;
@@ -80,6 +80,23 @@ impl Rule for Php4ConstructorToConstruct {
         });
         changed
     }
+}
+
+/// Whether the file reads an offset as `$value{0}`: PHPStan cannot parse it, so Rector finds no reflection of the
+/// classes in the file and skips them.
+fn has_curly_offset(root: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(root, &mut |node| {
+        if let Node::ExprArrayDimFetch(fetch) = node
+            && fetch
+                .open_bracket_tkn
+                .is_some_and(|open| open.id == TokenId::char(b'{'))
+        {
+            found = true;
+        }
+        !found
+    });
+    found
 }
 
 /// Whether the file puts its declarations in a named namespace; the global
@@ -301,6 +318,17 @@ mod tests {
         check(
             "<?php class Registry { public function Registry() {} }",
             "<?php class Registry { public function __construct() {} }",
+        );
+    }
+
+    #[test]
+    fn leaves_a_class_in_a_file_with_a_curly_offset() {
+        let source = "<?php class Registry { function Registry() {} function first($value) { return $value{0}; } }";
+        rustor_base::testing::assert_rule_as(
+            &Php4ConstructorToConstruct::default(),
+            Version::new(7, 4),
+            source,
+            source,
         );
     }
 

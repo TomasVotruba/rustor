@@ -63,6 +63,14 @@ mod tests {
     }
 
     #[test]
+    fn drops_the_name_of_an_unqualified_exit_and_die() {
+        check(
+            "<?php\nexit(status: 1);\ndie(status: 'failure');",
+            "<?php\nexit(1);\ndie('failure');",
+        );
+    }
+
+    #[test]
     fn drops_the_name_of_a_root_qualified_die() {
         check("<?php\n\\die(status: 'failure');", "<?php\n\\die('failure');");
     }
