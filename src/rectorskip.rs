@@ -19,6 +19,10 @@ pub struct Skips {
     pub rules: Vec<(String, Option<Vec<String>>)>,
     /// Paths and patterns no rule touches.
     pub paths: Vec<String>,
+    /// Paths and patterns where names are not imported, from `withSkip(imports: [...])`.
+    pub imports: Vec<String>,
+    /// Attribute classes AnnotationToAttributeRector does not convert to, from `withSkip(attributes: [...])`.
+    pub attributes: Vec<String>,
 }
 
 /// The skips resolved to rustor rule names.
@@ -27,6 +31,7 @@ pub struct RuleSkips {
     everywhere: Vec<&'static str>,
     by_path: Vec<(&'static str, Vec<String>)>,
     paths: Vec<String>,
+    imports: Vec<String>,
 }
 
 impl RuleSkips {
@@ -39,6 +44,15 @@ impl RuleSkips {
     pub fn skips_file(&self, file: &Path) -> bool {
         let file = normalized_file(file);
         self.paths.iter().any(|pattern| matches_pattern(&file, pattern))
+    }
+
+    /// Whether names are not imported in the file.
+    pub fn skips_imports(&self, file: &Path) -> bool {
+        if self.imports.is_empty() {
+            return false;
+        }
+        let file = normalized_file(file);
+        self.imports.iter().any(|pattern| matches_pattern(&file, pattern))
     }
 
     /// Whether the rule is skipped in the file.
@@ -77,6 +91,7 @@ impl Skips {
         let ported = ported_ids();
         let mut resolved = RuleSkips {
             paths: self.paths.clone(),
+            imports: self.imports.clone(),
             ..RuleSkips::default()
         };
         for (class_name, paths) in &self.rules {
@@ -312,6 +327,7 @@ return $config;
                     "/project/src/Dumper.php".to_string(),
                     "/project/tests/Fixtures".to_string(),
                 ],
+                ..Skips::default()
             }
         );
     }
@@ -355,6 +371,36 @@ return RectorConfig::configure()
     }
 
     #[test]
+    fn reads_skipped_imports_and_attributes_of_several_calls() {
+        let source = br#"<?php
+use Rector\Config\RectorConfig;
+
+return RectorConfig::configure()
+    ->withSkip([__DIR__ . '/var'], [__DIR__ . '/src/Legacy'])
+    ->withSkip(attributes: ['\Doctrine\ORM\Mapping\Table'], imports: ['*/Generated/*']);
+"#;
+        let skips = parse_skips(source, Path::new("/project")).expect("parses");
+        assert_eq!(skips.paths, vec!["/project/var".to_string()]);
+        assert_eq!(
+            skips.imports,
+            vec!["/project/src/Legacy".to_string(), "*/Generated/*".to_string()]
+        );
+        assert_eq!(skips.attributes, vec![r"Doctrine\ORM\Mapping\Table".to_string()]);
+    }
+
+    #[test]
+    fn resolves_skipped_imports() {
+        let skips = Skips {
+            imports: vec!["/project/src/Legacy".to_string()],
+            ..Skips::default()
+        };
+        let resolved = skips.resolve(&[]);
+        assert!(resolved.skips_imports(Path::new("/project/src/Legacy/Old.php")));
+        assert!(!resolved.skips_imports(Path::new("/project/src/New.php")));
+        assert!(!resolved.skips_file(Path::new("/project/src/Legacy/Old.php")));
+    }
+
+    #[test]
     fn reads_closure_config() {
         let source = br#"<?php
 use Rector\Config\RectorConfig;
@@ -381,7 +427,7 @@ return static function (RectorConfig $rectorConfig): void {
                 ),
                 (r"App\Rector\UnknownRector".to_string(), None),
             ],
-            paths: Vec::new(),
+            ..Skips::default()
         };
         let resolved = skips.resolve(&["remove-unused-private-method", "absolutize-require-and-include-path"]);
         assert!(resolved.skips_rule("absolutize-require-and-include-path"));
@@ -397,7 +443,7 @@ return static function (RectorConfig $rectorConfig): void {
                 r"Rector\TypeDeclaration\Rector\ClassLike\AddVoidReturnTypeWhereNoReturnRector".to_string(),
                 Some(vec!["/project/src/Cache.php".to_string()]),
             )],
-            paths: Vec::new(),
+            ..Skips::default()
         };
         let resolved = skips.resolve(&[
             "add-private-method-void-return-type",
