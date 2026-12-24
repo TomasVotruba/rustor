@@ -111,10 +111,9 @@ impl Rule for RemoveRedundantTags {
             match node {
                 Node::StmtClassMethod(method) => {
                     let address = &**method as *const _ as usize;
-                    let in_final_class = final_class_methods.contains(&address);
                     let mut signature = Signature::read(method.params.as_deref(), method.return_type.as_ref());
                     signature.self_class = method_classes.get(&address).map(|name| pruner.imports.resolve(name));
-                    signature.in_final_class = in_final_class;
+                    signature.in_final_class = final_class_methods.contains(&address);
                     if let Some(class) = &signature.self_class
                         && let Some(method_name) = identifier_name(method.name.as_ref())
                     {
@@ -131,13 +130,13 @@ impl Rule for RemoveRedundantTags {
                         false => leading_token_mut(method),
                     };
                     if let Some(carrier) = carrier {
-                        changed |= pruner.prune(arena, carrier, &signature, in_final_class);
+                        changed |= pruner.prune(arena, carrier, &signature);
                     }
                 }
                 Node::StmtFunction(function) => {
                     let signature = Signature::read(function.params.as_deref(), function.return_type.as_ref());
                     if let Some(carrier) = function_leading_token_mut(function) {
-                        changed |= pruner.prune(arena, carrier, &signature, false);
+                        changed |= pruner.prune(arena, carrier, &signature);
                     }
                 }
                 // reco and Rector leave closures alone
@@ -145,7 +144,7 @@ impl Rule for RemoveRedundantTags {
                     if let Some(signature) = documented_closure(node)
                         && let Some(carrier) = node_leading_token_mut(node)
                     {
-                        changed |= pruner.prune(arena, carrier, &signature, false);
+                        changed |= pruner.prune(arena, carrier, &signature);
                     }
                 }
                 _ => {}
@@ -275,13 +274,7 @@ struct Pruner<'r> {
 }
 
 impl Pruner<'_> {
-    fn prune<'a>(
-        &self,
-        arena: &'a Arena,
-        carrier: &mut &'a Token<'a>,
-        signature: &Signature,
-        in_final_class: bool,
-    ) -> bool {
+    fn prune<'a>(&self, arena: &'a Arena, carrier: &mut &'a Token<'a>, signature: &Signature) -> bool {
         let Some(free_floating) = carrier.free_floating else {
             return false;
         };
@@ -303,8 +296,8 @@ impl Pruner<'_> {
         if self.returns
             && let Some(native_return) = &signature.native_return
             && !ancestor_documents_another_return(&new_value, native_return, signature)
-            && let Some(pruned) = prune_return_lines(&new_value, native_return, in_final_class, &self.imports, &|doc| {
-                self.same_type(native_return, doc, signature)
+            && let Some(pruned) = prune_return_lines(&new_value, native_return, &self.imports, &|doc| {
+                !says_static_over_another(doc, native_return) && self.same_type(native_return, doc, signature)
             })
         {
             new_value = pruned;
@@ -527,14 +520,12 @@ fn scalar_canonical_type(type_text: &str) -> String {
 fn prune_return_lines(
     comment: &str,
     native_return: &str,
-    in_final_class: bool,
     imports: &FileImports,
     same_type: &dyn Fn(&str) -> bool,
 ) -> Option<String> {
     let return_tag = parse(comment).return_tag?;
     if !return_tag.description.is_empty()
-        || !(is_useless_return_type(&return_tag.r#type, native_return, in_final_class, imports)
-            || same_type(&return_tag.r#type))
+        || !(is_useless_return_type(&return_tag.r#type, native_return, imports) || same_type(&return_tag.r#type))
     {
         return None;
     }
@@ -555,13 +546,8 @@ fn prune_return_lines(
 /// Whether a documented return type adds nothing to the native one: it
 /// restates it, it is `mixed` or `void`, the native type is `void` (unless the
 /// tag narrows it to `never`) or `never`, it only adds `null` to a
-/// non-nullable native type, or it is `static` over `self` in a final class.
-fn is_useless_return_type(
-    docblock_type: &str,
-    native_return: &str,
-    in_final_class: bool,
-    imports: &FileImports,
-) -> bool {
+/// non-nullable native type.
+fn is_useless_return_type(docblock_type: &str, native_return: &str, imports: &FileImports) -> bool {
     let canonical_docblock = scalar_canonical_type(docblock_type);
     let canonical_native = scalar_canonical_type(native_return);
     if canonical_docblock == canonical_native {
@@ -579,15 +565,18 @@ fn is_useless_return_type(
     if lower_native == "void" {
         return !NEVER_TYPE_NAMES.contains(&lower_docblock.as_str());
     }
-    if in_final_class && lower_docblock == "static" && lower_native == "self" {
-        return true;
-    }
 
     let (without_null, had_null) = without_null_member(&canonical_docblock);
     if !had_null || without_null.is_empty() || lower_native.split('|').any(|member| member == "null") {
         return false;
     }
     without_null == canonical_native && !imports.types_conflict(native_return, docblock_type)
+}
+
+/// Whether a return tag says `static` where the native type names the class: a call on a template type keeps the
+/// template only with `static`, in a final class too.
+fn says_static_over_another(docblock_type: &str, native_return: &str) -> bool {
+    has_member(docblock_type, "static") && !has_member(native_return, "static")
 }
 
 /// Drops the `null` member from a canonical union, reporting whether it held
@@ -3107,7 +3096,7 @@ class Thrower
     }
 
     #[test]
-    fn keeps_a_static_return_tag_over_the_class_name_in_a_non_final_class() {
+    fn keeps_a_static_return_tag_over_the_class_name() {
         let source = r#"<?php
 class Parameter
 {
@@ -3139,10 +3128,16 @@ class Parameter
             r#"<?php
 final class Parameter
 {
+    /**
+     * @return static
+     */
     public static function create(): Parameter
     {
     }
 
+    /**
+     * @return static|null
+     */
     public static function find(): ?Parameter
     {
     }
@@ -3208,9 +3203,8 @@ class Factory
     }
 
     #[test]
-    fn removes_a_static_return_tag_over_self_in_a_final_class() {
-        check(
-            r##"<?php
+    fn keeps_a_static_return_tag_over_self_in_a_final_class() {
+        let source = r##"<?php
 final class Registry
 {
     /**
@@ -3219,11 +3213,27 @@ final class Registry
     public static function resolve(): self
     {
     }
+}"##;
+        check(source, source);
+    }
+
+    #[test]
+    fn removes_a_static_return_tag_over_static_in_a_final_class() {
+        check(
+            r##"<?php
+final class Registry
+{
+    /**
+     * @return static
+     */
+    public static function resolve(): static
+    {
+    }
 }"##,
             r##"<?php
 final class Registry
 {
-    public static function resolve(): self
+    public static function resolve(): static
     {
     }
 }"##,
