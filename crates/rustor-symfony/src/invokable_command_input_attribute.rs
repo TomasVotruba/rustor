@@ -245,7 +245,18 @@ fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>, plan: &Plan) {
     method.stmt = Some(body);
     statements[index] = invoke;
     if let Some(configure) = plan.configure {
+        let configure_index = statements
+            .iter()
+            .position(|statement| node_address(statement) == configure);
         remove_statements(arena, statements, &mut |statement| node_address(statement) == configure);
+        // Rector removes configure() and execute() right after it and adds __invoke(), printed on the next line
+        if let Some(configure_index) = configure_index
+            && configure_index > 0
+            && configure_index + 1 == index
+            && let Some(invoke) = statements.get_mut(configure_index)
+        {
+            collapse_leading(arena, invoke);
+        }
     }
     class.extends = None;
     class.extends_tkn = None;
@@ -1761,6 +1772,55 @@ final class WithoutConfigure
     public function __invoke(): int
     {
         // ...
+        return 1;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn prints_invoke_on_the_line_after_the_statement_before_configure() {
+        assert_rule(
+            &InvokableCommandInputAttribute,
+            r#"<?php
+use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Input\InputArgument;
+use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Output\OutputInterface;
+#[AsCommand(name: 'some_name')]
+final class NameFromConstant extends Command
+{
+    private const ARGUMENT_NAME = 'name';
+
+    protected function configure(): void
+    {
+        $this->addArgument(self::ARGUMENT_NAME, InputArgument::OPTIONAL);
+    }
+
+    protected function execute(InputInterface $input, OutputInterface $output): int
+    {
+        $name = $input->getArgument(self::ARGUMENT_NAME);
+
+        return 1;
+    }
+}"#,
+            r#"<?php
+use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Command\Command;
+use Symfony\Component\Console\Input\InputArgument;
+use Symfony\Component\Console\Input\InputInterface;
+use Symfony\Component\Console\Output\OutputInterface;
+#[AsCommand(name: 'some_name')]
+final class NameFromConstant
+{
+    private const ARGUMENT_NAME = 'name';
+    public function __invoke(
+        #[\Symfony\Component\Console\Attribute\Argument(name: self::ARGUMENT_NAME)]
+        ?string $name
+    ): int
+    {
+        $name = $name;
         return 1;
     }
 }"#,
