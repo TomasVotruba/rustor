@@ -2,12 +2,15 @@
 //! `$this->assertIsString($value)`, and assertNotInternalType() into
 //! assertIsNotString().
 
+use std::sync::Arc;
+
 use php_parser::ast::Node;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::paramremove::remove_items;
-use rustor_base::rule::internal::phpunit::{call_of, inspect_assert_calls};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_of};
 
 /// Each internal type with its positive and negated assertion.
 const TYPE_TO_METHODS: [(&str, &str, &str); 14] = [
@@ -28,7 +31,17 @@ const TYPE_TO_METHODS: [(&str, &str, &str); 14] = [
 ];
 
 /// Replaces assertInternalType() with the type-specific assertion.
-pub struct SpecificAssertInternalType;
+#[derive(Default)]
+pub struct SpecificAssertInternalType {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl SpecificAssertInternalType {
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for SpecificAssertInternalType {
     fn name(&self) -> &'static str {
@@ -38,7 +51,8 @@ impl Rule for SpecificAssertInternalType {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;
-        inspect_assert_calls(arena, root, &mut |call| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.inspect_assert_calls(arena, root, &mut |call| {
             let negated = call.is_name(&["assertNotInternalType"]);
             if !negated && !call.is_name(&["assertInternalType"]) {
                 return;
@@ -82,7 +96,7 @@ mod tests {
     #[test]
     fn replaces_with_type_specific_assertions() {
         assert_rule(
-            &SpecificAssertInternalType,
+            &SpecificAssertInternalType::default(),
             r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -109,7 +123,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn leaves_an_unknown_or_dynamic_type_untouched() {
         assert_rule(
-            &SpecificAssertInternalType,
+            &SpecificAssertInternalType::default(),
             r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -134,7 +148,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn leaves_a_call_outside_a_test_case_untouched() {
         assert_rule(
-            &SpecificAssertInternalType,
+            &SpecificAssertInternalType::default(),
             r#"<?php
 class Some
 {
@@ -149,6 +163,37 @@ class Some
     public function test($value)
     {
         $this->assertInternalType('string', $value);
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn applies_to_test_case_of_project_base_class() {
+        let base = r"<?php
+abstract class Base_Test extends \PHPUnit\Framework\TestCase
+{
+}";
+        let source = r#"<?php
+class SomeTest extends Base_Test
+{
+    public function test($value)
+    {
+        $this->assertInternalType('string', $value);
+    }
+}"#;
+        let mut registry = Registry::new();
+        rustor_base::testing::with_root(base, |_, root| registry.collect(root));
+        rustor_base::testing::with_root(source, |_, root| registry.collect(root));
+        assert_rule(
+            &SpecificAssertInternalType::default().with_class_registry(Arc::new(registry)),
+            source,
+            r#"<?php
+class SomeTest extends Base_Test
+{
+    public function test($value)
+    {
+        $this->assertIsString($value);
     }
 }"#,
         );

@@ -2,19 +2,33 @@
 //! passing a name to TestCase, whose constructor requires one from PHPUnit 10
 //! on.
 
+use std::sync::Arc;
+
 use php_parser::ast::{Node, StmtClass, Vec};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::parse_members;
 use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{indentation, inspect_mut};
-use rustor_base::rule::internal::phpunit::{extends_test_case, is_test_method};
+use rustor_base::rule::internal::phpunit::{TestClasses, is_test_method};
 
 /// Adds `public function __construct() { parent::__construct(static::class); }`
 /// to a concrete class extending a test case. A `*Test` or `*TestCase` class,
 /// a class with a test method, as PHPUnit passes its name to the constructor,
 /// and a class with a constructor of its own are left alone.
-pub struct ParentTestClassConstructor;
+#[derive(Default)]
+pub struct ParentTestClassConstructor {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl ParentTestClassConstructor {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for ParentTestClassConstructor {
     fn name(&self) -> &'static str {
@@ -22,6 +36,7 @@ impl Rule for ParentTestClassConstructor {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
@@ -29,7 +44,7 @@ impl Rule for ParentTestClassConstructor {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if !extends_test_case(class) || should_skip(class) {
+            if !test_classes.is_test_case(class) || should_skip(class) {
                 return true;
             }
             let statements = class.stmts.get_or_insert_with(|| Vec::new_in(arena));
@@ -82,7 +97,7 @@ mod tests {
     #[test]
     fn adds_a_constructor_to_a_test_case_helper() {
         assert_rule(
-            &ParentTestClassConstructor,
+            &ParentTestClassConstructor::default(),
             r"<?php
 use PHPUnit\Framework\TestCase;
 final class MockingHelper extends TestCase
@@ -103,7 +118,7 @@ final class MockingHelper extends TestCase
     #[test]
     fn adds_the_constructor_ahead_of_the_members() {
         assert_rule(
-            &ParentTestClassConstructor,
+            &ParentTestClassConstructor::default(),
             r"<?php
 namespace App {
     final class MockingHelper extends \PHPUnit\Framework\TestCase
@@ -132,7 +147,7 @@ namespace App {
     #[test]
     fn adds_the_constructor_after_trait_uses() {
         assert_rule(
-            &ParentTestClassConstructor,
+            &ParentTestClassConstructor::default(),
             r"<?php
 final class MockingHelper extends \PHPUnit\Framework\TestCase
 {
@@ -175,7 +190,7 @@ final class AttributeCheck extends \PHPUnit\Framework\TestCase
     {
     }
 }";
-        assert_rule(&ParentTestClassConstructor, source, source);
+        assert_rule(&ParentTestClassConstructor::default(), source, source);
     }
 
     #[test]
@@ -195,6 +210,6 @@ final class Helper extends TestCase
         parent::__construct('name');
     }
 }";
-        assert_rule(&ParentTestClassConstructor, source, source);
+        assert_rule(&ParentTestClassConstructor::default(), source, source);
     }
 }

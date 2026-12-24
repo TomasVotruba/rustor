@@ -1,16 +1,30 @@
 //! Removes a test case constructor, which PHPUnit 12 forbids by making
 //! TestCase::__construct() final.
 
+use std::sync::Arc;
+
 use php_parser::ast::{Node, StmtClassMethod};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_text};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, remove_statements};
-use rustor_base::rule::internal::phpunit::{call_name, extends_test_case};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_name};
 
 /// Drops the `__construct()` of a test case. Unlike Rector, it only drops a
 /// constructor whose body does nothing beyond calling the parent one.
-pub struct RemoveOverrideFinalConstructTestCase;
+#[derive(Default)]
+pub struct RemoveOverrideFinalConstructTestCase {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl RemoveOverrideFinalConstructTestCase {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for RemoveOverrideFinalConstructTestCase {
     fn name(&self) -> &'static str {
@@ -18,11 +32,12 @@ impl Rule for RemoveOverrideFinalConstructTestCase {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
-                && extends_test_case(class)
+                && test_classes.is_test_case(class)
                 && let Some(statements) = &mut class.stmts
                 && statements.iter().any(is_removable_statement)
             {
@@ -80,7 +95,7 @@ mod tests {
     #[test]
     fn removes_a_constructor_calling_the_parent_one() {
         assert_rule(
-            &RemoveOverrideFinalConstructTestCase,
+            &RemoveOverrideFinalConstructTestCase::default(),
             r"<?php
 
 use PHPUnit\Framework\TestCase;
@@ -107,7 +122,7 @@ final class SomeTest extends TestCase
     #[test]
     fn keeps_the_methods_after_a_removed_constructor() {
         assert_rule(
-            &RemoveOverrideFinalConstructTestCase,
+            &RemoveOverrideFinalConstructTestCase::default(),
             r"<?php
 
 final class SomeTest extends \PHPUnit\Framework\TestCase
@@ -148,18 +163,18 @@ final class SomeTest extends \PHPUnit\Framework\TestCase
     }
 }
 ";
-        assert_rule(&RemoveOverrideFinalConstructTestCase, source, source);
+        assert_rule(&RemoveOverrideFinalConstructTestCase::default(), source, source);
     }
 
     #[test]
     fn skips_a_constructor_with_a_promoted_property() {
         let source = r"<?php final class SomeTest extends \PHPUnit\Framework\TestCase { public function __construct(private int $count = 1) {} }";
-        assert_rule(&RemoveOverrideFinalConstructTestCase, source, source);
+        assert_rule(&RemoveOverrideFinalConstructTestCase::default(), source, source);
     }
 
     #[test]
     fn skips_a_class_that_is_no_test_case() {
         let source = r"<?php final class Service { public function __construct() {} }";
-        assert_rule(&RemoveOverrideFinalConstructTestCase, source, source);
+        assert_rule(&RemoveOverrideFinalConstructTestCase::default(), source, source);
     }
 }

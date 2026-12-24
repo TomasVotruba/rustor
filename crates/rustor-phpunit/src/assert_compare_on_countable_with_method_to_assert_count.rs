@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use php_parser::ast::Node;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::positional_arguments;
@@ -19,7 +20,7 @@ use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect_mut, leading_token, set_leading_trivia, token_comments,
 };
-use rustor_base::rule::internal::phpunit::{call_name, call_of, extends_test_case, is_test_case_call, rename_call};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_name, call_of, is_test_case_call, rename_call};
 use rustor_base::rule::internal::scope::{Scope, walk};
 use rustor_base::rule::internal::types::Types;
 
@@ -43,6 +44,7 @@ enum Counted {
 #[derive(Default)]
 pub struct AssertCompareOnCountableWithMethodToAssertCount {
     signatures: Option<Arc<Collector>>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl AssertCompareOnCountableWithMethodToAssertCount {
@@ -54,7 +56,14 @@ impl AssertCompareOnCountableWithMethodToAssertCount {
     pub fn with_signatures(signatures: Arc<Collector>) -> Self {
         AssertCompareOnCountableWithMethodToAssertCount {
             signatures: Some(signatures),
+            class_registry: None,
         }
+    }
+
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 }
 
@@ -68,9 +77,10 @@ impl Rule for AssertCompareOnCountableWithMethodToAssertCount {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let decisions = match self.signatures.as_deref() {
-            Some(signatures) => decide(root, &context.object_types(root, Some(signatures))),
-            None => decide(root, &context.file_object_types(root)),
+            Some(signatures) => decide(root, &context.object_types(root, Some(signatures)), &test_classes),
+            None => decide(root, &context.file_object_types(root), &test_classes),
         };
         if decisions.is_empty() {
             return false;
@@ -113,10 +123,14 @@ fn take_counted<'a>(mut expression: Node<'a>, counted: Counted) -> (Option<Node<
 }
 
 /// The new name and the counted part of every call to rewrite, keyed by the call's address.
-fn decide(root: &Node<'_>, resolver: &Types<'_>) -> HashMap<usize, (&'static str, Counted)> {
+fn decide(
+    root: &Node<'_>,
+    resolver: &Types<'_>,
+    test_classes: &TestClasses,
+) -> HashMap<usize, (&'static str, Counted)> {
     let mut decisions = HashMap::new();
     walk(root, &mut |node, scope| {
-        let in_test_case = matches!(scope.class_like, Some(Node::StmtClass(class)) if extends_test_case(class));
+        let in_test_case = matches!(scope.class_like, Some(Node::StmtClass(class)) if test_classes.is_test_case(class));
         if !matches!(node, Node::ExprMethodCall(_) | Node::ExprStaticCall(_)) || !is_test_case_call(node, in_test_case)
         {
             return;

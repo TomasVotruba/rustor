@@ -7,18 +7,20 @@ use std::sync::Arc;
 
 use php_parser::ast::{ExprMethodCall, Node};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::phpunit::{
-    MockUsage, class_has_expects_call, create_mock_call, each_test_case, is_test_method, rename_call,
+    MockUsage, TestClasses, class_has_expects_call, create_mock_call, is_test_method, rename_call,
 };
 
 /// Renames a createMock() fallback in a coalesce argument or array item.
 #[derive(Default)]
 pub struct CreateStubInCoalesceArg {
     signatures: Option<Arc<Collector>>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl CreateStubInCoalesceArg {
@@ -30,7 +32,14 @@ impl CreateStubInCoalesceArg {
     pub fn with_signatures(signatures: Arc<Collector>) -> Self {
         Self {
             signatures: Some(signatures),
+            class_registry: None,
         }
+    }
+
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 }
 
@@ -47,8 +56,11 @@ impl Rule for CreateStubInCoalesceArg {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut renamed = HashSet::new();
         let tree: &Node<'a> = root;
-        each_test_case(tree, &mut |class| {
-            let usage = MockUsage::new(class, tree).with_signatures(self.signatures.as_deref());
+        let test_classes = TestClasses::with_class_registry(tree, self.class_registry.as_deref());
+        test_classes.each(tree, &mut |class| {
+            let usage = MockUsage::new(class, tree)
+                .with_test_case(true)
+                .with_signatures(self.signatures.as_deref());
             let has_expects = class_has_expects_call(class);
             for method in classmember::methods(class) {
                 let renames_items = !has_expects && is_test_method(method);

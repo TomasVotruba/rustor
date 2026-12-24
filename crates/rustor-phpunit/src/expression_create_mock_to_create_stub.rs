@@ -6,18 +6,20 @@ use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClassMethod};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::methods;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
 use rustor_base::rule::internal::phpunit::{
-    MockUsage, create_mock_call, each_test_case, is_test_method, rename_call, variable_name,
+    MockUsage, TestClasses, create_mock_call, is_test_method, rename_call, variable_name,
 };
 
 /// Renames unconfigured createMock() variables in test methods.
 #[derive(Default)]
 pub struct ExpressionCreateMockToCreateStub {
     signatures: Option<Arc<Collector>>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl ExpressionCreateMockToCreateStub {
@@ -29,7 +31,14 @@ impl ExpressionCreateMockToCreateStub {
     pub fn with_collector(signatures: Arc<Collector>) -> Self {
         Self {
             signatures: Some(signatures),
+            class_registry: None,
         }
+    }
+
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 }
 
@@ -48,8 +57,11 @@ impl Rule for ExpressionCreateMockToCreateStub {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut renamed = HashSet::new();
         let tree: &Node<'a> = root;
-        each_test_case(tree, &mut |class| {
-            let usage = MockUsage::new(class, tree).with_signatures(self.signatures.as_deref());
+        let test_classes = TestClasses::with_class_registry(tree, self.class_registry.as_deref());
+        test_classes.each(tree, &mut |class| {
+            let usage = MockUsage::new(class, tree)
+                .with_signatures(self.signatures.as_deref())
+                .with_test_case(test_classes.is_test_case(class));
             for method in methods(class) {
                 if !is_test_method(method) {
                     continue;

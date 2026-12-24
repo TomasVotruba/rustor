@@ -10,18 +10,20 @@ use php_parser::ast::{Arena, Node, StmtClassMethod, Vec};
 use php_parser::version::Version;
 use php_parser::{Config, parse};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{indentation, inspect, inspect_mut, set_leading_trivia};
-use rustor_base::rule::internal::phpunit::{AddedAsserts, each_test_method_mut, variable_name};
+use rustor_base::rule::internal::phpunit::{AddedAsserts, TestClasses, variable_name};
 use rustor_base::rule::internal::tokens;
 
 /// Asserts the instance of nullable objects before calling methods on them.
 #[derive(Default)]
 pub struct AddInstanceofAssertForNullableInstance {
     collector: Option<Arc<Collector>>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl AddInstanceofAssertForNullableInstance {
@@ -33,7 +35,14 @@ impl AddInstanceofAssertForNullableInstance {
     pub fn with_collector(collector: Arc<Collector>) -> Self {
         AddInstanceofAssertForNullableInstance {
             collector: Some(collector),
+            class_registry: None,
         }
+    }
+
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 }
 
@@ -45,7 +54,8 @@ impl Rule for AddInstanceofAssertForNullableInstance {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let types = context.types(root, self.collector.as_deref());
         let mut changed = false;
-        each_test_method_mut(root, &mut |node| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.each_test_method_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
                 && !has_modifier(method, "static")
             {

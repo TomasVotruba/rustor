@@ -4,6 +4,7 @@
 //! and only a string key counts: a missing list item is clear from the assert.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, Argument, Node, StmtClass, StmtClassMethod};
 use php_parser::token::TokenId;
@@ -13,19 +14,31 @@ use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::printer::{Printer, PrinterState};
 use php_parser::{Config, parse};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::nodeutil::{has_attribute, has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{indentation, inspect_mut, set_leading_trivia, token_text};
-use rustor_base::rule::internal::phpunit::extends_test_case;
+use rustor_base::rule::internal::phpunit::TestClasses;
 use rustor_base::rule::internal::tokens;
 
 const ASSERT_CLASS: &str = "PHPUnit\\Framework\\Assert";
 const TEST_ATTRIBUTE: &str = "PHPUnit\\Framework\\Attributes\\Test";
 
 /// Adds assertArrayHasKey() before asserting an array item.
-pub struct AddKeysExistsAssertForKeyUse;
+#[derive(Default)]
+pub struct AddKeysExistsAssertForKeyUse {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AddKeysExistsAssertForKeyUse {
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for AddKeysExistsAssertForKeyUse {
     fn name(&self) -> &'static str {
@@ -39,10 +52,11 @@ impl Rule for AddKeysExistsAssertForKeyUse {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let types = context.types(root, None);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
-                && extends_test_case(class)
+                && test_classes.is_test_case(class)
             {
                 changed |= refactor_class(arena, class, &types);
             }
@@ -365,7 +379,7 @@ final class SomeArrayValueAssert extends TestCase
     }
 }"#;
         assert_rule(
-            &AddKeysExistsAssertForKeyUse,
+            &AddKeysExistsAssertForKeyUse::default(),
             source,
             r#"<?php
 use PHPUnit\Framework\TestCase;
@@ -392,7 +406,7 @@ final class SomeArrayValueAssert extends TestCase
     #[test]
     fn matches_the_caller_of_the_asserted_item() {
         assert_rule(
-            &AddKeysExistsAssertForKeyUse,
+            &AddKeysExistsAssertForKeyUse::default(),
             r#"<?php
 use PHPUnit\Framework\Assert;
 use PHPUnit\Framework\TestCase;
@@ -443,7 +457,7 @@ final class HandleDifferentKey extends TestCase
     }
 }"#;
         assert_rule(
-            &AddKeysExistsAssertForKeyUse,
+            &AddKeysExistsAssertForKeyUse::default(),
             source,
             r#"<?php
 final class HandleDifferentKey extends TestCase
@@ -476,7 +490,7 @@ final class SkipAlreadyChecked extends TestCase
         return [];
     }
 }"#;
-        assert_rule(&AddKeysExistsAssertForKeyUse, source, source);
+        assert_rule(&AddKeysExistsAssertForKeyUse::default(), source, source);
     }
 
     #[test]
@@ -495,7 +509,7 @@ final class SkipEmptyDim extends TestCase
         return [];
     }
 }"#;
-        assert_rule(&AddKeysExistsAssertForKeyUse, source, source);
+        assert_rule(&AddKeysExistsAssertForKeyUse::default(), source, source);
     }
 
     #[test]
@@ -510,7 +524,7 @@ final class UnknownType extends TestCase
     }
 }"#;
         assert_rule(
-            &AddKeysExistsAssertForKeyUse,
+            &AddKeysExistsAssertForKeyUse::default(),
             source,
             r#"<?php
 final class UnknownType extends TestCase
@@ -539,7 +553,7 @@ final class Superglobal extends TestCase
     }
 }"#;
         assert_rule(
-            &AddKeysExistsAssertForKeyUse,
+            &AddKeysExistsAssertForKeyUse::default(),
             source,
             r#"<?php
 final class Superglobal extends TestCase
@@ -572,7 +586,7 @@ final class Reassigned extends TestCase
     }
 }"#;
         assert_rule(
-            &AddKeysExistsAssertForKeyUse,
+            &AddKeysExistsAssertForKeyUse::default(),
             source,
             r#"<?php
 final class Reassigned extends TestCase
@@ -603,7 +617,7 @@ final class ByReference extends TestCase
     }
 }"#;
         assert_rule(
-            &AddKeysExistsAssertForKeyUse,
+            &AddKeysExistsAssertForKeyUse::default(),
             source,
             r#"<?php
 final class ByReference extends TestCase
@@ -633,13 +647,13 @@ final class SkipIntKey extends TestCase
         $this->assertSame(123, $data[CURLOPT_URL]);
     }
 }"#;
-        assert_rule(&AddKeysExistsAssertForKeyUse, source, source);
+        assert_rule(&AddKeysExistsAssertForKeyUse::default(), source, source);
     }
 
     #[test]
     fn adds_a_key_assert_for_a_string_expression() {
         assert_rule(
-            &AddKeysExistsAssertForKeyUse,
+            &AddKeysExistsAssertForKeyUse::default(),
             r#"<?php
 use PHPUnit\Framework\TestCase;
 
@@ -687,6 +701,6 @@ final class SomeTest extends TestCase
         $this->assertSame(123, $data[$first . '_suffix']);
     }
 }"#;
-        assert_rule(&AddKeysExistsAssertForKeyUse, source, source);
+        assert_rule(&AddKeysExistsAssertForKeyUse::default(), source, source);
     }
 }

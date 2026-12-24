@@ -4,17 +4,19 @@
 //! `\Foo::class`, any other a string, as Rector does.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, Node, StmtClassMethod, Vec};
 use php_parser::version::Version;
 use php_parser::{Config, parse};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{method_leading_token_mut, remove_tags};
 use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::doctrineannotation::{self, single_quoted};
 use rustor_base::rule::internal::nodewalk::{indentation, set_leading_trivia};
-use rustor_base::rule::internal::phpunit::each_test_case_mut;
+use rustor_base::rule::internal::phpunit::TestClasses;
 use rustor_base::rule::internal::tokens;
 
 /// Each tag with its method, in the order the calls open the test.
@@ -26,7 +28,18 @@ const ANNOTATIONS: [(&str, &str); 4] = [
 ];
 
 /// Replaces the exception annotations with expectException*() calls.
-pub struct ExceptionAnnotationToExpectException;
+#[derive(Default)]
+pub struct ExceptionAnnotationToExpectException {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl ExceptionAnnotationToExpectException {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for ExceptionAnnotationToExpectException {
     fn name(&self) -> &'static str {
@@ -36,7 +49,8 @@ impl Rule for ExceptionAnnotationToExpectException {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let imports = docclass::collect(root);
         let mut changed = false;
-        each_test_case_mut(root, &mut |class| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.each_mut(root, &mut |class| {
             let Node::StmtClass(class) = class else {
                 return;
             };
@@ -168,7 +182,7 @@ mod tests {
     #[test]
     fn constant_code() {
         assert_rule(
-            &ExceptionAnnotationToExpectException,
+            &ExceptionAnnotationToExpectException::default(),
             r#"<?php
 
 use PHPUnit\Framework\TestCase;
@@ -201,7 +215,7 @@ final class ConstantCode extends TestCase
     #[test]
     fn fixture2() {
         assert_rule(
-            &ExceptionAnnotationToExpectException,
+            &ExceptionAnnotationToExpectException::default(),
             r#"<?php
 
 final class MyTest2 extends \PHPUnit_Framework_TestCase
@@ -236,7 +250,7 @@ final class MyTest2 extends \PHPUnit_Framework_TestCase
     #[test]
     fn fixture3() {
         assert_rule(
-            &ExceptionAnnotationToExpectException,
+            &ExceptionAnnotationToExpectException::default(),
             r#"<?php
 
 final class MyTest3 extends \PHPUnit_Framework_TestCase
@@ -263,7 +277,7 @@ final class MyTest3 extends \PHPUnit_Framework_TestCase
     #[test]
     fn fixture4() {
         assert_rule(
-            &ExceptionAnnotationToExpectException,
+            &ExceptionAnnotationToExpectException::default(),
             r#"<?php
 /*
  * This file is part of PHPUnit.
@@ -324,7 +338,7 @@ class ExceptionMessageTest extends TestCase
     #[test]
     fn fixture5() {
         assert_rule(
-            &ExceptionAnnotationToExpectException,
+            &ExceptionAnnotationToExpectException::default(),
             r#"<?php
 
 use PHPUnit\Framework\TestCase;
@@ -359,7 +373,7 @@ class Fixture5Test extends TestCase
     #[test]
     fn fixture6() {
         assert_rule(
-            &ExceptionAnnotationToExpectException,
+            &ExceptionAnnotationToExpectException::default(),
             r#"<?php
 
 use PHPUnit\Framework\TestCase;
@@ -394,7 +408,7 @@ class Fixture6Test extends TestCase
     #[test]
     fn fixture() {
         assert_rule(
-            &ExceptionAnnotationToExpectException,
+            &ExceptionAnnotationToExpectException::default(),
             r#"<?php
 
 final class MyTest extends \PHPUnit_Framework_TestCase
@@ -425,7 +439,7 @@ final class MyTest extends \PHPUnit_Framework_TestCase
     #[test]
     fn skip_method_with_null_php_doc() {
         assert_rule(
-            &ExceptionAnnotationToExpectException,
+            &ExceptionAnnotationToExpectException::default(),
             r#"<?php
 
 use PHPUnit\Framework\TestCase;
@@ -470,7 +484,7 @@ class SkipMethodWithNullPhpDoc extends TestCase
     #[test]
     fn skip_outside_a_test_case() {
         assert_rule(
-            &ExceptionAnnotationToExpectException,
+            &ExceptionAnnotationToExpectException::default(),
             r#"<?php
 
 final class SomeService

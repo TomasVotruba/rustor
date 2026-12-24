@@ -1,13 +1,16 @@
 //! Replaces a generic `will($this->returnX(...))` stub with the specific
 //! `willReturnX(...)` method PHPUnit offers for it.
 
+use std::sync::Arc;
+
 use php_parser::ast::Node;
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg;
 use rustor_base::rule::internal::phpunit::{
-    call_arguments, call_name, call_of, inspect_test_classes, is_test_case_call, rewrite_call_in_place,
+    TestClasses, call_arguments, call_name, call_of, is_test_case_call, rewrite_call_in_place,
 };
 
 const RETURN_VALUE_MAP_CLASS: &str = "PHPUnit\\Framework\\MockObject\\Stub\\ReturnValueMap";
@@ -28,7 +31,17 @@ fn will_method(factory: &str) -> Option<&'static str> {
 
 /// Replaces `->will($this->returnValue($value))` with `->willReturn($value)`
 /// inside a test case. The stub factory must be called on the test case itself.
-pub struct UseSpecificWillMethod;
+#[derive(Default)]
+pub struct UseSpecificWillMethod {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl UseSpecificWillMethod {
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for UseSpecificWillMethod {
     fn name(&self) -> &'static str {
@@ -49,7 +62,8 @@ impl Rule for UseSpecificWillMethod {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;
-        inspect_test_classes(root, &mut |node| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.inspect_bodies(root, &mut |node| {
             let Some(method) = target_method(node) else {
                 return true;
             };
@@ -112,7 +126,7 @@ mod tests {
     #[test]
     fn replaces_will_with_the_specific_methods() {
         assert_rule(
-            &UseSpecificWillMethod,
+            &UseSpecificWillMethod::default(),
             "<?php\nclass SomeClass extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test()\n    {\n        $translator->expects($this->any())\n            ->method('trans')\n            ->will($this->returnValue('translated'));\n        $translator->expects($this->any())\n            ->will($this->returnArgument(2));\n        $translator->expects($this->any())\n            ->WILL($this->ReturnVALUE(1));\n        $translator->expects($this->any())\n            ->will(self::throwException(new \\RuntimeException()));\n        $translator->expects($this->any())\n            ->will($this->onConsecutiveCalls(1, 2));\n    }\n}",
             "<?php\nclass SomeClass extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test()\n    {\n        $translator->expects($this->any())\n            ->method('trans')\n            ->willReturn('translated');\n        $translator->expects($this->any())\n            ->willReturnArgument(2);\n        $translator->expects($this->any())\n            ->willReturn(1);\n        $translator->expects($this->any())\n            ->willThrowException(new \\RuntimeException());\n        $translator->expects($this->any())\n            ->willReturnOnConsecutiveCalls(1, 2);\n    }\n}",
         );
@@ -121,7 +135,7 @@ mod tests {
     #[test]
     fn replaces_a_return_value_map_object() {
         assert_rule(
-            &UseSpecificWillMethod,
+            &UseSpecificWillMethod::default(),
             "<?php\nnamespace App;\n\nuse PHPUnit\\Framework\\MockObject\\Stub\\ReturnValueMap;\nuse PHPUnit\\Framework\\TestCase;\n\nfinal class WillReturnMapObject extends TestCase\n{\n    public function test()\n    {\n        $translator->method('someMethod')\n            ->will(new ReturnValueMap([]));\n    }\n}",
             "<?php\nnamespace App;\n\nuse PHPUnit\\Framework\\MockObject\\Stub\\ReturnValueMap;\nuse PHPUnit\\Framework\\TestCase;\n\nfinal class WillReturnMapObject extends TestCase\n{\n    public function test()\n    {\n        $translator->method('someMethod')\n            ->willReturnMap([]);\n    }\n}",
         );
@@ -130,12 +144,12 @@ mod tests {
     #[test]
     fn skips_a_stub_factory_on_another_object() {
         let source = "<?php\nclass SomeTest extends TestCase\n{\n    public function test()\n    {\n        $translator->will($factory->returnValue(1));\n    }\n}";
-        assert_rule(&UseSpecificWillMethod, source, source);
+        assert_rule(&UseSpecificWillMethod::default(), source, source);
     }
 
     #[test]
     fn skips_a_class_that_is_not_a_test_case() {
         let source = "<?php\nclass SomeService\n{\n    public function run()\n    {\n        $translator->will($this->returnValue(1));\n    }\n}";
-        assert_rule(&UseSpecificWillMethod, source, source);
+        assert_rule(&UseSpecificWillMethod::default(), source, source);
     }
 }

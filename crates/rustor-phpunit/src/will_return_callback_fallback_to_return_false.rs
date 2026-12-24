@@ -2,20 +2,33 @@
 //! through with `return false;`, so the stub never hands back null where a bool
 //! is expected.
 
+use std::sync::Arc;
+
 use php_parser::ast::{ExprConstFetch, IntoNode, Name, Node, StmtReturn, Vec};
 use php_parser::token::TokenId;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::is_constant;
 use rustor_base::rule::internal::nodeutil::name_part;
 use rustor_base::rule::internal::nodewalk::{indentation, inspect};
-use rustor_base::rule::internal::phpunit::{call_arguments, inspect_test_classes, is_test_case_call};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_arguments, is_test_case_call};
 use rustor_base::rule::internal::tokens;
 
 /// Appends `return false;` to a `->willReturnCallback(function () { ... })`
 /// closure inside a test case when every return in it is `true` or `false` and
 /// its last statement neither returns, throws, exits nor fails the test.
-pub struct WillReturnCallbackFallbackToReturnFalse;
+#[derive(Default)]
+pub struct WillReturnCallbackFallbackToReturnFalse {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl WillReturnCallbackFallbackToReturnFalse {
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for WillReturnCallbackFallbackToReturnFalse {
     fn name(&self) -> &'static str {
@@ -29,7 +42,8 @@ impl Rule for WillReturnCallbackFallbackToReturnFalse {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;
-        inspect_test_classes(root, &mut |node| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.inspect_bodies(root, &mut |node| {
             if !matches!(node, Node::ExprMethodCall(_)) {
                 return true;
             }
@@ -152,12 +166,10 @@ mod tests {
     use super::WillReturnCallbackFallbackToReturnFalse;
     use rustor_base::testing::assert_rule;
 
-    const RULE: WillReturnCallbackFallbackToReturnFalse = WillReturnCallbackFallbackToReturnFalse;
-
     #[test]
     fn adds_return_false_after_the_last_condition() {
         assert_rule(
-            &RULE,
+            &WillReturnCallbackFallbackToReturnFalse::default(),
             "<?php\nfinal class AddReturnFalse extends TestCase\n{\n    public function test()\n    {\n        $eventMock->expects($matcher)->method('checkContext')->willReturnCallback(function (...$parameters) use ($matcher) {\n            if (1 === $matcher->numberOfInvocations()) {\n                return true;\n            }\n            if (2 === $matcher->numberOfInvocations()) {\n                $this->assertSame('emails', $parameters[0]);\n\n                return false;\n            }\n        });\n    }\n}",
             "<?php\nfinal class AddReturnFalse extends TestCase\n{\n    public function test()\n    {\n        $eventMock->expects($matcher)->method('checkContext')->willReturnCallback(function (...$parameters) use ($matcher) {\n            if (1 === $matcher->numberOfInvocations()) {\n                return true;\n            }\n            if (2 === $matcher->numberOfInvocations()) {\n                $this->assertSame('emails', $parameters[0]);\n\n                return false;\n            }\n            return false;\n        });\n    }\n}",
         );
@@ -166,7 +178,7 @@ mod tests {
     #[test]
     fn skips_a_closure_that_already_returns_fails_or_throws() {
         assert_rule(
-            &RULE,
+            &WillReturnCallbackFallbackToReturnFalse::default(),
             "<?php\nfinal class SkipEnded extends TestCase\n{\n    public function test()\n    {\n        $eventMock->method('a')->willReturnCallback(function ($id) {\n            if ('service' === $id) {\n                return true;\n            }\n\n            return false;\n        });\n        $eventMock->method('b')->willReturnCallback(function (string $id): bool {\n            if ('service' === $id) {\n                return true;\n            }\n\n            self::fail('Unknown ID requested: ' . $id);\n        });\n        $eventMock->method('c')->willReturnCallback(function (string $id): bool {\n            if ('service' === $id) {\n                return true;\n            }\n\n            throw new \\Exception('Unknown ID requested: ' . $id);\n        });\n    }\n}",
             "<?php\nfinal class SkipEnded extends TestCase\n{\n    public function test()\n    {\n        $eventMock->method('a')->willReturnCallback(function ($id) {\n            if ('service' === $id) {\n                return true;\n            }\n\n            return false;\n        });\n        $eventMock->method('b')->willReturnCallback(function (string $id): bool {\n            if ('service' === $id) {\n                return true;\n            }\n\n            self::fail('Unknown ID requested: ' . $id);\n        });\n        $eventMock->method('c')->willReturnCallback(function (string $id): bool {\n            if ('service' === $id) {\n                return true;\n            }\n\n            throw new \\Exception('Unknown ID requested: ' . $id);\n        });\n    }\n}",
         );
@@ -175,7 +187,7 @@ mod tests {
     #[test]
     fn skips_non_bool_returns_and_no_returns_at_all() {
         assert_rule(
-            &RULE,
+            &WillReturnCallbackFallbackToReturnFalse::default(),
             "<?php\nfinal class SkipNonBoolReturn extends TestCase\n{\n    public function test()\n    {\n        $eventMock->method('run')->willReturnCallback(function ($id) {\n            if (1 === $id) {\n                return 1;\n            }\n            if (2 === $id) {\n                return false;\n            }\n        });\n        $eventMock->method('run')->willReturnCallback(function (...$parameters) {\n            $this->assertSame(['emails'], $parameters[0]);\n        });\n    }\n}",
             "<?php\nfinal class SkipNonBoolReturn extends TestCase\n{\n    public function test()\n    {\n        $eventMock->method('run')->willReturnCallback(function ($id) {\n            if (1 === $id) {\n                return 1;\n            }\n            if (2 === $id) {\n                return false;\n            }\n        });\n        $eventMock->method('run')->willReturnCallback(function (...$parameters) {\n            $this->assertSame(['emails'], $parameters[0]);\n        });\n    }\n}",
         );

@@ -18,8 +18,6 @@ use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, remove_statements};
 use rustor_base::rule::internal::phpunit::TestClasses;
 
-const TEST_CASE_CLASS: &str = "PHPUnit\\Framework\\TestCase";
-
 /// Drops the new ArrayCollection() property resets outside the constructor.
 #[derive(Default)]
 pub struct RemoveNewArrayCollectionOutsideConstructor {
@@ -44,14 +42,8 @@ impl Rule for RemoveNewArrayCollectionOutsideConstructor {
         let mut methods = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let test_classes = TestClasses::new(tree, None);
-            let is_test_case = |class: &php_parser::ast::StmtClass<'_>| {
-                test_classes.is_test_case(class)
-                    || self.class_registry.as_deref().is_some_and(|registry| {
-                        attributes_resolved_name(&class.attributes)
-                            .is_some_and(|name| registry.is_subtype_of(name, TEST_CASE_CLASS))
-                    })
-            };
+            let test_classes = TestClasses::with_class_registry(tree, self.class_registry.as_deref());
+            let is_test_case = |class: &php_parser::ast::StmtClass<'_>| test_classes.is_test_case(class);
             let mut current_trait: Option<&StmtTrait<'a>> = None;
             classscope::walk(tree, &mut |node, scope| {
                 match node {

@@ -3,14 +3,28 @@
 //! `MockObject` that `setUp()` assigns `$this->createMock(Foo::class)` gains
 //! `@var \PHPUnit\Framework\MockObject\MockObject&\Foo`.
 
+use std::sync::Arc;
+
 use php_parser::ast::Node;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::mockpropertyvar::{self, Options};
-use rustor_base::rule::internal::phpunit::MOCK_OBJECT_CLASS;
+use rustor_base::rule::internal::phpunit::{MOCK_OBJECT_CLASS, TestClasses};
 
 /// Adds the intersection @var tags.
-pub struct AddIntersectionVarToMockObjectProperty;
+#[derive(Default)]
+pub struct AddIntersectionVarToMockObjectProperty {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AddIntersectionVarToMockObjectProperty {
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for AddIntersectionVarToMockObjectProperty {
     fn name(&self) -> &'static str {
@@ -23,7 +37,8 @@ impl Rule for AddIntersectionVarToMockObjectProperty {
             create_method: "createMock",
             var_tag_fallback: false,
         };
-        mockpropertyvar::apply(context.arena, root, &options)
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        mockpropertyvar::apply(context.arena, root, &test_classes, &options)
     }
 }
 
@@ -35,7 +50,7 @@ mod tests {
     #[test]
     fn adds_a_var_tag() {
         assert_rule(
-            &AddIntersectionVarToMockObjectProperty,
+            &AddIntersectionVarToMockObjectProperty::default(),
             r#"<?php
 
 namespace Rector\PHPUnit\Tests\CodeQuality\Rector\Class_\AddIntersectionVarToMockObjectPropertyRector\Fixture;
@@ -75,7 +90,7 @@ final class SomeTest extends TestCase
     #[test]
     fn overwrites_a_bare_var_tag() {
         assert_rule(
-            &AddIntersectionVarToMockObjectProperty,
+            &AddIntersectionVarToMockObjectProperty::default(),
             r#"<?php
 
 namespace Rector\PHPUnit\Tests\CodeQuality\Rector\Class_\AddIntersectionVarToMockObjectPropertyRector\Fixture;
@@ -118,7 +133,7 @@ final class OverwriteExistingVarTest extends TestCase
     #[test]
     fn reads_a_static_createmock_call() {
         assert_rule(
-            &AddIntersectionVarToMockObjectProperty,
+            &AddIntersectionVarToMockObjectProperty::default(),
             r#"<?php
 
 namespace Rector\PHPUnit\Tests\CodeQuality\Rector\Class_\AddIntersectionVarToMockObjectPropertyRector\Fixture;
@@ -158,7 +173,7 @@ final class StaticCallTest extends TestCase
     #[test]
     fn skips_an_existing_intersection() {
         assert_rule(
-            &AddIntersectionVarToMockObjectProperty,
+            &AddIntersectionVarToMockObjectProperty::default(),
             r#"<?php
 
 namespace Rector\PHPUnit\Tests\CodeQuality\Rector\Class_\AddIntersectionVarToMockObjectPropertyRector\Fixture;
@@ -201,7 +216,7 @@ final class SkipExistingIntersectionVarTest extends TestCase
     #[test]
     fn skips_a_non_test_class() {
         assert_rule(
-            &AddIntersectionVarToMockObjectProperty,
+            &AddIntersectionVarToMockObjectProperty::default(),
             r#"<?php
 
 namespace Rector\PHPUnit\Tests\CodeQuality\Rector\Class_\AddIntersectionVarToMockObjectPropertyRector\Fixture;
@@ -234,7 +249,7 @@ final class SkipNonTestClass
     #[test]
     fn skips_a_stub_property() {
         assert_rule(
-            &AddIntersectionVarToMockObjectProperty,
+            &AddIntersectionVarToMockObjectProperty::default(),
             r#"<?php
 
 namespace Rector\PHPUnit\Tests\CodeQuality\Rector\Class_\AddIntersectionVarToMockObjectPropertyRector\Fixture;
@@ -271,7 +286,7 @@ final class SkipStubPropertyTest extends TestCase
     #[test]
     fn skips_a_property_written_outside_setup() {
         assert_rule(
-            &AddIntersectionVarToMockObjectProperty,
+            &AddIntersectionVarToMockObjectProperty::default(),
             r#"<?php
 
 use PHPUnit\Framework\TestCase;
@@ -314,7 +329,7 @@ final class SkipReassignedTest extends TestCase
     #[test]
     fn skips_a_protected_property_of_an_open_class() {
         assert_rule(
-            &AddIntersectionVarToMockObjectProperty,
+            &AddIntersectionVarToMockObjectProperty::default(),
             r#"<?php
 
 use PHPUnit\Framework\TestCase;

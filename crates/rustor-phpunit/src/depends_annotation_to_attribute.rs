@@ -11,15 +11,17 @@
 //! the other forms keep their tag.
 
 use std::cell::OnceCell;
+use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass};
 use php_parser::version::Version;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::localcallee;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::phpunit::{
-    CODECEPTION_ATTRIBUTES_NAMESPACE, DocTags, append_attributes, attribute, attribute_value, each_test_case_mut,
+    CODECEPTION_ATTRIBUTES_NAMESPACE, DocTags, TestClasses, append_attributes, attribute, attribute_value,
     one_line_value, parse_attributes, quoted_string, runs_codeception,
 };
 
@@ -28,6 +30,7 @@ use rustor_base::rule::internal::phpunit::{
 pub struct DependsAnnotationToAttribute {
     php_version: Option<Version>,
     codeception: bool,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl DependsAnnotationToAttribute {
@@ -36,6 +39,7 @@ impl DependsAnnotationToAttribute {
         DependsAnnotationToAttribute {
             php_version,
             codeception: false,
+            class_registry: None,
         }
     }
 
@@ -45,6 +49,12 @@ impl DependsAnnotationToAttribute {
             codeception: true,
             ..self
         }
+    }
+
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 }
 
@@ -62,7 +72,8 @@ impl Rule for DependsAnnotationToAttribute {
         let codeception = OnceCell::new();
         let codeception =
             || *codeception.get_or_init(|| self.codeception || context.path.is_some_and(runs_codeception));
-        each_test_case_mut(root, &mut |node| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.each_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return;
             };

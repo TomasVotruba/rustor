@@ -14,7 +14,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrineannotation::Tag;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
 use rustor_base::rule::internal::phpunit::{
-    DocTags, append_attributes, attribute, attribute_texts, each_test_method_mut, first_word, is_codeception_test,
+    DocTags, TestClasses, append_attributes, attribute, attribute_texts, first_word, is_codeception_test,
     parse_attributes, quoted_string,
 };
 
@@ -40,6 +40,7 @@ impl Rule for DataProviderAnnotationToAttribute {
         let mut changed = false;
         let arena = context.arena;
         let class_registry = self.class_registry.as_deref();
+        let test_classes = TestClasses::with_class_registry(root, class_registry);
         inspect_mut(root, &mut |node| {
             let codeception = match &*node {
                 Node::StmtClass(class) => is_codeception_test(class, class_registry),
@@ -47,7 +48,7 @@ impl Rule for DataProviderAnnotationToAttribute {
                 _ => return true,
             };
             if !codeception {
-                each_test_method_mut(node, &mut |method| changed |= refactor(arena, method));
+                test_classes.each_test_method_mut(node, &mut |method| changed |= refactor(arena, method));
             }
             false
         });

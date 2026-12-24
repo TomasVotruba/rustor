@@ -3,21 +3,33 @@
 //! a mock's `at()` expectations change together, or none does.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, Node, Vec};
 use php_parser::visitor::printer::Printer;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::parse_members;
 use rustor_base::rule::internal::nodeutil::{identifier_name, move_leading_trivia, text};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, remove_statements};
 use rustor_base::rule::internal::phpstring;
-use rustor_base::rule::internal::phpunit::{extends_test_case, rename_call};
+use rustor_base::rule::internal::phpunit::{TestClasses, rename_call};
 
 /// Collapses `$mock->expects($this->at(0..n-1))->method('x')` into a single
 /// `exactly(n)` expectation with `withConsecutive()` and
 /// `willReturnOnConsecutiveCalls()`, and a lone `at(0)` into `once()`.
-pub struct ReplaceAtMethodWithDesiredMatcher;
+#[derive(Default)]
+pub struct ReplaceAtMethodWithDesiredMatcher {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl ReplaceAtMethodWithDesiredMatcher {
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for ReplaceAtMethodWithDesiredMatcher {
     fn name(&self) -> &'static str {
@@ -30,12 +42,13 @@ impl Rule for ReplaceAtMethodWithDesiredMatcher {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if !extends_test_case(class) {
+            if !test_classes.is_test_case(class) {
                 return false;
             }
             for statement in class.stmts.iter_mut().flatten() {
@@ -394,7 +407,11 @@ mod tests {
             )
         };
         let expected = if expected.is_empty() { body } else { expected };
-        assert_rule(&ReplaceAtMethodWithDesiredMatcher, &wrap(body), &wrap(expected));
+        assert_rule(
+            &ReplaceAtMethodWithDesiredMatcher::default(),
+            &wrap(body),
+            &wrap(expected),
+        );
     }
 
     #[test]

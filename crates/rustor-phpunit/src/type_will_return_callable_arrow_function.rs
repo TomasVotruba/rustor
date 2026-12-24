@@ -16,6 +16,7 @@ use php_parser::ast::{Arena, ExprMethodCall, Node};
 use php_parser::version::Version;
 use php_parser::{Config, parse};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::{Collector, LiteralKind, Method, Type};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::literalvalue;
@@ -23,7 +24,7 @@ use rustor_base::rule::internal::localcallee::{is_this, strict_types};
 use rustor_base::rule::internal::methodreturn::last_always_terminates;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia};
-use rustor_base::rule::internal::phpunit::{extends_test_case, mocked_method};
+use rustor_base::rule::internal::phpunit::{TestClasses, mocked_method};
 use rustor_base::rule::internal::tokens;
 
 const COERCIBLE_SCALARS: [&str; 4] = ["int", "float", "string", "bool"];
@@ -32,6 +33,7 @@ const COERCIBLE_SCALARS: [&str; 4] = ["int", "float", "string", "bool"];
 #[derive(Default)]
 pub struct TypeWillReturnCallableArrowFunction {
     signatures: Option<Arc<Collector>>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl TypeWillReturnCallableArrowFunction {
@@ -43,7 +45,13 @@ impl TypeWillReturnCallableArrowFunction {
     pub fn with_collector(signatures: Arc<Collector>) -> Self {
         Self {
             signatures: Some(signatures),
+            class_registry: None,
         }
+    }
+
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 }
 
@@ -75,13 +83,14 @@ impl Rule for TypeWillReturnCallableArrowFunction {
                 &local
             }
         };
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let strict = strict_types(root);
         let mut plans: HashMap<*const ExprMethodCall<'static>, Plan> = HashMap::new();
         inspect(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if !extends_test_case(class) {
+            if !test_classes.is_test_case(class) {
                 return true;
             }
             for statement in class.stmts.iter().flatten() {

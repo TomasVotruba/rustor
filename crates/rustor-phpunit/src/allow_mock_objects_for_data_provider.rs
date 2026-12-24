@@ -3,15 +3,17 @@
 //! `expects()` on it, which PHPUnit 12.5 reports.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass};
 use php_parser::version::Version;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::has_attribute;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
 use rustor_base::rule::internal::phpunit::{
-    ALLOW_MOCK_OBJECTS_WITHOUT_EXPECTATIONS_ATTRIBUTE, add_class_attribute, call_name, extends_test_case,
+    ALLOW_MOCK_OBJECTS_WITHOUT_EXPECTATIONS_ATTRIBUTE, TestClasses, add_class_attribute, call_name,
     inspect_local_scope, is_test_case_call, is_test_method, method_statements, variable_name,
 };
 
@@ -20,17 +22,28 @@ const DATA_PROVIDER_ATTRIBUTE: &str = "PHPUnit\\Framework\\Attributes\\DataProvi
 /// Ports Rector's AllowMockObjectsForDataProviderRector. Attributes need PHP 8.
 pub struct AllowMockObjectsForDataProvider {
     php_version: Option<Version>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl AllowMockObjectsForDataProvider {
     pub fn new() -> Self {
-        AllowMockObjectsForDataProvider { php_version: None }
+        AllowMockObjectsForDataProvider {
+            php_version: None,
+            class_registry: None,
+        }
     }
 
     pub fn with_version(php_version: Version) -> Self {
         AllowMockObjectsForDataProvider {
             php_version: Some(php_version),
+            class_registry: None,
         }
+    }
+
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 }
 
@@ -52,13 +65,14 @@ impl Rule for AllowMockObjectsForDataProvider {
         {
             return false;
         }
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if !extends_test_case(class) {
+            if !test_classes.is_test_case(class) {
                 return true;
             }
             if has_attribute(

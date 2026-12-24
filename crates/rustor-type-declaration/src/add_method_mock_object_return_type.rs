@@ -17,8 +17,9 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::methodreturn::{
     body_write_count, contains_yield, file_registry, type_overridable_methods,
 };
-use rustor_base::rule::internal::nodeutil::{identifier_name, text};
+use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect;
+use rustor_base::rule::internal::phpunit::TestClasses;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 const MOCK_OBJECT_TYPE: &str = "\\PHPUnit\\Framework\\MockObject\\MockObject";
@@ -64,7 +65,8 @@ impl Rule for AddMethodMockObjectReturnType {
         {
             return false;
         }
-        let test_case_bodies = test_case_method_bodies(root);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let test_case_bodies = test_case_method_bodies(root, &test_classes);
         if test_case_bodies.is_empty() {
             return false;
         }
@@ -99,13 +101,13 @@ impl Rule for AddMethodMockObjectReturnType {
 
 /// The method bodies, by address, of the PHPUnit test cases that keep the
 /// parent's `createMock()`.
-fn test_case_method_bodies(root: &Node<'_>) -> HashSet<usize> {
+fn test_case_method_bodies(root: &Node<'_>, test_classes: &TestClasses) -> HashSet<usize> {
     let mut bodies = HashSet::new();
     inspect(root, &mut |node| {
         let Node::StmtClass(class) = node else {
             return true;
         };
-        if !extends_test_case(class) || declares_method(class, "createMock") {
+        if !test_classes.is_test_case(class) || declares_method(class, "createMock") {
             return true;
         }
         for statement in class.stmts.iter().flatten() {
@@ -172,17 +174,6 @@ fn declares_method(class: &StmtClass<'_>, method_name: &str) -> bool {
         matches!(statement, Node::StmtClassMethod(method)
             if identifier_name(method.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case(method_name)))
     })
-}
-
-/// Whether the class extends a PHPUnit test case, judged by the parent's short
-/// name ending in `TestCase`.
-fn extends_test_case(class: &StmtClass<'_>) -> bool {
-    let parts = match &class.extends {
-        Some(Node::Name(name)) => name.parts.as_deref(),
-        Some(Node::NameFullyQualified(name)) => name.parts.as_deref(),
-        _ => return false,
-    };
-    matches!(parts.unwrap_or_default().last(), Some(Node::NamePart(part)) if text(part.value).ends_with("TestCase"))
 }
 
 #[cfg(test)]

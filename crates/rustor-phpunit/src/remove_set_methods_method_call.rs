@@ -1,24 +1,35 @@
 //! Replaces setMethods(), removed from PHPUnit's MockBuilder in PHPUnit 10.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{ExprArray, Node};
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::plain_string;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, replace};
-use rustor_base::rule::internal::phpunit::{
-    CallSet, call_name, call_positional_arguments, rename_call, test_case_calls,
-};
+use rustor_base::rule::internal::phpunit::{CallSet, TestClasses, call_name, call_positional_arguments, rename_call};
 
 /// Drops `->setMethods([])` from a `$this->getMockBuilder(Foo::class)` chain,
 /// and renames `->setMethods(['run'])` to `->onlyMethods(['run'])`.
 ///
 /// A non-empty list makes a partial mock, so it is kept as onlyMethods(), and
 /// only when the mocked class is declared in the file with each listed method.
-pub struct RemoveSetMethodsMethodCall;
+#[derive(Default)]
+pub struct RemoveSetMethodsMethodCall {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl RemoveSetMethodsMethodCall {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 enum Change {
     Drop,
@@ -31,8 +42,9 @@ impl Rule for RemoveSetMethodsMethodCall {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let arena = context.arena;
-        let calls = test_case_calls(root);
+        let calls = test_classes.calls(root);
         if calls.is_empty() {
             return false;
         }
@@ -172,7 +184,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     }
 }"#;
         assert_rule(
-            &RemoveSetMethodsMethodCall,
+            &RemoveSetMethodsMethodCall::default(),
             source,
             r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
@@ -206,7 +218,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     }
 }"#;
         assert_rule(
-            &RemoveSetMethodsMethodCall,
+            &RemoveSetMethodsMethodCall::default(),
             source,
             r#"<?php
 class SomeClass
@@ -241,7 +253,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     }
 }"#;
         assert_rule(
-            &RemoveSetMethodsMethodCall,
+            &RemoveSetMethodsMethodCall::default(),
             source,
             r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase
@@ -278,7 +290,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     }
 }"#;
         assert_rule(
-            &RemoveSetMethodsMethodCall,
+            &RemoveSetMethodsMethodCall::default(),
             source,
             r#"<?php
 /**
@@ -314,7 +326,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     }
 }"#;
         assert_rule(
-            &RemoveSetMethodsMethodCall,
+            &RemoveSetMethodsMethodCall::default(),
             source,
             r#"<?php
 class SomeTest extends \PHPUnit\Framework\TestCase

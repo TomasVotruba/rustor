@@ -9,11 +9,12 @@ use std::sync::Arc;
 use php_parser::ast::{Node, StmtClass, StmtClassMethod};
 use php_parser::visitor::nsresolver::attributes_resolved_name;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::{self, rewrite_modifiers};
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::phpunit::{DataProviderCollector, data_provider_names, extends_test_case};
+use rustor_base::rule::internal::phpunit::{DataProviderCollector, TestClasses, data_provider_names};
 
 /// Codeception's unit test base class, lowercased as the collector keeps it.
 const CODECEPTION_UNIT: &str = "codeception\\test\\unit";
@@ -23,6 +24,7 @@ const CODECEPTION_UNIT: &str = "codeception\\test\\unit";
 #[derive(Default)]
 pub struct StaticDataProviderClassMethod {
     providers: Option<Arc<DataProviderCollector>>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl StaticDataProviderClassMethod {
@@ -34,7 +36,13 @@ impl StaticDataProviderClassMethod {
     pub fn with_providers(providers: Arc<DataProviderCollector>) -> Self {
         StaticDataProviderClassMethod {
             providers: Some(providers),
+            class_registry: None,
         }
+    }
+
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 }
 
@@ -54,7 +62,8 @@ impl Rule for StaticDataProviderClassMethod {
                 &local
             }
         };
-        let providers = static_providers(root, collector);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let providers = static_providers(root, collector, &test_classes);
         if providers.is_empty() {
             return false;
         }
@@ -73,14 +82,14 @@ impl Rule for StaticDataProviderClassMethod {
 }
 
 /// The addresses of the data providers to make static.
-fn static_providers(root: &Node<'_>, collector: &DataProviderCollector) -> HashSet<usize> {
+fn static_providers(root: &Node<'_>, collector: &DataProviderCollector, test_classes: &TestClasses) -> HashSet<usize> {
     let mut providers = HashSet::new();
     inspect(root, &mut |node| {
         let Node::StmtClass(class) = node else {
             return true;
         };
         let class_name = attributes_resolved_name(&class.attributes).filter(|_| class.name.is_some());
-        if !is_test_class(class, class_name, collector) {
+        if !is_test_class(class, class_name, collector, test_classes) {
             return true;
         }
         let mut names = data_provider_names(class);
@@ -100,8 +109,13 @@ fn static_providers(root: &Node<'_>, collector: &DataProviderCollector) -> HashS
 
 /// Whether the class extends PHPUnit's TestCase: its parent, or a parent the collector knows, is a `*TestCase` or
 /// Codeception's `Unit`, which extends TestCase.
-fn is_test_class(class: &StmtClass<'_>, class_name: Option<&str>, collector: &DataProviderCollector) -> bool {
-    extends_test_case(class)
+fn is_test_class(
+    class: &StmtClass<'_>,
+    class_name: Option<&str>,
+    collector: &DataProviderCollector,
+    test_classes: &TestClasses,
+) -> bool {
+    test_classes.is_test_case(class)
         || class_name.is_some_and(|class_name| {
             collector.ancestors(class_name).iter().any(|ancestor| {
                 ancestor == CODECEPTION_UNIT || ancestor.rsplit('\\').next().unwrap_or_default().ends_with("testcase")

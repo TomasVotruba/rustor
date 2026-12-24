@@ -15,6 +15,7 @@ use php_parser::ast::{Attributes, ExprArray, ExprClassConstFetch, Node};
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 use php_parser::visitor::walk::for_each_child;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr;
@@ -25,9 +26,7 @@ use rustor_base::rule::internal::localvalue::sole_definition;
 use rustor_base::rule::internal::nativetype::{Kind, Resolver};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::phpunit::{
-    by_value_assert_calls, call_name, call_positional_arguments, extends_test_case, rename_call, test_case_calls,
-};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_name, call_positional_arguments, rename_call};
 use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::types::Types;
 
@@ -112,6 +111,7 @@ impl ConstantCollector {
 pub struct AssertEqualsToSame {
     constants: Option<Arc<ConstantCollector>>,
     signatures: Option<Arc<Collector>>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl AssertEqualsToSame {
@@ -124,12 +124,19 @@ impl AssertEqualsToSame {
         AssertEqualsToSame {
             constants: Some(constants),
             signatures: None,
+            class_registry: None,
         }
     }
 
     /// Also types the method and static calls by the return type the collected classes declare.
     pub fn with_signatures(mut self, signatures: Arc<Collector>) -> Self {
         self.signatures = Some(signatures);
+        self
+    }
+
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
         self
     }
 }
@@ -160,9 +167,10 @@ impl Rule for AssertEqualsToSame {
 impl AssertEqualsToSame {
     /// The new name of each assert call to rename, known by its address.
     fn renames(&self, root: &Node<'_>, flow: &TypeMap, context: &FileContext<'_>) -> HashMap<usize, &'static str> {
-        let calls = test_case_calls(root);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let calls = test_classes.calls(root);
         let mut outside_test_case = HashSet::new();
-        collect_calls_outside_test_case(root, false, &mut outside_test_case);
+        collect_calls_outside_test_case(root, false, &test_classes, &mut outside_test_case);
         let mut renames = HashMap::new();
         let mut types: Option<Checker<'_, '_, '_>> = None;
         scope::walk(root, &mut |node, scope| {
@@ -185,7 +193,7 @@ impl AssertEqualsToSame {
                 return;
             };
             let types = types.get_or_insert_with(|| {
-                let by_value_calls = by_value_assert_calls(root);
+                let by_value_calls = test_classes.by_value_assert_calls(root);
                 Checker {
                     resolver: Resolver::with_by_value_calls(root, &|call| by_value_calls.contains(call)),
                     constants: class_constants(root),
@@ -207,17 +215,22 @@ impl AssertEqualsToSame {
 }
 
 /// Records the calls whose innermost class, named or anonymous, extends no test case.
-fn collect_calls_outside_test_case(node: &Node<'_>, outside: bool, calls: &mut HashSet<usize>) {
+fn collect_calls_outside_test_case(
+    node: &Node<'_>,
+    outside: bool,
+    test_classes: &TestClasses,
+    calls: &mut HashSet<usize>,
+) {
     if outside && matches!(node, Node::ExprMethodCall(_) | Node::ExprStaticCall(_)) {
         calls.insert(call_key(node));
     }
     for_each_child(node, &mut |child| {
         let child_outside = match child {
-            Node::StmtClass(class) => !extends_test_case(class),
+            Node::StmtClass(class) => !test_classes.is_test_case(class),
             Node::StmtTrait(_) | Node::StmtInterface(_) | Node::StmtEnum(_) => false,
             _ => outside,
         };
-        collect_calls_outside_test_case(child, child_outside, calls);
+        collect_calls_outside_test_case(child, child_outside, test_classes, calls);
     });
 }
 

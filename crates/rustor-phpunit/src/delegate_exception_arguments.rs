@@ -4,17 +4,28 @@
 //! message to `expectExceptionMessageRegExp()`.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, Node, Vec};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodewalk::{clone, expression_statements, rewrite_statements, set_leading_trivia};
-use rustor_base::rule::internal::phpunit::{
-    call_name, call_of, each_test_case_mut, inspect_body, is_own_call, rename_call,
-};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_name, call_of, inspect_body, is_own_call, rename_call};
 
 /// Delegates the extra setExpectedException() arguments to their own calls.
-pub struct DelegateExceptionArguments;
+#[derive(Default)]
+pub struct DelegateExceptionArguments {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl DelegateExceptionArguments {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for DelegateExceptionArguments {
     fn name(&self) -> &'static str {
@@ -24,7 +35,8 @@ impl Rule for DelegateExceptionArguments {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;
-        each_test_case_mut(root, &mut |node| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.each_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return;
             };
@@ -146,7 +158,7 @@ mod tests {
     #[test]
     fn bare_method_rename() {
         assert_rule(
-            &DelegateExceptionArguments,
+            &DelegateExceptionArguments::default(),
             r"<?php
 
 final class BareMethodRenameTest extends \PHPUnit\Framework\TestCase
@@ -171,7 +183,7 @@ final class BareMethodRenameTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn before_test_stmt() {
         assert_rule(
-            &DelegateExceptionArguments,
+            &DelegateExceptionArguments::default(),
             r"<?php
 
 final class BeforeTestStmt extends \PHPUnit\Framework\TestCase
@@ -205,7 +217,7 @@ final class BeforeTestStmt extends \PHPUnit\Framework\TestCase
     #[test]
     fn before_test_stmt_with_code() {
         assert_rule(
-            &DelegateExceptionArguments,
+            &DelegateExceptionArguments::default(),
             r"<?php
 
 final class BeforeTestStmtWithCode extends \PHPUnit\Framework\TestCase
@@ -240,7 +252,7 @@ final class BeforeTestStmtWithCode extends \PHPUnit\Framework\TestCase
     #[test]
     fn message() {
         assert_rule(
-            &DelegateExceptionArguments,
+            &DelegateExceptionArguments::default(),
             r"<?php
 
 final class MyMessageTest extends \PHPUnit\Framework\TestCase
@@ -266,7 +278,7 @@ final class MyMessageTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn message_with_code() {
         assert_rule(
-            &DelegateExceptionArguments,
+            &DelegateExceptionArguments::default(),
             r"<?php
 
 final class MessageWithCodeTest extends \PHPUnit\Framework\TestCase
@@ -293,7 +305,7 @@ final class MessageWithCodeTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn regexp() {
         assert_rule(
-            &DelegateExceptionArguments,
+            &DelegateExceptionArguments::default(),
             r"<?php
 
 final class MyRegexpTest extends \PHPUnit\Framework\TestCase
@@ -319,7 +331,7 @@ final class MyRegexpTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn self_nested() {
         assert_rule(
-            &DelegateExceptionArguments,
+            &DelegateExceptionArguments::default(),
             r"<?php
 
 use PHPUnit\Framework\TestCase;
@@ -366,6 +378,6 @@ final class SomeService
         $this->setExpectedException('SecondException', $message);
     }
 }";
-        assert_rule(&DelegateExceptionArguments, source, source);
+        assert_rule(&DelegateExceptionArguments::default(), source, source);
     }
 }

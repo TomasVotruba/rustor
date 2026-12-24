@@ -3,14 +3,28 @@
 //! `@var \PHPUnit\Framework\MockObject\Stub&\Foo`; without such a call, a bare
 //! `@var Foo` tag becomes `@var \PHPUnit\Framework\MockObject\Stub&Foo`.
 
+use std::sync::Arc;
+
 use php_parser::ast::Node;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::mockpropertyvar::{self, Options};
-use rustor_base::rule::internal::phpunit::STUB_CLASS;
+use rustor_base::rule::internal::phpunit::{STUB_CLASS, TestClasses};
 
 /// Adds the intersection @var tags.
-pub struct AddStubIntersectionVarToStubProperty;
+#[derive(Default)]
+pub struct AddStubIntersectionVarToStubProperty {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AddStubIntersectionVarToStubProperty {
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for AddStubIntersectionVarToStubProperty {
     fn name(&self) -> &'static str {
@@ -22,9 +36,11 @@ impl Rule for AddStubIntersectionVarToStubProperty {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         mockpropertyvar::apply(
             context.arena,
             root,
+            &test_classes,
             &Options {
                 double_class: STUB_CLASS,
                 create_method: "createStub",
@@ -42,7 +58,7 @@ mod tests {
     #[test]
     fn adds_a_var_tag() {
         assert_rule(
-            &AddStubIntersectionVarToStubProperty,
+            &AddStubIntersectionVarToStubProperty::default(),
             r#"<?php
 
 namespace Rector\PHPUnit\Tests\CodeQuality\Rector\Class_\AddStubIntersectionVarToStubPropertyRector\Fixture;
@@ -82,7 +98,7 @@ final class SomeTest extends TestCase
     #[test]
     fn intersects_a_bare_var_class() {
         assert_rule(
-            &AddStubIntersectionVarToStubProperty,
+            &AddStubIntersectionVarToStubProperty::default(),
             r#"<?php
 
 namespace Rector\PHPUnit\Tests\CodeQuality\Rector\Class_\AddStubIntersectionVarToStubPropertyRector\Fixture;
@@ -115,7 +131,7 @@ final class BareVarWithoutSetupTest extends TestCase
     #[test]
     fn overwrites_a_bare_var_tag() {
         assert_rule(
-            &AddStubIntersectionVarToStubProperty,
+            &AddStubIntersectionVarToStubProperty::default(),
             r#"<?php
 
 namespace Rector\PHPUnit\Tests\CodeQuality\Rector\Class_\AddStubIntersectionVarToStubPropertyRector\Fixture;
@@ -158,7 +174,7 @@ final class OverwriteExistingVarTest extends TestCase
     #[test]
     fn reads_a_static_createstub_call() {
         assert_rule(
-            &AddStubIntersectionVarToStubProperty,
+            &AddStubIntersectionVarToStubProperty::default(),
             r#"<?php
 
 namespace Rector\PHPUnit\Tests\CodeQuality\Rector\Class_\AddStubIntersectionVarToStubPropertyRector\Fixture;
@@ -198,7 +214,7 @@ final class StaticCallTest extends TestCase
     #[test]
     fn skips_an_existing_intersection() {
         assert_rule(
-            &AddStubIntersectionVarToStubProperty,
+            &AddStubIntersectionVarToStubProperty::default(),
             r#"<?php
 
 namespace Rector\PHPUnit\Tests\CodeQuality\Rector\Class_\AddStubIntersectionVarToStubPropertyRector\Fixture;
@@ -241,7 +257,7 @@ final class SkipExistingIntersectionVarTest extends TestCase
     #[test]
     fn skips_a_mockobject_property() {
         assert_rule(
-            &AddStubIntersectionVarToStubProperty,
+            &AddStubIntersectionVarToStubProperty::default(),
             r#"<?php
 
 namespace Rector\PHPUnit\Tests\CodeQuality\Rector\Class_\AddStubIntersectionVarToStubPropertyRector\Fixture;
@@ -278,7 +294,7 @@ final class SkipMockObjectPropertyTest extends TestCase
     #[test]
     fn skips_a_var_naming_stub() {
         assert_rule(
-            &AddStubIntersectionVarToStubProperty,
+            &AddStubIntersectionVarToStubProperty::default(),
             r#"<?php
 
 namespace Rector\PHPUnit\Tests\CodeQuality\Rector\Class_\AddStubIntersectionVarToStubPropertyRector\Fixture;
@@ -313,7 +329,7 @@ final class SkipStubShortNameVarTest extends TestCase
     #[test]
     fn skips_a_scalar_var_tag() {
         assert_rule(
-            &AddStubIntersectionVarToStubProperty,
+            &AddStubIntersectionVarToStubProperty::default(),
             r#"<?php
 
 use PHPUnit\Framework\TestCase;

@@ -11,9 +11,11 @@
 //! string that assertInstanceOf() rejects.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, Argument, ExprVariable, IntoNode, Node};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg;
 use rustor_base::rule::internal::classscope::{self, Kind};
@@ -69,7 +71,18 @@ const SCALAR_TYPE_NAMES: [&str; 13] = [
 ];
 
 /// Replaces assertTrue/False() over a check function with the specific assert.
-pub struct AssertTrueFalseToSpecificMethod;
+#[derive(Default)]
+pub struct AssertTrueFalseToSpecificMethod {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AssertTrueFalseToSpecificMethod {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for AssertTrueFalseToSpecificMethod {
     fn name(&self) -> &'static str {
@@ -81,7 +94,7 @@ impl Rule for AssertTrueFalseToSpecificMethod {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let test_classes = TestClasses::new(root, None);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let object_variables = collect_object_variables(root);
         let mut changed = false;
         classscope::walk_mut(root, &|class| test_classes.is_test_case(class), &mut |node, scope| {
@@ -332,7 +345,11 @@ mod tests {
             ),
         ];
         for (body, expected) in cases {
-            assert_rule(&AssertTrueFalseToSpecificMethod, &test_case(body), &test_case(expected));
+            assert_rule(
+                &AssertTrueFalseToSpecificMethod::default(),
+                &test_case(body),
+                &test_case(expected),
+            );
         }
     }
 
@@ -348,20 +365,20 @@ mod tests {
         ];
         for body in bodies {
             let source = test_case(body);
-            assert_rule(&AssertTrueFalseToSpecificMethod, &source, &source);
+            assert_rule(&AssertTrueFalseToSpecificMethod::default(), &source, &source);
         }
     }
 
     #[test]
     fn skips_non_test_class() {
         let source = "<?php\nfinal class Some\n{\n    public function run()\n    {\n        $this->assertTrue(is_dir($directory));\n    }\n}\n";
-        assert_rule(&AssertTrueFalseToSpecificMethod, source, source);
+        assert_rule(&AssertTrueFalseToSpecificMethod::default(), source, source);
     }
 
     #[test]
     fn is_a_on_object_parameter() {
         assert_rule(
-            &AssertTrueFalseToSpecificMethod,
+            &AssertTrueFalseToSpecificMethod::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test(object $exception)\n    {\n        self::assertTrue(is_a($exception, Foo::class, true));\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test(object $exception)\n    {\n        self::assertInstanceOf(Foo::class, $exception);\n    }\n}\n",
         );

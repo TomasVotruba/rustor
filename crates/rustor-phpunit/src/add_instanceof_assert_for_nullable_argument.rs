@@ -14,13 +14,14 @@ use php_parser::ast::{
 };
 use php_parser::token::TokenId;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::{Collector, Parameter};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::flow::{Atom, Type, TypeMap};
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier, identifier_name, node_id};
 use rustor_base::rule::internal::nodewalk::{indentation, inspect, inspect_mut};
-use rustor_base::rule::internal::phpunit::{AddedAsserts, each_test_method_mut};
+use rustor_base::rule::internal::phpunit::{AddedAsserts, TestClasses};
 use rustor_base::rule::internal::scope::walk;
 use rustor_base::rule::internal::tokens;
 
@@ -39,6 +40,7 @@ const ASSERT_PREFIXES: [&str; 7] = [
 #[derive(Default)]
 pub struct AddInstanceofAssertForNullableArgument {
     collector: Option<Arc<Collector>>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl AddInstanceofAssertForNullableArgument {
@@ -50,7 +52,14 @@ impl AddInstanceofAssertForNullableArgument {
     pub fn with_collector(collector: Arc<Collector>) -> Self {
         AddInstanceofAssertForNullableArgument {
             collector: Some(collector),
+            class_registry: None,
         }
+    }
+
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 }
 
@@ -74,7 +83,8 @@ impl Rule for AddInstanceofAssertForNullableArgument {
         };
         let arena = context.arena;
         let mut changed = false;
-        each_test_method_mut(root, &mut |node| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.each_test_method_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node {
                 changed |= refactor_method(arena, method, &known);
             }

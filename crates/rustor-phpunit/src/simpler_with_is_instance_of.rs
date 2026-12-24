@@ -2,22 +2,35 @@
 //! `isInstanceOf()` constraint, which says the same and reports a clearer
 //! failure.
 
+use std::sync::Arc;
+
 use php_parser::ast::{Arena, Argument, ExprClassConstFetch, IntoNode, Node};
 use php_parser::token::TokenId;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::is_constant;
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodeutil::{identifier, identifier_name, move_leading_trivia};
 use rustor_base::rule::internal::nodewalk::clone;
-use rustor_base::rule::internal::phpunit::{call_arguments, inspect_test_classes, is_test_case_call, new_this_call};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_arguments, is_test_case_call, new_this_call};
 use rustor_base::rule::internal::tokens;
 
 /// Replaces `->with($this->callback(function ($arg): bool { return $arg
 /// instanceof Foo; }))` with `->with($this->isInstanceOf(Foo::class))` inside
 /// a test case. The closure must check its sole parameter, either by a
 /// returned instanceof or by an assertInstanceOf() followed by `return true;`.
-pub struct SimplerWithIsInstanceOf;
+#[derive(Default)]
+pub struct SimplerWithIsInstanceOf {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl SimplerWithIsInstanceOf {
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for SimplerWithIsInstanceOf {
     fn name(&self) -> &'static str {
@@ -31,7 +44,8 @@ impl Rule for SimplerWithIsInstanceOf {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;
-        inspect_test_classes(root, &mut |node| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.inspect_bodies(root, &mut |node| {
             if !matches!(node, Node::ExprMethodCall(_)) || call_arguments(node, &["with"]).is_none() {
                 return true;
             }
@@ -166,7 +180,7 @@ mod tests {
     #[test]
     fn replaces_a_returned_instanceof() {
         assert_rule(
-            &SimplerWithIsInstanceOf,
+            &SimplerWithIsInstanceOf::default(),
             "<?php\nfinal class SomeFile extends TestCase\n{\n    public function test()\n    {\n        $someMock->expects($this->any())\n            ->method('trans')\n            ->with($this->callback(function ($args): bool {\n                return $args instanceof \\stdClass;\n            }));\n    }\n}",
             "<?php\nfinal class SomeFile extends TestCase\n{\n    public function test()\n    {\n        $someMock->expects($this->any())\n            ->method('trans')\n            ->with($this->isInstanceOf(\\stdClass::class));\n    }\n}",
         );
@@ -175,7 +189,7 @@ mod tests {
     #[test]
     fn replaces_assertinstanceof_callbacks_in_every_argument() {
         assert_rule(
-            &SimplerWithIsInstanceOf,
+            &SimplerWithIsInstanceOf::default(),
             "<?php\nfinal class MultipleWithArgs extends TestCase\n{\n    public function test()\n    {\n        $someMock->expects($this->any())\n            ->method('dispatch')\n            ->with($this->callback(function ($event): bool {\n                $this->assertInstanceOf(\\stdClass::class, $event);\n                return true;\n            }), $this->callback(function ($name): bool {\n                $this->assertInstanceOf(\\Stringable::class, $name);\n                return true;\n            }));\n    }\n}",
             "<?php\nfinal class MultipleWithArgs extends TestCase\n{\n    public function test()\n    {\n        $someMock->expects($this->any())\n            ->method('dispatch')\n            ->with($this->isInstanceOf(\\stdClass::class), $this->isInstanceOf(\\Stringable::class));\n    }\n}",
         );
@@ -184,7 +198,7 @@ mod tests {
     #[test]
     fn skips_a_different_assert() {
         assert_rule(
-            &SimplerWithIsInstanceOf,
+            &SimplerWithIsInstanceOf::default(),
             "<?php\nfinal class SkipDifferentAssert extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            $this->assertCount(50, $args);\n            return true;\n        }));\n    }\n}",
             "<?php\nfinal class SkipDifferentAssert extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            $this->assertCount(50, $args);\n            return true;\n        }));\n    }\n}",
         );
@@ -193,7 +207,7 @@ mod tests {
     #[test]
     fn skips_a_check_on_another_variable_or_a_callback_returning_false() {
         assert_rule(
-            &SimplerWithIsInstanceOf,
+            &SimplerWithIsInstanceOf::default(),
             "<?php\nfinal class SkipOther extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            return $other instanceof \\stdClass;\n        }), $this->callback(function ($args): bool {\n            $this->assertInstanceOf(\\stdClass::class, $args);\n            return false;\n        }));\n    }\n}",
             "<?php\nfinal class SkipOther extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            return $other instanceof \\stdClass;\n        }), $this->callback(function ($args): bool {\n            $this->assertInstanceOf(\\stdClass::class, $args);\n            return false;\n        }));\n    }\n}",
         );

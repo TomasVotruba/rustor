@@ -2,21 +2,35 @@
 //! own line, so every case reads as one row. A provider is any public method of
 //! a test case that is not a test.
 
+use std::sync::Arc;
+
 use php_parser::ast::{Arena, ExprArray, Node, StmtClassMethod};
 use php_parser::token::TokenId;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::{has_attribute, has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, indentation, inspect_mut, leading_token, set_leading_trivia,
 };
-use rustor_base::rule::internal::phpunit::extends_test_case;
+use rustor_base::rule::internal::phpunit::TestClasses;
 use rustor_base::rule::internal::tokens;
 
 const TEST_ATTRIBUTE: &str = "PHPUnit\\Framework\\Attributes\\Test";
 
 /// Newlines the items of arrays returned by data providers.
-pub struct DataProviderArrayItemsNewlined;
+#[derive(Default)]
+pub struct DataProviderArrayItemsNewlined {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl DataProviderArrayItemsNewlined {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for DataProviderArrayItemsNewlined {
     fn name(&self) -> &'static str {
@@ -24,16 +38,17 @@ impl Rule for DataProviderArrayItemsNewlined {
     }
 
     fn needles(&self) -> &'static [&'static str] {
-        &["testcase"]
+        &["test"]
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if !extends_test_case(class) {
+            if !test_classes.is_test_case(class) {
                 return true;
             }
             for statement in class.stmts.iter_mut().flatten() {
@@ -152,12 +167,14 @@ mod tests {
     use super::DataProviderArrayItemsNewlined;
     use rustor_base::testing::assert_rule;
 
-    const RULE: DataProviderArrayItemsNewlined = DataProviderArrayItemsNewlined;
+    fn rule() -> DataProviderArrayItemsNewlined {
+        DataProviderArrayItemsNewlined::default()
+    }
 
     #[test]
     fn newlines_the_items_of_a_provider_array() {
         assert_rule(
-            &RULE,
+            &rule(),
             r#"<?php
 use PHPUnit\Framework\TestCase;
 
@@ -187,7 +204,7 @@ final class ImageBinaryTest extends TestCase
     #[test]
     fn rewrites_a_long_array_with_a_trailing_comma() {
         assert_rule(
-            &RULE,
+            &rule(),
             r#"<?php
 final class ImageBinaryTest extends TestCase
 {
@@ -213,7 +230,7 @@ final class ImageBinaryTest extends TestCase
     #[test]
     fn skips_items_already_on_their_own_lines_with_inline_comments() {
         assert_rule(
-            &RULE,
+            &rule(),
             r#"<?php
 final class SkipCommentInline extends TestCase
 {
@@ -242,7 +259,7 @@ final class SkipCommentInline extends TestCase
     #[test]
     fn skips_test_methods_and_private_methods() {
         assert_rule(
-            &RULE,
+            &rule(),
             r#"<?php
 use PHPUnit\Framework\Attributes\Test;
 
@@ -291,7 +308,7 @@ final class SkipTestMethod extends TestCase
     #[test]
     fn skips_a_class_that_is_not_a_test_case() {
         assert_rule(
-            &RULE,
+            &rule(),
             r#"<?php
 final class SkipNonPhpUnit
 {

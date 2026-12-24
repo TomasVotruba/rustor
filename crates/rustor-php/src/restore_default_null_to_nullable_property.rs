@@ -6,15 +6,18 @@
 //! class.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprConstFetch, IntoNode, Name, Node, StmtClass, StmtClassMethod, Vec};
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::class_leading_token;
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_part, text};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, token_comments, token_text};
+use rustor_base::rule::internal::phpunit::TestClasses;
 use rustor_base::rule::internal::propertyinit::{constructor, has_modifier, variable_name};
 use rustor_base::rule::internal::tokens;
 
@@ -28,11 +31,21 @@ const AUTOWIRE_ATTRIBUTES: [&str; 2] = [
 #[derive(Default)]
 pub struct RestoreDefaultNullToNullableProperty {
     pub php_version: Option<Version>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl RestoreDefaultNullToNullableProperty {
     pub fn new(php_version: Option<Version>) -> Self {
-        RestoreDefaultNullToNullableProperty { php_version }
+        RestoreDefaultNullToNullableProperty {
+            php_version,
+            class_registry: None,
+        }
+    }
+
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 }
 
@@ -48,6 +61,7 @@ impl Rule for RestoreDefaultNullToNullableProperty {
         {
             return false;
         }
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
@@ -57,7 +71,7 @@ impl Rule for RestoreDefaultNullToNullableProperty {
             if class.name.is_none() || is_readonly_class(class) {
                 return true;
             }
-            let Some(initializer_mentions) = initializer_properties(class) else {
+            let Some(initializer_mentions) = initializer_properties(class, &test_classes) else {
                 return true;
             };
             for statement in class.stmts.iter_mut().flatten() {
@@ -128,7 +142,7 @@ fn is_nullable(type_node: Option<&Node<'_>>) -> bool {
 /// The names of the `$this` properties the initializers mention, following
 /// the `$this->method()` calls they make into methods of the class; none when
 /// one fetches a property by a computed name.
-fn initializer_properties<'t, 'a>(class: &'t StmtClass<'a>) -> Option<HashSet<String>> {
+fn initializer_properties<'t, 'a>(class: &'t StmtClass<'a>, test_classes: &TestClasses) -> Option<HashSet<String>> {
     let mut methods: HashMap<String, &'t StmtClassMethod<'a>> = HashMap::new();
     let class_methods = || {
         class.stmts.iter().flatten().filter_map(|statement| match statement {
@@ -146,7 +160,7 @@ fn initializer_properties<'t, 'a>(class: &'t StmtClass<'a>) -> Option<HashSet<St
     let mut pending = VecDeque::new();
     let mut add = |method, pending: &mut _| add_initializer(method, &mut visited, pending);
     add(constructor(class), &mut pending);
-    if extends_test_case(class) {
+    if test_classes.is_test_case(class) {
         add(methods.get("setup").copied(), &mut pending);
         add(methods.get("setupbeforeclass").copied(), &mut pending);
     }
@@ -208,17 +222,6 @@ fn add_initializer<'t, 'a>(
 
 fn address(method: &StmtClassMethod<'_>) -> usize {
     std::ptr::from_ref(method) as *const () as usize
-}
-
-/// Whether the class extends a PHPUnit test case, judged by the parent's short
-/// name ending in `TestCase`.
-fn extends_test_case(class: &StmtClass<'_>) -> bool {
-    let parts = match class.extends.as_ref() {
-        Some(Node::Name(name)) => name.parts.as_deref(),
-        Some(Node::NameFullyQualified(name)) => name.parts.as_deref(),
-        _ => None,
-    };
-    matches!(parts.and_then(<[Node<'_>]>::last), Some(Node::NamePart(part)) if text(part.value).ends_with("TestCase"))
 }
 
 /// Whether a container calls the method on creation.

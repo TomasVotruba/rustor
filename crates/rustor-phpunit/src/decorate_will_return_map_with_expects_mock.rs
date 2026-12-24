@@ -4,18 +4,31 @@
 //! never calls - and only a receiver proven a MockObject, never a Stub.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use php_parser::ast::{ExprMethodCall, IntoNode, Node, ScalarLnumber, StmtClass, StmtClassMethod};
 use php_parser::token::TokenId;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::phpunit::{extends_test_case, is_mock_object, is_test_method, new_this_call};
+use rustor_base::rule::internal::phpunit::{TestClasses, is_mock_object, is_test_method, new_this_call};
 use rustor_base::rule::internal::tokens;
 
 /// Decorates willReturnMap() mocks with an atLeast() expectation.
-pub struct DecorateWillReturnMapWithExpectsMock;
+#[derive(Default)]
+pub struct DecorateWillReturnMapWithExpectsMock {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl DecorateWillReturnMapWithExpectsMock {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for DecorateWillReturnMapWithExpectsMock {
     fn name(&self) -> &'static str {
@@ -28,12 +41,13 @@ impl Rule for DecorateWillReturnMapWithExpectsMock {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut counts: HashMap<*const ExprMethodCall<'_>, usize> = HashMap::new();
         inspect(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if !extends_test_case(class) {
+            if !test_classes.is_test_case(class) {
                 return true;
             }
             for statement in class.stmts.iter().flatten() {
@@ -141,7 +155,7 @@ mod tests {
     #[test]
     fn decorates_a_local_mock() {
         assert_rule(
-            &DecorateWillReturnMapWithExpectsMock,
+            &DecorateWillReturnMapWithExpectsMock::default(),
             r#"<?php
 final class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -166,7 +180,7 @@ final class SomeTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn decorates_a_property_typed_as_a_mock() {
         assert_rule(
-            &DecorateWillReturnMapWithExpectsMock,
+            &DecorateWillReturnMapWithExpectsMock::default(),
             r#"<?php
 use PHPUnit\Framework\MockObject\MockObject;
 final class SomeTest extends TestCase
@@ -209,7 +223,7 @@ final class SomeTest extends TestCase
     #[test]
     fn keeps_a_mock_with_an_expectation() {
         assert_rule(
-            &DecorateWillReturnMapWithExpectsMock,
+            &DecorateWillReturnMapWithExpectsMock::default(),
             r#"<?php
 final class SomeTest extends \PHPUnit\Framework\TestCase
 {
@@ -238,7 +252,7 @@ final class SomeTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn keeps_a_stub() {
         assert_rule(
-            &DecorateWillReturnMapWithExpectsMock,
+            &DecorateWillReturnMapWithExpectsMock::default(),
             r#"<?php
 use PHPUnit\Framework\MockObject\Stub;
 final class SomeTest extends \PHPUnit\Framework\TestCase
@@ -271,7 +285,7 @@ final class SomeTest extends \PHPUnit\Framework\TestCase
     #[test]
     fn keeps_setup_and_helpers() {
         assert_rule(
-            &DecorateWillReturnMapWithExpectsMock,
+            &DecorateWillReturnMapWithExpectsMock::default(),
             r#"<?php
 final class SomeTest extends \PHPUnit\Framework\TestCase
 {

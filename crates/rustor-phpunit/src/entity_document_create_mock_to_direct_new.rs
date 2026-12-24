@@ -17,6 +17,7 @@ use php_parser::ast::{Arena, ExprNew, IntoNode, Node};
 use php_parser::token::TokenId;
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope;
@@ -35,6 +36,7 @@ use rustor_base::rule::internal::variablescope::has_hidden_access;
 #[derive(Default)]
 pub struct EntityDocumentCreateMockToDirectNew {
     signatures: Option<Arc<Collector>>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl EntityDocumentCreateMockToDirectNew {
@@ -46,7 +48,14 @@ impl EntityDocumentCreateMockToDirectNew {
     pub fn with_collector(signatures: Arc<Collector>) -> Self {
         Self {
             signatures: Some(signatures),
+            class_registry: None,
         }
+    }
+
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 }
 
@@ -88,7 +97,7 @@ impl Rule for EntityDocumentCreateMockToDirectNew {
         let Some(signatures) = self.signatures.as_deref() else {
             return false;
         };
-        let test_classes = TestClasses::new(root, None);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut plan = Plan::default();
         classscope::walk(root, &mut |node, scope| {
             let Node::StmtClassMethod(method) = node else {

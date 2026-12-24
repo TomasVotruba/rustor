@@ -1,14 +1,27 @@
 //! Turns the `@scenario` annotation of a PHPUnit test method into `@test`,
 //! which PHPUnit 7 reads in its place. As in Rector, `@test` goes last.
 
+use std::sync::Arc;
+
 use php_parser::ast::Node;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{doc_comment, method_leading_token_mut, tidy, update};
-use rustor_base::rule::internal::phpunit::each_test_case_mut;
+use rustor_base::rule::internal::phpunit::TestClasses;
 
 /// Replaces `@scenario` with `@test` on test case methods.
-pub struct ScenarioToTestAnnotation;
+#[derive(Default)]
+pub struct ScenarioToTestAnnotation {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl ScenarioToTestAnnotation {
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for ScenarioToTestAnnotation {
     fn name(&self) -> &'static str {
@@ -17,7 +30,8 @@ impl Rule for ScenarioToTestAnnotation {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
-        each_test_case_mut(root, &mut |node| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.each_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return;
             };
@@ -80,12 +94,10 @@ mod tests {
     use super::ScenarioToTestAnnotation;
     use rustor_base::testing::assert_rule;
 
-    const RULE: ScenarioToTestAnnotation = ScenarioToTestAnnotation;
-
     #[test]
     fn fixture() {
         assert_rule(
-            &RULE,
+            &ScenarioToTestAnnotation::default(),
             r#"<?php
 
 use PHPUnit\Framework\TestCase;
@@ -118,7 +130,7 @@ final class SomeScenarioTest extends TestCase
     #[test]
     fn skip_outside_test_class() {
         assert_rule(
-            &RULE,
+            &ScenarioToTestAnnotation::default(),
             r#"<?php
 
 final class SomeRegularClass
@@ -147,7 +159,7 @@ final class SomeRegularClass
     #[test]
     fn moves_the_test_tag_last() {
         assert_rule(
-            &RULE,
+            &ScenarioToTestAnnotation::default(),
             r#"<?php
 
 final class SomeScenarioTest extends TestCase

@@ -1,13 +1,16 @@
 //! Replaces a withConsecutive() or willReturnOnConsecutiveCalls() given a
 //! single call's worth of values with the plain with() or willReturn().
 
+use std::sync::Arc;
+
 use php_parser::ast::{Arena, Argument, IntoNode, Node};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodewalk::{clone, comment_text, inspect};
 use rustor_base::rule::internal::phpunit::{
-    call_arguments, call_name, inspect_test_classes, rename_call, rewrite_call_in_place,
+    TestClasses, call_arguments, call_name, rename_call, rewrite_call_in_place,
 };
 
 /// Replaces `->withConsecutive([$a, $b])` with `->with($a, $b)` and
@@ -17,7 +20,17 @@ use rustor_base::rule::internal::phpunit::{
 /// Unlike Rector, the withConsecutive() array is always unpacked into the
 /// with() arguments: `with([1])` would expect an array where the original
 /// expected 1.
-pub struct SingleWithConsecutiveToWith;
+#[derive(Default)]
+pub struct SingleWithConsecutiveToWith {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl SingleWithConsecutiveToWith {
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for SingleWithConsecutiveToWith {
     fn name(&self) -> &'static str {
@@ -31,7 +44,8 @@ impl Rule for SingleWithConsecutiveToWith {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;
-        inspect_test_classes(root, &mut |node| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.inspect_bodies(root, &mut |node| {
             if !matches!(node, Node::ExprMethodCall(_)) {
                 return true;
             }
@@ -133,7 +147,7 @@ mod tests {
     #[test]
     fn unpacks_a_single_withconsecutive_call() {
         assert_rule(
-            &SingleWithConsecutiveToWith,
+            &SingleWithConsecutiveToWith::default(),
             "<?php\nfinal class RepeatedSame extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->expects($this->exactly(3))\n            ->method('prepare')\n            ->withConsecutive(\n                [1],\n            );\n    }\n}",
             "<?php\nfinal class RepeatedSame extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->expects($this->exactly(3))\n            ->method('prepare')\n            ->with(\n                1,\n            );\n    }\n}",
         );
@@ -142,7 +156,7 @@ mod tests {
     #[test]
     fn unwraps_equalto_items() {
         assert_rule(
-            &SingleWithConsecutiveToWith,
+            &SingleWithConsecutiveToWith::default(),
             "<?php\nfinal class WithAssertInside extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->expects($this->exactly(3))\n            ->method('prepare')\n            ->withConsecutive(\n                [\n                    $this->equalTo('first'),\n                    $this->equalTo('second')\n                ]\n            );\n    }\n}",
             "<?php\nfinal class WithAssertInside extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->expects($this->exactly(3))\n            ->method('prepare')\n            ->with('first', 'second');\n    }\n}",
         );
@@ -151,7 +165,7 @@ mod tests {
     #[test]
     fn renames_a_single_willreturnonconsecutivecalls() {
         assert_rule(
-            &SingleWithConsecutiveToWith,
+            &SingleWithConsecutiveToWith::default(),
             "<?php\nfinal class WillReturnTheSame extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->method('prepare')\n            ->willReturnOnConsecutiveCalls(\n                [1],\n            );\n    }\n}",
             "<?php\nfinal class WillReturnTheSame extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->method('prepare')\n            ->willReturn(\n                [1],\n            );\n    }\n}",
         );
@@ -160,7 +174,7 @@ mod tests {
     #[test]
     fn skips_multiple_values_and_a_spread() {
         assert_rule(
-            &SingleWithConsecutiveToWith,
+            &SingleWithConsecutiveToWith::default(),
             "<?php\nfinal class SkipMultipleValues extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->withConsecutive([1], [2]);\n        $someServiceMock->withConsecutive(...$items);\n        $someServiceMock->withConsecutive($items);\n        $someServiceMock->withConsecutive(['key' => 1]);\n    }\n}",
             "<?php\nfinal class SkipMultipleValues extends TestCase\n{\n    public function test()\n    {\n        $someServiceMock->withConsecutive([1], [2]);\n        $someServiceMock->withConsecutive(...$items);\n        $someServiceMock->withConsecutive($items);\n        $someServiceMock->withConsecutive(['key' => 1]);\n    }\n}",
         );

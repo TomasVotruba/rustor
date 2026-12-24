@@ -2,16 +2,18 @@
 //! Symfony 7.2.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{
     Arena, Argument, ExprArray, ExprArrayItem, ExprNew, IntoNode, Node, StmtExpression, StmtNop, Vec,
 };
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, set_leading_trivia};
-use rustor_base::rule::internal::phpunit::{each_test_case_mut, inspect_body_mut};
+use rustor_base::rule::internal::phpunit::{TestClasses, inspect_body_mut};
 use rustor_base::rule::internal::symfony::{is_identifier, is_name};
 use rustor_base::rule::internal::tokens;
 
@@ -22,7 +24,17 @@ const REQUEST_STACK_CLASS: &str = "Symfony\\Component\\HttpFoundation\\RequestSt
 /// the request stay before it.
 ///
 /// The statements in between must not mention the stack variable, which the move would leave undefined there.
-pub struct PushRequestToRequestStackConstructor;
+#[derive(Default)]
+pub struct PushRequestToRequestStackConstructor {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl PushRequestToRequestStackConstructor {
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for PushRequestToRequestStackConstructor {
     fn name(&self) -> &'static str {
@@ -32,7 +44,8 @@ impl Rule for PushRequestToRequestStackConstructor {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;
-        each_test_case_mut(root, &mut |class| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.each_mut(root, &mut |class| {
             let Node::StmtClass(class) = class else {
                 return;
             };
@@ -216,7 +229,7 @@ mod tests {
     #[test]
     fn passes_the_pushed_request_to_the_constructor() {
         assert_rule(
-            &PushRequestToRequestStackConstructor,
+            &PushRequestToRequestStackConstructor::default(),
             "<?php
 use PHPUnit\\Framework\\TestCase;
 use Symfony\\Component\\HttpFoundation\\Request;
@@ -248,7 +261,7 @@ final class SomeTest extends TestCase
     #[test]
     fn moves_the_assignment_below_the_statements_building_the_request() {
         assert_rule(
-            &PushRequestToRequestStackConstructor,
+            &PushRequestToRequestStackConstructor::default(),
             "<?php
 use PHPUnit\\Framework\\TestCase;
 use Symfony\\Component\\HttpFoundation\\Request;
@@ -296,7 +309,7 @@ final class SomeTest extends TestCase
         $requestStack->push($request);
     }
 }";
-        assert_rule(&PushRequestToRequestStackConstructor, source, source);
+        assert_rule(&PushRequestToRequestStackConstructor::default(), source, source);
     }
 
     #[test]
@@ -312,6 +325,6 @@ final class SkipOutsideTestCase
         $requestStack->push($request);
     }
 }";
-        assert_rule(&PushRequestToRequestStackConstructor, source, source);
+        assert_rule(&PushRequestToRequestStackConstructor::default(), source, source);
     }
 }

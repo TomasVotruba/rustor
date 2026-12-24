@@ -2,19 +2,39 @@
 //! safe-declare-strict-types it does not prove the file behaves the same: a
 //! test that breaks under strict types fails loudly in the test run.
 
+use std::sync::Arc;
+
 use php_parser::ast::{Node, Root, StmtClass};
 use php_parser::version::Version;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodewalk::inspect;
-use rustor_base::rule::internal::phpunit::extends_test_case;
+use rustor_base::rule::internal::phpunit::TestClasses;
 use rustor_base::rule::internal::strictdeclare;
 
 /// Adds the strict types declaration to a file whose first class extends a
 /// PHPUnit test case. A file with any declare(), inline HTML or
 /// __halt_compiler() is left alone.
+#[derive(Default)]
 pub struct DeclareStrictTypesTests {
     pub php_version: Option<Version>,
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl DeclareStrictTypesTests {
+    pub const fn new(php_version: Option<Version>) -> Self {
+        Self {
+            php_version,
+            class_registry: None,
+        }
+    }
+
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
 }
 
 impl Rule for DeclareStrictTypesTests {
@@ -29,10 +49,11 @@ impl Rule for DeclareStrictTypesTests {
         {
             return false;
         }
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let Node::Root(file) = root else {
             return false;
         };
-        if file.stmts.as_ref().is_none_or(|statements| statements.is_empty()) || !is_test_file(file) {
+        if file.stmts.as_ref().is_none_or(|statements| statements.is_empty()) || !is_test_file(file, &test_classes) {
             return false;
         }
         strictdeclare::add(context.arena, file, true)
@@ -41,7 +62,7 @@ impl Rule for DeclareStrictTypesTests {
 
 /// Whether the file's first named class extends a test case and nothing in
 /// the file rules a leading declaration out.
-fn is_test_file(file: &Root<'_>) -> bool {
+fn is_test_file(file: &Root<'_>, test_classes: &TestClasses) -> bool {
     let mut blocked = false;
     let mut first_class: Option<&StmtClass<'_>> = None;
     for statement in file.stmts.iter().flatten() {
@@ -57,7 +78,7 @@ fn is_test_file(file: &Root<'_>) -> bool {
             return false;
         }
     }
-    first_class.is_some_and(|class| extends_test_case(class))
+    first_class.is_some_and(|class| test_classes.is_test_case(class))
 }
 
 #[cfg(test)]
@@ -70,6 +91,7 @@ mod tests {
     fn check(source: &str, expected: &str) {
         let rule = DeclareStrictTypesTests {
             php_version: Some(Version::new(8, 3)),
+            ..Default::default()
         };
         assert_rule(&rule, source, expected);
     }

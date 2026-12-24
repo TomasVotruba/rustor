@@ -1,14 +1,17 @@
 //! Adds the ProphecyTrait a test case needs from PHPUnit 10 on to keep calling
 //! prophesize().
 
+use std::sync::Arc;
+
 use php_parser::ast::{Arena, IntoNode, Node, StmtClass, StmtTraitUse, Vec};
 use php_parser::token::TokenId;
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::fully_qualified_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token};
-use rustor_base::rule::internal::phpunit::{CallSet, call_name, test_case_calls};
+use rustor_base::rule::internal::phpunit::{CallSet, TestClasses, call_name};
 use rustor_base::rule::internal::tokens;
 
 const PROPHECY_TRAIT: &str = "Prophecy\\PhpUnit\\ProphecyTrait";
@@ -16,7 +19,18 @@ const PROPHECY_TRAIT: &str = "Prophecy\\PhpUnit\\ProphecyTrait";
 /// Adds `use \Prophecy\PhpUnit\ProphecyTrait;` to a test case calling
 /// `$this->prophesize()`. Only a class extending PHPUnit's TestCase itself
 /// changes: a project parent may already use the trait.
-pub struct AddProphecyTrait;
+#[derive(Default)]
+pub struct AddProphecyTrait {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AddProphecyTrait {
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for AddProphecyTrait {
     fn name(&self) -> &'static str {
@@ -25,7 +39,7 @@ impl Rule for AddProphecyTrait {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
-        let calls = test_case_calls(root);
+        let calls = TestClasses::with_class_registry(root, self.class_registry.as_deref()).calls(root);
         if calls.is_empty() {
             return false;
         }
@@ -134,7 +148,7 @@ mod tests {
     #[test]
     fn adds_the_trait_to_a_test_calling_prophesize() {
         assert_rule(
-            &AddProphecyTrait,
+            &AddProphecyTrait::default(),
             r"<?php
 use PHPUnit\Framework\TestCase;
 final class ExampleTest extends TestCase
@@ -170,7 +184,7 @@ final class ExampleTest extends TestCase
         $prophecy = $this->prophesize(\AnInterface::class);
     }
 }";
-        assert_rule(&AddProphecyTrait, source, source);
+        assert_rule(&AddProphecyTrait::default(), source, source);
     }
 
     #[test]
@@ -183,7 +197,7 @@ final class ExampleTest extends AbstractTestCase
         $prophecy = $this->prophesize(\AnInterface::class);
     }
 }";
-        assert_rule(&AddProphecyTrait, source, source);
+        assert_rule(&AddProphecyTrait::default(), source, source);
     }
 
     #[test]
@@ -197,6 +211,6 @@ final class ExampleTest extends TestCase
         $prophecy = $that->prophesize(\AnInterface::class);
     }
 }";
-        assert_rule(&AddProphecyTrait, source, source);
+        assert_rule(&AddProphecyTrait::default(), source, source);
     }
 }

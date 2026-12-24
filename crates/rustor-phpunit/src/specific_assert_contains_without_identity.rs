@@ -3,24 +3,34 @@
 //! place of the dropped flags.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use php_parser::ast::Node;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::paramremove::remove_items;
-use rustor_base::rule::internal::phpunit::{
-    call_name, call_of, call_positional_arguments, rename_call, test_case_calls,
-};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_name, call_of, call_positional_arguments, rename_call};
 
 /// Rewrites `$this->assertContains($needle, $items, 'message', false, false)`
 /// to `$this->assertContainsEquals($needle, $items, 'message')`.
 ///
 /// Only a call passing all five arguments with a check-for-identity flag other
 /// than `true` changes, and never one whose haystack is a string.
-pub struct SpecificAssertContainsWithoutIdentity;
+#[derive(Default)]
+pub struct SpecificAssertContainsWithoutIdentity {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl SpecificAssertContainsWithoutIdentity {
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for SpecificAssertContainsWithoutIdentity {
     fn name(&self) -> &'static str {
@@ -28,7 +38,8 @@ impl Rule for SpecificAssertContainsWithoutIdentity {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let calls = test_case_calls(root);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let calls = test_classes.calls(root);
         if calls.is_empty() {
             return false;
         }
@@ -129,7 +140,7 @@ mod tests {
             ),
         ];
         for (source, expected) in cases {
-            assert_rule(&SpecificAssertContainsWithoutIdentity, source, expected);
+            assert_rule(&SpecificAssertContainsWithoutIdentity::default(), source, expected);
         }
     }
 }

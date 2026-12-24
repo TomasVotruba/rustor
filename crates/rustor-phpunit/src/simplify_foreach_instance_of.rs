@@ -3,17 +3,29 @@
 //! kept, as the message may differ per item.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, Node, StmtForeach};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{comment_text, leading_token, replace, set_leading_trivia, token_comments};
-use rustor_base::rule::internal::phpunit::{call_of, call_positional_arguments, inspect_assert_calls, rename_call};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_of, call_positional_arguments, rename_call};
 
 /// Folds a foreach of assertInstanceOf() into assertContainsOnlyInstancesOf().
-pub struct SimplifyForeachInstanceOf;
+#[derive(Default)]
+pub struct SimplifyForeachInstanceOf {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl SimplifyForeachInstanceOf {
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for SimplifyForeachInstanceOf {
     fn name(&self) -> &'static str {
@@ -27,7 +39,8 @@ impl Rule for SimplifyForeachInstanceOf {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut asserts = HashSet::new();
-        inspect_assert_calls(arena, root, &mut |call| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.inspect_assert_calls(arena, root, &mut |call| {
             if call.is_name(&["assertInstanceOf"]) {
                 asserts.insert(node_id(call.node));
             }
@@ -135,7 +148,7 @@ mod tests {
     use rustor_base::testing::assert_rule;
 
     fn check(source: &str, expected: &str) {
-        assert_rule(&SimplifyForeachInstanceOf, source, expected);
+        assert_rule(&SimplifyForeachInstanceOf::default(), source, expected);
     }
 
     #[test]

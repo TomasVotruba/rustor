@@ -6,19 +6,30 @@
 //! `new Foo` or `null`.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use php_parser::ast::Node;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::phpunit::{
-    call_name, call_positional_arguments, class_constant, inspect_assert_calls, test_case_calls,
-};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_name, call_positional_arguments, class_constant};
 use rustor_base::rule::internal::scope::walk;
 
 const ASSERT_NAMES: [&str; 2] = ["assertNotEmpty", "assertNotNull"];
 
 /// Replaces a not-empty or not-null assertion on a nullable object with assertInstanceOf().
-pub struct AssertEmptyNullableObjectToAssertInstanceof;
+#[derive(Default)]
+pub struct AssertEmptyNullableObjectToAssertInstanceof {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AssertEmptyNullableObjectToAssertInstanceof {
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for AssertEmptyNullableObjectToAssertInstanceof {
     fn name(&self) -> &'static str {
@@ -26,13 +37,14 @@ impl Rule for AssertEmptyNullableObjectToAssertInstanceof {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let classes = nullable_classes(root, context);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let classes = nullable_classes(root, context, &test_classes);
         if classes.is_empty() {
             return false;
         }
         let arena = context.arena;
         let mut changed = false;
-        inspect_assert_calls(arena, root, &mut |call| {
+        test_classes.inspect_assert_calls(arena, root, &mut |call| {
             let Some(class_name) = call_key(call.node).and_then(|key| classes.get(&key)) else {
                 return;
             };
@@ -49,8 +61,8 @@ impl Rule for AssertEmptyNullableObjectToAssertInstanceof {
 }
 
 /// The proven class of every candidate assertion's first argument, keyed by the call's address.
-fn nullable_classes(root: &Node<'_>, context: &FileContext<'_>) -> HashMap<usize, String> {
-    let calls = test_case_calls(root);
+fn nullable_classes(root: &Node<'_>, context: &FileContext<'_>, test_classes: &TestClasses) -> HashMap<usize, String> {
+    let calls = test_classes.calls(root);
     let mut classes = HashMap::new();
     if calls.is_empty() {
         return classes;
@@ -94,7 +106,7 @@ mod tests {
     #[test]
     fn turns_assertnotnull_on_a_nullable_local_into_assertinstanceof() {
         assert_rule(
-            &AssertEmptyNullableObjectToAssertInstanceof,
+            &AssertEmptyNullableObjectToAssertInstanceof::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $someObject = mt_rand(0, 1) ? new SomeTypeObject() : null;\n        $this->assertNotNull($someObject);\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $someObject = mt_rand(0, 1) ? new SomeTypeObject() : null;\n        $this->assertInstanceOf(\\SomeTypeObject::class, $someObject);\n    }\n}\n",
         );
@@ -103,7 +115,7 @@ mod tests {
     #[test]
     fn turns_assertnotempty_on_a_nullable_parameter_keeping_the_message() {
         assert_rule(
-            &AssertEmptyNullableObjectToAssertInstanceof,
+            &AssertEmptyNullableObjectToAssertInstanceof::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test(?User $user) {\n        $this->assertNotEmpty($user, 'message');\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test(?User $user) {\n        $this->assertInstanceOf(\\User::class, $user, 'message');\n    }\n}\n",
         );
@@ -112,7 +124,7 @@ mod tests {
     #[test]
     fn skips_assertnull() {
         assert_rule(
-            &AssertEmptyNullableObjectToAssertInstanceof,
+            &AssertEmptyNullableObjectToAssertInstanceof::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $someObject = mt_rand(0, 1) ? new SomeTypeObject() : null;\n        $this->assertNull($someObject);\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $someObject = mt_rand(0, 1) ? new SomeTypeObject() : null;\n        $this->assertNull($someObject);\n    }\n}\n",
         );
@@ -121,7 +133,7 @@ mod tests {
     #[test]
     fn skips_an_anonymous_class() {
         assert_rule(
-            &AssertEmptyNullableObjectToAssertInstanceof,
+            &AssertEmptyNullableObjectToAssertInstanceof::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $someObject = mt_rand(0, 1) ? new class {} : null;\n        $this->assertNotNull($someObject);\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $someObject = mt_rand(0, 1) ? new class {} : null;\n        $this->assertNotNull($someObject);\n    }\n}\n",
         );
@@ -130,7 +142,7 @@ mod tests {
     #[test]
     fn skips_a_value_that_is_never_null() {
         assert_rule(
-            &AssertEmptyNullableObjectToAssertInstanceof,
+            &AssertEmptyNullableObjectToAssertInstanceof::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test(User $user) {\n        $this->assertNotNull($user);\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test(User $user) {\n        $this->assertNotNull($user);\n    }\n}\n",
         );
@@ -139,7 +151,7 @@ mod tests {
     #[test]
     fn skips_two_classes() {
         assert_rule(
-            &AssertEmptyNullableObjectToAssertInstanceof,
+            &AssertEmptyNullableObjectToAssertInstanceof::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $someObject = mt_rand(0, 1) ? new First() : new Second();\n        $this->assertNotNull($someObject);\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $someObject = mt_rand(0, 1) ? new First() : new Second();\n        $this->assertNotNull($someObject);\n    }\n}\n",
         );
@@ -148,7 +160,7 @@ mod tests {
     #[test]
     fn turns_assertnotnull_on_a_property_documented_as_nullable() {
         assert_rule(
-            &AssertEmptyNullableObjectToAssertInstanceof,
+            &AssertEmptyNullableObjectToAssertInstanceof::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    /** @var User|null */\n    private $user;\n    public function test() {\n        $this->assertNotNull($this->user);\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    /** @var User|null */\n    private $user;\n    public function test() {\n        $this->assertInstanceOf(\\User::class, $this->user);\n    }\n}\n",
         );

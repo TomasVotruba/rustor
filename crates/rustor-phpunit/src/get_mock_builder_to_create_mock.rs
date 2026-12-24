@@ -2,12 +2,15 @@
 //! into `$this->createMock(Foo::class)` in a PHPUnit test case. Only the builder
 //! methods createMock() applies anyway may sit between the two calls.
 
+use std::sync::Arc;
+
 use php_parser::ast::{ExprMethodCall, Node};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::phpunit::{each_test_case_mut, inspect_body_mut, rename_call};
+use rustor_base::rule::internal::phpunit::{TestClasses, inspect_body_mut, rename_call};
 
 const USELESS_METHOD_NAMES: [&str; 4] = [
     "disableOriginalConstructor",
@@ -17,7 +20,18 @@ const USELESS_METHOD_NAMES: [&str; 4] = [
 ];
 
 /// Port of Rector's GetMockBuilderGetMockToCreateMockRector.
-pub struct GetMockBuilderToCreateMock;
+#[derive(Default)]
+pub struct GetMockBuilderToCreateMock {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl GetMockBuilderToCreateMock {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for GetMockBuilderToCreateMock {
     fn name(&self) -> &'static str {
@@ -29,9 +43,10 @@ impl Rule for GetMockBuilderToCreateMock {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let arena = context.arena;
         let mut changed = false;
-        each_test_case_mut(root, &mut |class| {
+        test_classes.each_mut(root, &mut |class| {
             let Node::StmtClass(class) = class else {
                 return;
             };
@@ -116,7 +131,7 @@ class SomeTest extends \PHPUnit\Framework\TestCase
     }
 }"#;
         assert_rule(
-            &GetMockBuilderToCreateMock,
+            &GetMockBuilderToCreateMock::default(),
             source,
             r#"<?php
 
@@ -143,7 +158,7 @@ class GetMockOnly extends \PHPUnit\Framework\TestCase
     }
 }"#;
         assert_rule(
-            &GetMockBuilderToCreateMock,
+            &GetMockBuilderToCreateMock::default(),
             source,
             r#"<?php
 
@@ -178,7 +193,7 @@ class MockFactory
     }
 }"#;
         assert_rule(
-            &GetMockBuilderToCreateMock,
+            &GetMockBuilderToCreateMock::default(),
             source,
             r#"<?php
 
@@ -215,7 +230,7 @@ class SkipOutsideCall
     }
 }"#;
         assert_rule(
-            &GetMockBuilderToCreateMock,
+            &GetMockBuilderToCreateMock::default(),
             source,
             r#"<?php
 
@@ -246,7 +261,7 @@ final class SkipSetMethods extends \PHPUnit\Framework\TestCase
     }
 }"#;
         assert_rule(
-            &GetMockBuilderToCreateMock,
+            &GetMockBuilderToCreateMock::default(),
             source,
             r#"<?php
 

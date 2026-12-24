@@ -661,7 +661,7 @@ mod tests {
 
     #[test]
     fn changes_file_and_names_rule() {
-        let rector = Rector::new(vec![Box::new(AssertNotOperator)]);
+        let rector = Rector::new(vec![Box::new(AssertNotOperator::default())]);
         let Outcome::Changed { output, rules, .. } = process(
             &rector,
             Path::new("test.php"),
@@ -682,7 +682,7 @@ mod tests {
 
     #[test]
     fn leaves_unchanged_and_broken_files() {
-        let rector = Rector::new(vec![Box::new(AssertNotOperator)]);
+        let rector = Rector::new(vec![Box::new(AssertNotOperator::default())]);
         assert_eq!(
             process(
                 &rector,

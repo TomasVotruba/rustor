@@ -23,6 +23,8 @@ pub struct MockUsage<'t, 'a> {
     class: &'t StmtClass<'a>,
     root: &'t Node<'a>,
     signatures: Option<&'t Collector>,
+    /// Whether the class is a test case, inheriting PHPUnit's `assert*()`.
+    test_case: bool,
 }
 
 impl<'t, 'a> MockUsage<'t, 'a> {
@@ -31,7 +33,14 @@ impl<'t, 'a> MockUsage<'t, 'a> {
             class,
             root,
             signatures: None,
+            test_case: extends_test_case(class),
         }
+    }
+
+    /// Tells whether the class is a test case, e.g. as [`super::TestClasses`] judges it.
+    pub fn with_test_case(mut self, test_case: bool) -> Self {
+        self.test_case = test_case;
+        self
     }
 
     /// Also resolves a callee another file declares: a static method or the
@@ -238,7 +247,7 @@ impl<'t, 'a> MockUsage<'t, 'a> {
         if let Some(method) = localcallee::method(self.class, name) {
             return Some(method.params.as_deref().unwrap_or_default());
         }
-        (is_assert_name(name) && extends_test_case(self.class)).then_some(&[])
+        (is_assert_name(name) && self.test_case).then_some(&[])
     }
 
     fn new_class(&self, class_name: Option<&Node<'_>>) -> Option<&'t StmtClass<'a>> {

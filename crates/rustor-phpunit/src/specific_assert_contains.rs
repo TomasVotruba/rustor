@@ -2,16 +2,18 @@
 //! assertStringContainsString() family PHPUnit 7.5 added for strings.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope;
 use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::localcallee::{self, is_this};
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::phpunit::{call_name, call_positional_arguments, rename_call, test_case_calls};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_name, call_positional_arguments, rename_call};
 
 const NEW_NAMES: [(&str, &str); 2] = [
     ("assertcontains", "assertStringContainsString"),
@@ -24,7 +26,17 @@ const NEW_NAMES: [(&str, &str); 2] = [
 /// The haystack must provably be a string, once null and false are set aside:
 /// a string expression, a string parameter, or a call to a method of the test
 /// class whose return type or `@return` tag is only string, null and false.
-pub struct SpecificAssertContains;
+#[derive(Default)]
+pub struct SpecificAssertContains {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl SpecificAssertContains {
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for SpecificAssertContains {
     fn name(&self) -> &'static str {
@@ -32,7 +44,8 @@ impl Rule for SpecificAssertContains {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let renames = collect_renames(root, context);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let renames = collect_renames(root, context, &test_classes);
         if renames.is_empty() {
             return false;
         }
@@ -50,9 +63,13 @@ impl Rule for SpecificAssertContains {
 }
 
 /// The calls to rename, by the address of their slot, with their new names.
-fn collect_renames<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize, &'static str> {
+fn collect_renames<'a>(
+    root: &Node<'a>,
+    context: &FileContext<'a>,
+    test_classes: &TestClasses,
+) -> HashMap<usize, &'static str> {
     let mut renames = HashMap::new();
-    let calls = test_case_calls(root);
+    let calls = test_classes.calls(root);
     if calls.is_empty() {
         return renames;
     }
@@ -133,7 +150,7 @@ mod tests {
     #[test]
     fn renames_calls_on_a_string_literal() {
         assert_rule(
-            &SpecificAssertContains,
+            &SpecificAssertContains::default(),
             r"<?php class SomeTest extends \PHPUnit\Framework\TestCase { function test() { $this->assertContains('foo', 'foo bar'); self::assertNotContains('foo', 'foo bar'); } }",
             r"<?php class SomeTest extends \PHPUnit\Framework\TestCase { function test() { $this->assertStringContainsString('foo', 'foo bar'); self::assertStringNotContainsString('foo', 'foo bar'); } }",
         );
@@ -142,7 +159,7 @@ mod tests {
     #[test]
     fn renames_a_call_on_a_nullable_string_method() {
         assert_rule(
-            &SpecificAssertContains,
+            &SpecificAssertContains::default(),
             r"<?php class SomeTest extends \PHPUnit\Framework\TestCase { function test() { $this->assertContains('foo', $this->get()); } function get(): ?string { return null; } }",
             r"<?php class SomeTest extends \PHPUnit\Framework\TestCase { function test() { $this->assertStringContainsString('foo', $this->get()); } function get(): ?string { return null; } }",
         );
@@ -151,7 +168,7 @@ mod tests {
     #[test]
     fn renames_a_call_on_a_method_documented_as_string_or_false() {
         assert_rule(
-            &SpecificAssertContains,
+            &SpecificAssertContains::default(),
             r"<?php class SomeTest extends \PHPUnit\Framework\TestCase { function test() { $this->assertContains('foo', $this->get()); } /** @return false|string */ function get() { return false; } }",
             r"<?php class SomeTest extends \PHPUnit\Framework\TestCase { function test() { $this->assertStringContainsString('foo', $this->get()); } /** @return false|string */ function get() { return false; } }",
         );
@@ -160,7 +177,7 @@ mod tests {
     #[test]
     fn renames_a_static_assert_call() {
         assert_rule(
-            &SpecificAssertContains,
+            &SpecificAssertContains::default(),
             r"<?php use PHPUnit\Framework\Assert; Assert::assertContains('foo', 'foo bar');",
             r"<?php use PHPUnit\Framework\Assert; Assert::assertStringContainsString('foo', 'foo bar');",
         );
@@ -169,18 +186,18 @@ mod tests {
     #[test]
     fn leaves_an_array_parameter_untouched() {
         let source = r"<?php class SomeTest extends \PHPUnit\Framework\TestCase { function test(array $items) { $this->assertContains('foo', $items); } }";
-        assert_rule(&SpecificAssertContains, source, source);
+        assert_rule(&SpecificAssertContains::default(), source, source);
     }
 
     #[test]
     fn leaves_a_possible_array_untouched() {
         let source = r"<?php class SomeTest extends \PHPUnit\Framework\TestCase { function test() { $this->assertContains('foo', $this->get()); } function get(): array|string { return []; } }";
-        assert_rule(&SpecificAssertContains, source, source);
+        assert_rule(&SpecificAssertContains::default(), source, source);
     }
 
     #[test]
     fn leaves_a_class_that_is_not_a_test_case_untouched() {
         let source = r"<?php class Some { function test() { $this->assertContains('foo', 'foo bar'); } }";
-        assert_rule(&SpecificAssertContains, source, source);
+        assert_rule(&SpecificAssertContains::default(), source, source);
     }
 }

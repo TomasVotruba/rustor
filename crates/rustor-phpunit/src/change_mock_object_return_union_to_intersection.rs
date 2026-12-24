@@ -2,12 +2,15 @@
 //! `@return Event&MockObject`: a mock is both the mocked class and the mock,
 //! never one of them.
 
+use std::sync::Arc;
+
 use php_parser::ast::{Arena, Node, StmtClassMethod};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::phpunit::extends_test_case;
+use rustor_base::rule::internal::phpunit::TestClasses;
 
 /// The spellings Rector recognizes as a mock member.
 const MOCK_TYPES: [&str; 4] = [
@@ -24,7 +27,18 @@ const BUILTIN_TYPES: [&str; 22] = [
 ];
 
 /// Turns mock unions in test method @return tags into intersections.
-pub struct ChangeMockObjectReturnUnionToIntersection;
+#[derive(Default)]
+pub struct ChangeMockObjectReturnUnionToIntersection {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl ChangeMockObjectReturnUnionToIntersection {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for ChangeMockObjectReturnUnionToIntersection {
     fn name(&self) -> &'static str {
@@ -37,10 +51,11 @@ impl Rule for ChangeMockObjectReturnUnionToIntersection {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
-                && extends_test_case(class)
+                && test_classes.is_test_case(class)
             {
                 for statement in class.stmts.iter_mut().flatten() {
                     if let Node::StmtClassMethod(method) = statement {
@@ -131,7 +146,7 @@ final class SomeTest extends TestCase
     }
 }"#;
         assert_rule(
-            &ChangeMockObjectReturnUnionToIntersection,
+            &ChangeMockObjectReturnUnionToIntersection::default(),
             source,
             r#"<?php
 use PHPUnit\Framework\TestCase;
@@ -163,7 +178,7 @@ final class StubTest extends TestCase
     }
 }"#;
         assert_rule(
-            &ChangeMockObjectReturnUnionToIntersection,
+            &ChangeMockObjectReturnUnionToIntersection::default(),
             source,
             r#"<?php
 final class StubTest extends TestCase
@@ -192,7 +207,7 @@ final class SkipNonMockUnionTest extends TestCase
         return $this->createEvent();
     }
 }"#;
-        assert_rule(&ChangeMockObjectReturnUnionToIntersection, source, source);
+        assert_rule(&ChangeMockObjectReturnUnionToIntersection::default(), source, source);
     }
 
     #[test]
@@ -208,7 +223,7 @@ final class SkipNullableTest extends TestCase
         return $this->event;
     }
 }"#;
-        assert_rule(&ChangeMockObjectReturnUnionToIntersection, source, source);
+        assert_rule(&ChangeMockObjectReturnUnionToIntersection::default(), source, source);
     }
 
     #[test]
@@ -224,6 +239,6 @@ final class SkipNonTestClass
         return $this->createMock(Event::class);
     }
 }"#;
-        assert_rule(&ChangeMockObjectReturnUnionToIntersection, source, source);
+        assert_rule(&ChangeMockObjectReturnUnionToIntersection::default(), source, source);
     }
 }

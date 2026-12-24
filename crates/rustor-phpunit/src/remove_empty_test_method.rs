@@ -1,15 +1,29 @@
 //! Drops a `test*` method with an empty body from a PHPUnit test case - it
 //! asserts nothing and only inflates the test count.
 
+use std::sync::Arc;
+
 use php_parser::ast::Node;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, remove_statements, token_comments};
-use rustor_base::rule::internal::phpunit::extends_test_case;
+use rustor_base::rule::internal::phpunit::TestClasses;
 
 /// Removes empty test methods.
-pub struct RemoveEmptyTestMethod;
+#[derive(Default)]
+pub struct RemoveEmptyTestMethod {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl RemoveEmptyTestMethod {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for RemoveEmptyTestMethod {
     fn name(&self) -> &'static str {
@@ -21,11 +35,12 @@ impl Rule for RemoveEmptyTestMethod {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClass(class) = node
-                && extends_test_case(class)
+                && test_classes.is_test_case(class)
                 && let Some(statements) = &mut class.stmts
             {
                 remove_statements(arena, statements, &mut |statement| {
@@ -64,7 +79,7 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         let expected = if expected.is_empty() { source } else { expected };
-        assert_rule(&RemoveEmptyTestMethod, source, expected);
+        assert_rule(&RemoveEmptyTestMethod::default(), source, expected);
     }
 
     #[test]

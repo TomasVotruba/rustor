@@ -462,7 +462,9 @@ fn build_rule(
             Some(registry()),
             Some(signatures()),
         )),
-        "annotation-with-value-to-attribute" => configured!(AnnotationWithValueToAttribute::new(php_version)),
+        "annotation-with-value-to-attribute" => {
+            configured!(AnnotationWithValueToAttribute::new(php_version).with_class_registry(registry()))
+        }
         "argument-adder" => configured!(argument_adder::ArgumentAdder::with_collector(
             php_version,
             Some(registry()),

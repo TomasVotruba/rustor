@@ -3,20 +3,33 @@
 //! stub is not.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{Argument, ExprMethodCall, Node, Parameter, StmtClass, StmtClassMethod};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
 use rustor_base::rule::internal::phpunit::{
-    call_name, each_test_case, inspect_local_scope, is_mock_object_type, is_test_case_call, method_statements,
+    TestClasses, call_name, inspect_local_scope, is_mock_object_type, is_test_case_call, method_statements,
     rename_call, variable_name,
 };
 
 /// Ports Rector's MockObjectArgCreateStubToCreateMockRector.
-pub struct MockObjectArgCreateStubToCreateMock;
+#[derive(Default)]
+pub struct MockObjectArgCreateStubToCreateMock {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl MockObjectArgCreateStubToCreateMock {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 type Methods<'t, 'a> = HashMap<String, &'t StmtClassMethod<'a>>;
 
@@ -26,8 +39,9 @@ impl Rule for MockObjectArgCreateStubToCreateMock {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut renamed = HashSet::new();
-        each_test_case(root, &mut |class| {
+        test_classes.each(root, &mut |class| {
             let methods = class_methods(class);
             for method in methods.values() {
                 refactor_method(method, &methods, &mut renamed);
@@ -177,7 +191,7 @@ mod tests {
     #[test]
     fn switches_to_createmock_when_passed_to_a_mockobject_param() {
         assert_rule(
-            &MockObjectArgCreateStubToCreateMock,
+            &MockObjectArgCreateStubToCreateMock::default(),
             r#"<?php
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -218,7 +232,7 @@ final class PassedToMockObjectParam extends TestCase
     #[test]
     fn matches_a_named_argument_and_a_later_position() {
         assert_rule(
-            &MockObjectArgCreateStubToCreateMock,
+            &MockObjectArgCreateStubToCreateMock::default(),
             r#"<?php
 use PHPUnit\Framework\MockObject\MockObject;
 final class NamedArg extends TestCase
@@ -257,7 +271,7 @@ final class NamedArg extends TestCase
     #[test]
     fn skips_a_plain_param_type() {
         assert_rule(
-            &MockObjectArgCreateStubToCreateMock,
+            &MockObjectArgCreateStubToCreateMock::default(),
             r#"<?php
 final class SkipPlainParamType extends TestCase
 {
@@ -286,7 +300,7 @@ final class SkipPlainParamType extends TestCase
     #[test]
     fn skips_a_nullable_mockobject_param() {
         assert_rule(
-            &MockObjectArgCreateStubToCreateMock,
+            &MockObjectArgCreateStubToCreateMock::default(),
             r#"<?php
 use PHPUnit\Framework\MockObject\MockObject;
 final class SkipNullable extends TestCase
@@ -317,7 +331,7 @@ final class SkipNullable extends TestCase
     #[test]
     fn skips_a_stub_only_configured() {
         assert_rule(
-            &MockObjectArgCreateStubToCreateMock,
+            &MockObjectArgCreateStubToCreateMock::default(),
             r#"<?php
 final class SkipStubOnlyUsage extends TestCase
 {
@@ -344,7 +358,7 @@ final class SkipStubOnlyUsage extends TestCase
     #[test]
     fn skips_a_method_the_class_does_not_declare() {
         assert_rule(
-            &MockObjectArgCreateStubToCreateMock,
+            &MockObjectArgCreateStubToCreateMock::default(),
             r#"<?php
 final class SkipForeignMethod extends TestCase
 {

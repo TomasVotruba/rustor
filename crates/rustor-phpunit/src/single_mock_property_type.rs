@@ -2,23 +2,35 @@
 //! type createMock() hands back. `MockObject&Foo` is already precise and kept.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass, StmtPropertyList};
 use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::for_each_child;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier_name, move_leading_trivia};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::phpunit::{MOCK_OBJECT_CLASS, extends_test_case};
+use rustor_base::rule::internal::phpunit::{MOCK_OBJECT_CLASS, TestClasses};
 
 /// The TestCase methods whose result is a MockObject.
 const MOCK_FACTORIES: [&str; 3] = ["createmock", "createpartialmock", "createconfiguredmock"];
 
 /// Narrows two-member union mock property types to MockObject, only on a
 /// private property assigned nothing but createMock() results.
-pub struct SingleMockPropertyType;
+#[derive(Default)]
+pub struct SingleMockPropertyType {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl SingleMockPropertyType {
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for SingleMockPropertyType {
     fn name(&self) -> &'static str {
@@ -30,7 +42,8 @@ impl Rule for SingleMockPropertyType {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let narrowed = narrowed_properties(root);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let narrowed = narrowed_properties(root, &test_classes);
         if narrowed.is_empty() {
             return false;
         }
@@ -64,13 +77,13 @@ impl Rule for SingleMockPropertyType {
 
 /// The property lists to narrow, by address, with the index of their
 /// MockObject member.
-fn narrowed_properties(root: &Node<'_>) -> HashMap<usize, usize> {
+fn narrowed_properties(root: &Node<'_>, test_classes: &TestClasses) -> HashMap<usize, usize> {
     let mut narrowed = HashMap::new();
     inspect(root, &mut |node| {
         let Node::StmtClass(class) = node else {
             return true;
         };
-        if !extends_test_case(class) {
+        if !test_classes.is_test_case(class) {
             return true;
         }
         for statement in class.stmts.iter().flatten() {
@@ -194,7 +207,7 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         assert_rule(
-            &SingleMockPropertyType,
+            &SingleMockPropertyType::default(),
             &format!("{HEADER}{source}"),
             &format!("{HEADER}{expected}"),
         );

@@ -1,17 +1,31 @@
 //! Drops the `#[\Override]` attribute from a test case's setUp() or tearDown()
 //! that already calls its parent: the `parent::setUp()` call says the same.
 
+use std::sync::Arc;
+
 use php_parser::ast::{Arena, Attribute, AttributeGroup, Node, StmtClassMethod, Vec};
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::blankline::collapse_tree;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia, token_text};
-use rustor_base::rule::internal::phpunit::extends_test_case;
+use rustor_base::rule::internal::phpunit::TestClasses;
 
 /// Removes #[\Override] from setUp()/tearDown() calling their parent.
-pub struct NoSetupWithParentCallOverride;
+#[derive(Default)]
+pub struct NoSetupWithParentCallOverride {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl NoSetupWithParentCallOverride {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for NoSetupWithParentCallOverride {
     fn name(&self) -> &'static str {
@@ -19,13 +33,14 @@ impl Rule for NoSetupWithParentCallOverride {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if !extends_test_case(class) {
+            if !test_classes.is_test_case(class) {
                 return true;
             }
             for statement in class.stmts.iter_mut().flatten() {
@@ -168,7 +183,7 @@ mod tests {
     #[test]
     fn drops_the_override_attribute_of_a_setup_calling_its_parent() {
         assert_rule(
-            &NoSetupWithParentCallOverride,
+            &NoSetupWithParentCallOverride::default(),
             r"<?php
 use PHPUnit\Framework\TestCase;
 
@@ -199,7 +214,7 @@ final class SomeTest extends TestCase
     #[test]
     fn keeps_the_docblock_and_other_attributes_of_teardown() {
         assert_rule(
-            &NoSetupWithParentCallOverride,
+            &NoSetupWithParentCallOverride::default(),
             r"<?php
 use Override;
 
@@ -242,7 +257,7 @@ final class SomeTest extends TestCase
         $value = 100;
     }
 }";
-        assert_rule(&NoSetupWithParentCallOverride, source, source);
+        assert_rule(&NoSetupWithParentCallOverride::default(), source, source);
     }
 
     #[test]
@@ -256,7 +271,7 @@ final class SomeTest extends TestCase
         parent::testThat();
     }
 }";
-        assert_rule(&NoSetupWithParentCallOverride, source, source);
+        assert_rule(&NoSetupWithParentCallOverride::default(), source, source);
     }
 
     #[test]
@@ -272,6 +287,6 @@ final class SomeTest extends TestCase
         parent::setUp();
     }
 }";
-        assert_rule(&NoSetupWithParentCallOverride, source, source);
+        assert_rule(&NoSetupWithParentCallOverride::default(), source, source);
     }
 }

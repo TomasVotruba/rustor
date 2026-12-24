@@ -1,17 +1,30 @@
 //! Renames test methods to snake_case: `testSomeThing` becomes `test_some_thing`.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::Node;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::phpunit::{TestMethodRenamer, extends_test_case, is_test_method};
+use rustor_base::rule::internal::phpunit::{TestClasses, TestMethodRenamer, is_test_method};
 use rustor_base::rule::internal::tokens;
 
 /// Renames test methods to snake_case.
-pub struct PreferTestsWithSnakeCase;
+#[derive(Default)]
+pub struct PreferTestsWithSnakeCase {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl PreferTestsWithSnakeCase {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for PreferTestsWithSnakeCase {
     fn name(&self) -> &'static str {
@@ -19,7 +32,8 @@ impl Rule for PreferTestsWithSnakeCase {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let renames = planned_renames(root);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let renames = planned_renames(root, &test_classes);
         if renames.is_empty() {
             return false;
         }
@@ -45,14 +59,14 @@ impl Rule for PreferTestsWithSnakeCase {
 }
 
 /// The new name of every test method to rename, keyed by its address.
-fn planned_renames(root: &Node<'_>) -> HashMap<usize, String> {
+fn planned_renames(root: &Node<'_>, test_classes: &TestClasses) -> HashMap<usize, String> {
     let mut renamer = None;
     let mut renames = HashMap::new();
     inspect(root, &mut |node| {
         let Node::StmtClass(class) = node else {
             return true;
         };
-        if !extends_test_case(class) {
+        if !test_classes.is_test_case(class) {
             return true;
         }
         // names taken by earlier renames in this class
@@ -103,7 +117,7 @@ mod tests {
     #[test]
     fn renames_test_methods() {
         assert_rule(
-            &PreferTestsWithSnakeCase,
+            &PreferTestsWithSnakeCase::default(),
             "<?php final class RenameTest extends TestCase\n{\n    public function testMe()\n    {\n    }\n\n    public function testThisIsALongTestCase()\n    {\n    }\n}",
             "<?php final class RenameTest extends TestCase\n{\n    public function test_me()\n    {\n    }\n\n    public function test_this_is_a_long_test_case()\n    {\n    }\n}",
         );
@@ -112,7 +126,7 @@ mod tests {
     #[test]
     fn renames_a_method_marked_by_the_test_attribute() {
         assert_rule(
-            &PreferTestsWithSnakeCase,
+            &PreferTestsWithSnakeCase::default(),
             "<?php use PHPUnit\\Framework\\Attributes\\Test;\nfinal class RenameTest extends TestCase\n{\n    #[Test]\n    public function someThing()\n    {\n    }\n}",
             "<?php use PHPUnit\\Framework\\Attributes\\Test;\nfinal class RenameTest extends TestCase\n{\n    #[Test]\n    public function some_thing()\n    {\n    }\n}",
         );
@@ -121,7 +135,7 @@ mod tests {
     #[test]
     fn skips_a_name_another_method_already_has() {
         assert_rule(
-            &PreferTestsWithSnakeCase,
+            &PreferTestsWithSnakeCase::default(),
             "<?php final class SkipTest extends TestCase\n{\n    public function testMe()\n    {\n    }\n\n    public function test_me()\n    {\n    }\n}",
             "<?php final class SkipTest extends TestCase\n{\n    public function testMe()\n    {\n    }\n\n    public function test_me()\n    {\n    }\n}",
         );
@@ -130,7 +144,7 @@ mod tests {
     #[test]
     fn skips_a_method_something_else_names() {
         assert_rule(
-            &PreferTestsWithSnakeCase,
+            &PreferTestsWithSnakeCase::default(),
             "<?php final class SkipTest extends TestCase\n{\n    public function testMe()\n    {\n    }\n\n    #[Depends('testMe')]\n    public function test_other()\n    {\n    }\n}",
             "<?php final class SkipTest extends TestCase\n{\n    public function testMe()\n    {\n    }\n\n    #[Depends('testMe')]\n    public function test_other()\n    {\n    }\n}",
         );
@@ -139,7 +153,7 @@ mod tests {
     #[test]
     fn skips_a_non_public_method() {
         assert_rule(
-            &PreferTestsWithSnakeCase,
+            &PreferTestsWithSnakeCase::default(),
             "<?php final class SkipTest extends TestCase\n{\n    private function testMe()\n    {\n    }\n}",
             "<?php final class SkipTest extends TestCase\n{\n    private function testMe()\n    {\n    }\n}",
         );

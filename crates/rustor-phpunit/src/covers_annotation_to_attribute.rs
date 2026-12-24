@@ -16,18 +16,20 @@ use php_parser::ast::{Arena, Node};
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::attributes_resolved_name;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrineannotation::Tag;
 use rustor_base::rule::internal::nodewalk::inspect;
 use rustor_base::rule::internal::phpunit::{
-    DocTags, append_attributes, attribute as attribute_text, attribute_value, each_test_case_mut, parse_attributes,
+    DocTags, TestClasses, append_attributes, attribute as attribute_text, attribute_value, parse_attributes,
 };
 
 /// Replaces the covers tags with attributes.
 pub struct CoversAnnotationToAttribute {
     pub php_version: Option<Version>,
     collector: Option<Arc<Collector>>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl CoversAnnotationToAttribute {
@@ -35,6 +37,7 @@ impl CoversAnnotationToAttribute {
         CoversAnnotationToAttribute {
             php_version,
             collector: None,
+            class_registry: None,
         }
     }
 
@@ -43,7 +46,14 @@ impl CoversAnnotationToAttribute {
         CoversAnnotationToAttribute {
             php_version,
             collector: Some(collector),
+            class_registry: None,
         }
+    }
+
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 }
 
@@ -76,8 +86,9 @@ impl Rule for CoversAnnotationToAttribute {
                     .as_ref()
                     .is_some_and(|collector| collector.is_trait(&name))
         };
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut changed = false;
-        each_test_case_mut(root, &mut |class| changed |= refactor(context.arena, class, &is_trait));
+        test_classes.each_mut(root, &mut |class| changed |= refactor(context.arena, class, &is_trait));
         changed
     }
 }

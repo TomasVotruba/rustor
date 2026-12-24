@@ -2,8 +2,11 @@
 //! the expected literal sits in the actual slot, so PHPUnit reports the values
 //! the right way round.
 
+use std::sync::Arc;
+
 use php_parser::ast::{Arena, ExprArray, ExprNew, Node};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg;
 use rustor_base::rule::internal::classscope;
@@ -27,7 +30,18 @@ const FLIPPED_ASSERTS: [&str; 10] = [
 ];
 
 /// Puts the expected value of an assert first.
-pub struct FlipAssert;
+#[derive(Default)]
+pub struct FlipAssert {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl FlipAssert {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for FlipAssert {
     fn name(&self) -> &'static str {
@@ -39,7 +53,7 @@ impl Rule for FlipAssert {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let test_classes = TestClasses::new(root, None);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut changed = false;
         classscope::walk_mut(root, &|class| test_classes.is_test_case(class), &mut |node, scope| {
             let in_test_case = scope.kind == Kind::Class && scope.class == Some(true);
@@ -215,8 +229,10 @@ fn unwrap<'t, 'a>(mut expr: Option<&'t Node<'a>>) -> Option<&'t Node<'a>> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::FlipAssert;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::testing::{assert_rule, registry};
 
     const TEMPLATE: &str = "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test()\n    {\n        BODY\n    }\n}\n";
 
@@ -258,7 +274,7 @@ mod tests {
         ];
         for (body, expected) in cases {
             assert_rule(
-                &FlipAssert,
+                &FlipAssert::default(),
                 &TEMPLATE.replacen("BODY", body, 1),
                 &TEMPLATE.replacen("BODY", expected, 1),
             );
@@ -279,7 +295,7 @@ mod tests {
         ];
         for body in bodies {
             let source = TEMPLATE.replacen("BODY", body, 1);
-            assert_rule(&FlipAssert, &source, &source);
+            assert_rule(&FlipAssert::default(), &source, &source);
         }
     }
 
@@ -288,13 +304,27 @@ mod tests {
         let source = TEMPLATE
             .replacen(" extends \\PHPUnit\\Framework\\TestCase", "", 1)
             .replacen("BODY", r"$this->assertSame($result, 'expected');", 1);
-        assert_rule(&FlipAssert, &source, &source);
+        assert_rule(&FlipAssert::default(), &source, &source);
     }
 
     #[test]
     fn keeps_a_needle_and_haystack() {
         let body = r"$this->assertStringContainsString($needle, 'foo bar baz');";
         let source = TEMPLATE.replacen("BODY", body, 1);
-        assert_rule(&FlipAssert, &source, &source);
+        assert_rule(&FlipAssert::default(), &source, &source);
+    }
+
+    #[test]
+    fn applies_to_test_case_of_project_base_class() {
+        let base = "<?php\nabstract class Base_Test extends \\PHPUnit\\Framework\\TestCase\n{\n}\n";
+        let template = "<?php\nfinal class SomeTest extends Base_Test\n{\n    public function test()\n    {\n        BODY\n    }\n}\n";
+        let source = template.replacen("BODY", r"$this->assertSame($result, 'expected');", 1);
+        let rule = FlipAssert::default().with_class_registry(Arc::new(registry(&[base, &source])));
+        assert_rule(
+            &rule,
+            &source,
+            &template.replacen("BODY", r"$this->assertSame('expected', $result);", 1),
+        );
+        assert_rule(&FlipAssert::default(), &source, &source);
     }
 }

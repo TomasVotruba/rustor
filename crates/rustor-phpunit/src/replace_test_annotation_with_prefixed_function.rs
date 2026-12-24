@@ -2,18 +2,30 @@
 //! `test` prefix, dropping the tag.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, Node, StmtClassMethod};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{doc_comment, method_leading_token, method_leading_token_mut, remove_tags};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::phpunit::{TestMethodRenamer, extends_test_case};
+use rustor_base::rule::internal::phpunit::{TestClasses, TestMethodRenamer};
 use rustor_base::rule::internal::tokens;
 
 /// Renames `@test` annotated methods to `test*` ones.
-pub struct ReplaceTestAnnotationWithPrefixedFunction;
+#[derive(Default)]
+pub struct ReplaceTestAnnotationWithPrefixedFunction {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl ReplaceTestAnnotationWithPrefixedFunction {
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for ReplaceTestAnnotationWithPrefixedFunction {
     fn name(&self) -> &'static str {
@@ -25,7 +37,8 @@ impl Rule for ReplaceTestAnnotationWithPrefixedFunction {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let renamed = renamed_methods(root);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let renamed = renamed_methods(root, &test_classes);
         if renamed.is_empty() {
             return false;
         }
@@ -50,14 +63,14 @@ impl Rule for ReplaceTestAnnotationWithPrefixedFunction {
 
 /// The methods to rename, known by address, decided before any edit since the
 /// renamer reads the whole tree.
-fn renamed_methods(root: &Node<'_>) -> HashSet<usize> {
+fn renamed_methods(root: &Node<'_>, test_classes: &TestClasses) -> HashSet<usize> {
     let mut renamer = None;
     let mut renamed = HashSet::new();
     inspect(root, &mut |node| {
         let Node::StmtClass(class) = node else {
             return true;
         };
-        if !extends_test_case(class) {
+        if !test_classes.is_test_case(class) {
             return true;
         }
         for statement in class.stmts.iter().flatten() {
@@ -121,7 +134,7 @@ mod tests {
     #[test]
     fn renames_an_annotated_test_and_drops_the_tag() {
         assert_rule(
-            &ReplaceTestAnnotationWithPrefixedFunction,
+            &ReplaceTestAnnotationWithPrefixedFunction::default(),
             "<?php class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    /**\n     *@test\n     */\n    public function onePlusOneShouldBeTwo()\n    {\n    }\n}",
             "<?php class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function testOnePlusOneShouldBeTwo()\n    {\n    }\n}",
         );
@@ -130,7 +143,7 @@ mod tests {
     #[test]
     fn keeps_the_rest_of_the_docblock() {
         assert_rule(
-            &ReplaceTestAnnotationWithPrefixedFunction,
+            &ReplaceTestAnnotationWithPrefixedFunction::default(),
             "<?php class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    /**\n     * @test\n     * @group slow\n     */\n    public function works()\n    {\n    }\n}",
             "<?php class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    /**\n     * @group slow\n     */\n    public function testWorks()\n    {\n    }\n}",
         );
@@ -139,7 +152,7 @@ mod tests {
     #[test]
     fn skips_an_already_prefixed_method() {
         assert_rule(
-            &ReplaceTestAnnotationWithPrefixedFunction,
+            &ReplaceTestAnnotationWithPrefixedFunction::default(),
             "<?php class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    /**\n     * @test\n     */\n    public function testWorks()\n    {\n    }\n}",
             "<?php class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    /**\n     * @test\n     */\n    public function testWorks()\n    {\n    }\n}",
         );
@@ -148,7 +161,7 @@ mod tests {
     #[test]
     fn skips_test_as_part_of_another_annotation() {
         assert_rule(
-            &ReplaceTestAnnotationWithPrefixedFunction,
+            &ReplaceTestAnnotationWithPrefixedFunction::default(),
             "<?php class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    /**\n     * @test-different-annotation\n     */\n    public function works()\n    {\n    }\n}",
             "<?php class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    /**\n     * @test-different-annotation\n     */\n    public function works()\n    {\n    }\n}",
         );
@@ -157,7 +170,7 @@ mod tests {
     #[test]
     fn skips_a_method_another_test_depends_on() {
         assert_rule(
-            &ReplaceTestAnnotationWithPrefixedFunction,
+            &ReplaceTestAnnotationWithPrefixedFunction::default(),
             "<?php class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    /**\n     * @test\n     */\n    public function works()\n    {\n    }\n\n    /**\n     * @depends works\n     */\n    public function testMore()\n    {\n    }\n}",
             "<?php class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    /**\n     * @test\n     */\n    public function works()\n    {\n    }\n\n    /**\n     * @depends works\n     */\n    public function testMore()\n    {\n    }\n}",
         );
@@ -166,7 +179,7 @@ mod tests {
     #[test]
     fn skips_a_class_another_class_extends() {
         assert_rule(
-            &ReplaceTestAnnotationWithPrefixedFunction,
+            &ReplaceTestAnnotationWithPrefixedFunction::default(),
             "<?php abstract class BaseTest extends \\PHPUnit\\Framework\\TestCase\n{\n    /**\n     * @test\n     */\n    public function works()\n    {\n    }\n}\nfinal class ChildTest extends BaseTest {}",
             "<?php abstract class BaseTest extends \\PHPUnit\\Framework\\TestCase\n{\n    /**\n     * @test\n     */\n    public function works()\n    {\n    }\n}\nfinal class ChildTest extends BaseTest {}",
         );

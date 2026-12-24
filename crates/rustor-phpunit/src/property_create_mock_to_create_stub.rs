@@ -2,10 +2,12 @@
 //! Stub created with createStub(), when no test configures it (PHPUnit 12).
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, Node, StmtClass, StmtClassMethod};
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::methods;
 use rustor_base::rule::internal::classscope::has_final_modifier;
@@ -13,11 +15,22 @@ use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, has_modifier_in, identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token};
 use rustor_base::rule::internal::phpunit::{
-    MOCK_OBJECT_CLASS, MockUsage, STUB_CLASS, call_name, create_mock_call, each_test_case, find_property, rename_call,
+    MOCK_OBJECT_CLASS, MockUsage, STUB_CLASS, TestClasses, call_name, create_mock_call, find_property, rename_call,
 };
 
 /// Renames setUp() createMock() property mocks nothing configures.
-pub struct PropertyCreateMockToCreateStub;
+#[derive(Default)]
+pub struct PropertyCreateMockToCreateStub {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl PropertyCreateMockToCreateStub {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for PropertyCreateMockToCreateStub {
     fn name(&self) -> &'static str {
@@ -34,10 +47,11 @@ impl Rule for PropertyCreateMockToCreateStub {
     /// its declaration, and no method calls on it or passes it to a MockObject
     /// or unresolved parameter. Abstract and base test classes are skipped.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut calls = HashSet::new();
         let mut properties = HashSet::new();
         let tree: &Node<'a> = root;
-        each_test_case(tree, &mut |class| {
+        test_classes.each(tree, &mut |class| {
             if should_skip_class(class) {
                 return;
             }
@@ -46,7 +60,7 @@ impl Rule for PropertyCreateMockToCreateStub {
             }) else {
                 return;
             };
-            let usage = MockUsage::new(class, tree);
+            let usage = MockUsage::new(class, tree).with_test_case(test_classes.is_test_case(class));
             let extendable = !has_final_modifier(class);
             for (property_name, call) in create_mock_assigns(set_up) {
                 let Some(list) = find_property(class, property_name) else {
@@ -202,13 +216,13 @@ mod tests {
     use rustor_base::testing::assert_rule;
 
     fn assert_unchanged(source: &str) {
-        assert_rule(&PropertyCreateMockToCreateStub, source, source);
+        assert_rule(&PropertyCreateMockToCreateStub::default(), source, source);
     }
 
     #[test]
     fn turns_an_unconfigured_property_mock_into_a_stub() {
         assert_rule(
-            &PropertyCreateMockToCreateStub,
+            &PropertyCreateMockToCreateStub::default(),
             r#"<?php
 use PHPUnit\Framework\TestCase;
 
@@ -249,7 +263,7 @@ final class SomeTest extends TestCase
     #[test]
     fn swaps_mock_object_inside_an_intersection_type() {
         assert_rule(
-            &PropertyCreateMockToCreateStub,
+            &PropertyCreateMockToCreateStub::default(),
             r#"<?php
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;

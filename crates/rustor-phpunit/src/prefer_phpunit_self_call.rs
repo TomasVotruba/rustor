@@ -2,20 +2,33 @@
 //! assertions in a test case into `self::` calls.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprMethodCall, ExprStaticCall, IntoNode, Node, StmtClass};
 use php_parser::token::TokenId;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, replace};
-use rustor_base::rule::internal::phpunit::{extends_test_case, is_static_assert_method};
+use rustor_base::rule::internal::phpunit::{TestClasses, is_static_assert_method};
 use rustor_base::rule::internal::tokens;
 
 /// Rewrites `$this->` calls to static PHPUnit assertions into `self::` calls.
-pub struct PreferPhpunitSelfCall;
+#[derive(Default)]
+pub struct PreferPhpunitSelfCall {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl PreferPhpunitSelfCall {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for PreferPhpunitSelfCall {
     fn name(&self) -> &'static str {
@@ -23,13 +36,14 @@ impl Rule for PreferPhpunitSelfCall {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = &*node else {
                 return true;
             };
-            if !extends_test_case(class) {
+            if !test_classes.is_test_case(class) {
                 return true;
             }
             let calls = collect_class_calls(class);
@@ -144,7 +158,7 @@ mod tests {
 
     fn check(body: &str, expected: &str) {
         assert_rule(
-            &PreferPhpunitSelfCall,
+            &PreferPhpunitSelfCall::default(),
             &format!("{HEADER}{body}"),
             &format!("{HEADER}{expected}"),
         );

@@ -5,14 +5,16 @@
 //! string, or a nested key whose outer key may be missing.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{ExprArrayDimFetch, Node};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nativetype::{Kind, Resolver};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect;
-use rustor_base::rule::internal::phpunit::{by_value_assert_calls, inspect_assert_calls, movable};
+use rustor_base::rule::internal::phpunit::{TestClasses, movable};
 
 const SUPER_GLOBALS: [&str; 9] = [
     "$GLOBALS",
@@ -27,7 +29,18 @@ const SUPER_GLOBALS: [&str; 9] = [
 ];
 
 /// Replaces isset() array key assertions with assertArrayHasKey().
-pub struct AssertIssetToSpecificMethod;
+#[derive(Default)]
+pub struct AssertIssetToSpecificMethod {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AssertIssetToSpecificMethod {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for AssertIssetToSpecificMethod {
     fn name(&self) -> &'static str {
@@ -38,9 +51,10 @@ impl Rule for AssertIssetToSpecificMethod {
         if !has_isset(root) {
             return false;
         }
-        let typed = typed_dim_fetches(root);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let typed = typed_dim_fetches(root, &test_classes);
         let mut changed = false;
-        inspect_assert_calls(context.arena, root, &mut |call| {
+        test_classes.inspect_assert_calls(context.arena, root, &mut |call| {
             if !call.is_name(&["assertTrue", "assertFalse"]) {
                 return;
             }
@@ -107,8 +121,8 @@ fn has_isset(root: &Node<'_>) -> bool {
 }
 
 /// The array dim fetches whose array is known to be neither an array nor unknown.
-fn typed_dim_fetches(root: &Node<'_>) -> HashSet<usize> {
-    let by_value_calls = by_value_assert_calls(root);
+fn typed_dim_fetches(root: &Node<'_>, test_classes: &TestClasses) -> HashSet<usize> {
+    let by_value_calls = test_classes.by_value_assert_calls(root);
     let resolver = Resolver::with_by_value_calls(root, &|node| by_value_calls.contains(node));
     let mut typed = HashSet::new();
     inspect(root, &mut |node| {
@@ -139,7 +153,7 @@ mod tests {
     }
 
     fn check(source: &str, expected: &str) {
-        assert_rule(&AssertIssetToSpecificMethod, &wrap(source), &wrap(expected));
+        assert_rule(&AssertIssetToSpecificMethod::default(), &wrap(source), &wrap(expected));
     }
 
     #[test]

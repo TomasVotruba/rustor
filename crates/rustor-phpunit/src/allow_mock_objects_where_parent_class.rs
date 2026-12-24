@@ -3,25 +3,44 @@
 //! reports.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass};
 use php_parser::version::Version;
 use php_parser::visitor::classresolver::Registry;
 use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classresolver;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::has_attribute;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::phpunit::{
-    ALLOW_MOCK_OBJECTS_WITHOUT_EXPECTATIONS_ATTRIBUTE, add_class_attribute, extends_test_case,
+    ALLOW_MOCK_OBJECTS_WITHOUT_EXPECTATIONS_ATTRIBUTE, TestClasses, add_class_attribute,
 };
 
 const TYPE_TEST_CASE_CLASS: &str = "Symfony\\Component\\Form\\Test\\TypeTestCase";
 
 /// Adds the attribute to every TypeTestCase subclass, reading the parent chain
 /// through the classes of the file. Attributes need PHP 8.
+#[derive(Default)]
 pub struct AllowMockObjectsWhereParentClass {
     pub php_version: Option<Version>,
+    class_registry: Option<Arc<classresolver::Registry>>,
+}
+
+impl AllowMockObjectsWhereParentClass {
+    pub fn new(php_version: Option<Version>) -> Self {
+        AllowMockObjectsWhereParentClass {
+            php_version,
+            class_registry: None,
+        }
+    }
+
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<classresolver::Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
 }
 
 impl Rule for AllowMockObjectsWhereParentClass {
@@ -36,7 +55,8 @@ impl Rule for AllowMockObjectsWhereParentClass {
         {
             return false;
         }
-        let marked = type_test_cases(root);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let marked = type_test_cases(root, &test_classes);
         if marked.is_empty() {
             return false;
         }
@@ -54,13 +74,13 @@ impl Rule for AllowMockObjectsWhereParentClass {
 
 /// The addresses of the test case classes extending TypeTestCase that lack the
 /// attribute.
-fn type_test_cases(root: &Node<'_>) -> HashSet<usize> {
+fn type_test_cases(root: &Node<'_>, test_classes: &TestClasses) -> HashSet<usize> {
     let mut registry = Registry::new();
     registry.collect_with_resolved_names(root);
     let mut marked = HashSet::new();
     inspect(root, &mut |node| {
         if let Node::StmtClass(class) = node
-            && extends_test_case(class)
+            && test_classes.is_test_case(class)
             && !has_attribute(
                 class.attr_groups.as_deref().unwrap_or_default(),
                 ALLOW_MOCK_OBJECTS_WITHOUT_EXPECTATIONS_ATTRIBUTE,
@@ -91,9 +111,7 @@ mod tests {
     use rustor_base::testing::assert_rule;
 
     fn rule() -> AllowMockObjectsWhereParentClass {
-        AllowMockObjectsWhereParentClass {
-            php_version: Some(Version::new(8, 2)),
-        }
+        AllowMockObjectsWhereParentClass::new(Some(Version::new(8, 2)))
     }
 
     #[test]

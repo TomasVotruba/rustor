@@ -3,6 +3,7 @@
 //! and those calls all go.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{
     ExprAssign, ExprMethodCall, ExprPropertyFetch, Node, StmtClass, StmtClassMethod, StmtPropertyList,
@@ -10,16 +11,28 @@ use php_parser::ast::{
 use php_parser::visitor::classresolver::Registry;
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
+use rustor_base::classresolver::Registry as ProjectRegistry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, remove_statements};
-use rustor_base::rule::internal::phpunit::{droppable_mock_arguments, extends_test_case};
+use rustor_base::rule::internal::phpunit::{TestClasses, droppable_mock_arguments};
 
 const TEST_CASE_CLASS: &str = "PHPUnit\\Framework\\TestCase";
 
 /// Removes mock properties nothing uses.
-pub struct RemoveNeverUsedMockProperty;
+#[derive(Default)]
+pub struct RemoveNeverUsedMockProperty {
+    class_registry: Option<Arc<ProjectRegistry>>,
+}
+
+impl RemoveNeverUsedMockProperty {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<ProjectRegistry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for RemoveNeverUsedMockProperty {
     fn name(&self) -> &'static str {
@@ -31,7 +44,8 @@ impl Rule for RemoveNeverUsedMockProperty {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let candidates = candidate_properties(root);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        let candidates = candidate_properties(root, &test_classes);
         if candidates.is_empty() {
             return false;
         }
@@ -89,7 +103,7 @@ struct Removal {
 
 /// Per test class address, the properties setUp() creates a mock for that
 /// only the class can reach.
-fn candidate_properties(root: &Node<'_>) -> HashMap<usize, Vec<String>> {
+fn candidate_properties(root: &Node<'_>, test_classes: &TestClasses) -> HashMap<usize, Vec<String>> {
     let mut registry = Registry::new();
     registry.collect_with_resolved_names(root);
     let mut candidates = HashMap::new();
@@ -97,7 +111,7 @@ fn candidate_properties(root: &Node<'_>) -> HashMap<usize, Vec<String>> {
         let Node::StmtClass(class) = node else {
             return true;
         };
-        if !extends_test_case(class) || uses_trait(class) {
+        if !test_classes.is_test_case(class) || uses_trait(class) {
             return true;
         }
         // an abstract-like test case is extended, its children may use the mock
@@ -357,13 +371,13 @@ mod tests {
     const UNUSED_MOCK: &str = "    private MockObject $mockProperty;\n\n    protected function setUp(): void\n    {\n        $this->mockProperty = $this->createMock(\\stdClass::class);\n        $this->mockProperty->expects($this->once())\n            ->method('someMethod')\n            ->willReturn('someValue');\n";
 
     fn assert_unchanged(source: &str) {
-        assert_rule(&RemoveNeverUsedMockProperty, source, source);
+        assert_rule(&RemoveNeverUsedMockProperty::default(), source, source);
     }
 
     #[test]
     fn removes_a_mock_property_nothing_uses() {
         assert_rule(
-            &RemoveNeverUsedMockProperty,
+            &RemoveNeverUsedMockProperty::default(),
             &format!("{HEADER}final class SomeTest extends TestCase\n{{\n{UNUSED_MOCK}    }}\n}}"),
             &format!(
                 "{HEADER}final class SomeTest extends TestCase\n{{\n    protected function setUp(): void\n    {{\n    }}\n}}"

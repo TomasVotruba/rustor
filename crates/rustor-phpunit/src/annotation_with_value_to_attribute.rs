@@ -4,14 +4,16 @@
 //! conversion puts a method's attribute on its class. Requires PHP 8.0+.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, Node};
 use php_parser::version::Version;
 use serde_json::Value;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::phpunit::{
-    DocTags, append_attributes, attribute_value, each_test_case_mut, one_line_value, parse_attributes,
+    DocTags, TestClasses, append_attributes, attribute_value, one_line_value, parse_attributes,
 };
 
 const ANNOTATION_WITH_VALUE_TO_ATTRIBUTE_CLASS: &str = "Rector\\PHPUnit\\ValueObject\\AnnotationWithValueToAttribute";
@@ -29,6 +31,7 @@ struct Conversion {
 pub struct AnnotationWithValueToAttribute {
     pub php_version: Option<Version>,
     conversions: Vec<Conversion>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl AnnotationWithValueToAttribute {
@@ -36,7 +39,14 @@ impl AnnotationWithValueToAttribute {
         AnnotationWithValueToAttribute {
             php_version,
             conversions: Vec::new(),
+            class_registry: None,
         }
+    }
+
+    /// Judges test cases by the project-wide class hierarchy.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 
     /// Reads a JSON list of AnnotationWithValueToAttribute objects.
@@ -168,9 +178,10 @@ impl Rule for AnnotationWithValueToAttribute {
         {
             return false;
         }
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let arena = context.arena;
         let mut changed = false;
-        each_test_case_mut(root, &mut |class_node| {
+        test_classes.each_mut(root, &mut |class_node| {
             let mut class_groups = self.refactor(arena, class_node, true, &mut changed);
             if let Node::StmtClass(class) = class_node {
                 for statement in class.stmts.iter_mut().flatten() {

@@ -3,14 +3,28 @@
 //! into assertStringNotContainsString(). stripos() takes the IgnoringCase
 //! variants.
 
+use std::sync::Arc;
+
 use php_parser::ast::Node;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::phpunit::{inspect_assert_calls, movable};
+use rustor_base::rule::internal::phpunit::{TestClasses, movable};
 
 /// Replaces strpos() assertions with assertStringContainsString().
-pub struct AssertFalseStrposToContains;
+#[derive(Default)]
+pub struct AssertFalseStrposToContains {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl AssertFalseStrposToContains {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for AssertFalseStrposToContains {
     fn name(&self) -> &'static str {
@@ -23,7 +37,8 @@ impl Rule for AssertFalseStrposToContains {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
-        inspect_assert_calls(context.arena, root, &mut |call| {
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.inspect_assert_calls(context.arena, root, &mut |call| {
             let method = if call.is_name(&["assertNotFalse"]) {
                 "assertStringContainsString"
             } else if call.is_name(&["assertFalse"]) {
@@ -72,7 +87,7 @@ mod tests {
     #[test]
     fn turns_assertnotfalse_strpos_into_assertstringcontainsstring() {
         assert_rule(
-            &AssertFalseStrposToContains,
+            &AssertFalseStrposToContains::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertNotFalse(strpos($node, 'foo'));\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertStringContainsString('foo', $node);\n    }\n}\n",
         );
@@ -81,7 +96,7 @@ mod tests {
     #[test]
     fn maps_stripos_to_the_case_insensitive_assertion() {
         assert_rule(
-            &AssertFalseStrposToContains,
+            &AssertFalseStrposToContains::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertFalse(stripos($node, 'foo'), 'message');\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertStringNotContainsStringIgnoringCase('foo', $node, 'message');\n    }\n}\n",
         );
@@ -90,7 +105,7 @@ mod tests {
     #[test]
     fn skips_strpos_with_an_offset() {
         assert_rule(
-            &AssertFalseStrposToContains,
+            &AssertFalseStrposToContains::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertFalse(strpos($node, 'foo', 2));\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        $this->assertFalse(strpos($node, 'foo', 2));\n    }\n}\n",
         );
@@ -99,7 +114,7 @@ mod tests {
     #[test]
     fn skips_a_method_call() {
         assert_rule(
-            &AssertFalseStrposToContains,
+            &AssertFalseStrposToContains::default(),
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        self::assertFalse($someObject->someMethod());\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        self::assertFalse($someObject->someMethod());\n    }\n}\n",
         );

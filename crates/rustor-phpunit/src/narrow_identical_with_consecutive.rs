@@ -7,9 +7,12 @@
 //! array is unpacked into with(). A `new` in the values stays, as each call
 //! would get a fresh instance.
 
+use std::sync::Arc;
+
 use php_parser::ast::{Argument, ExprMethodCall, IntoNode, Node};
 use php_parser::visitor::printer::{Printer, PrinterState};
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg;
 use rustor_base::rule::internal::classscope::{self, Kind};
@@ -19,7 +22,18 @@ use rustor_base::rule::internal::phpunit::{TestClasses, array_items, array_items
 use rustor_base::rule::internal::tokens;
 
 /// Narrows identical consecutive expectations to a single one.
-pub struct NarrowIdenticalWithConsecutive;
+#[derive(Default)]
+pub struct NarrowIdenticalWithConsecutive {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl NarrowIdenticalWithConsecutive {
+    /// Resolves the test case ancestry against project-wide data.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
+}
 
 impl Rule for NarrowIdenticalWithConsecutive {
     fn name(&self) -> &'static str {
@@ -32,7 +46,7 @@ impl Rule for NarrowIdenticalWithConsecutive {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
-        let test_classes = TestClasses::new(root, None);
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut changed = false;
         classscope::walk_mut(root, &|class| test_classes.is_test_case(class), &mut |node, scope| {
             if scope.kind != Kind::Class || scope.class != Some(true) {
@@ -168,7 +182,7 @@ mod tests {
 
     fn check(template: &str, body: &str, expected: &str) {
         assert_rule(
-            &NarrowIdenticalWithConsecutive,
+            &NarrowIdenticalWithConsecutive::default(),
             &template.replacen("BODY", body, 1),
             &template.replacen("BODY", expected, 1),
         );

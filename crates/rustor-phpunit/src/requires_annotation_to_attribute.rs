@@ -6,19 +6,35 @@
 //! and a qualified class gets a leading `\`, as PHPUnit reads it fully qualified.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, Node};
 use php_parser::version::Version;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::phpunit::{
-    DocTags, append_attributes, attribute, attribute_value, each_test_case_mut, each_test_method_mut, one_line_value,
-    parse_attributes,
+    DocTags, TestClasses, append_attributes, attribute, attribute_value, one_line_value, parse_attributes,
 };
 
 /// Moves `@requires` tags into attributes.
 pub struct RequiresAnnotationToAttribute {
     pub php_version: Option<Version>,
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl RequiresAnnotationToAttribute {
+    pub const fn new(php_version: Option<Version>) -> Self {
+        Self {
+            php_version,
+            class_registry: None,
+        }
+    }
+
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
+    }
 }
 
 impl Rule for RequiresAnnotationToAttribute {
@@ -35,8 +51,9 @@ impl Rule for RequiresAnnotationToAttribute {
         }
         let arena = context.arena;
         let mut changed = false;
-        each_test_case_mut(root, &mut |class| changed |= refactor(arena, class));
-        each_test_method_mut(root, &mut |method| changed |= refactor(arena, method));
+        let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
+        test_classes.each_mut(root, &mut |class| changed |= refactor(arena, class));
+        test_classes.each_test_method_mut(root, &mut |method| changed |= refactor(arena, method));
         changed
     }
 }
@@ -136,7 +153,7 @@ mod tests {
     use super::RequiresAnnotationToAttribute;
     use rustor_base::testing::assert_rule;
 
-    const RULE: RequiresAnnotationToAttribute = RequiresAnnotationToAttribute { php_version: None };
+    const RULE: RequiresAnnotationToAttribute = RequiresAnnotationToAttribute::new(None);
 
     #[test]
     fn requires_extension() {
