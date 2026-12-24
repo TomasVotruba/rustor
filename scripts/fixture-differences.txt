@@ -1,4 +1,3 @@
-rector-downgrade-php/tests/Issues/DowngradeThrowNullsafe/Fixture/fixture.php.inc
 rector-phpunit/tests/Issues/PHPUnit10DataProvider/Fixture/some_test.php.inc
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_arg_value.php.inc
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_attribute_value.php.inc
