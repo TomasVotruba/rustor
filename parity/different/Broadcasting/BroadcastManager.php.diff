@@ -1,14 +1,5 @@
 --- a/src/Illuminate/Broadcasting/BroadcastManager.php
 +++ b/src/Illuminate/Broadcasting/BroadcastManager.php
-@@ -329,7 +329,7 @@
-      *
-      * @return \Illuminate\Contracts\Broadcasting\Broadcaster
-      */
--    protected function createReverbDriver(array $config): \Illuminate\Broadcasting\Broadcasters\PusherBroadcaster
-+    protected function createReverbDriver(array $config)
-     {
-         return $this->createPusherDriver($config);
-     }
 @@ -380,7 +380,7 @@
       *
       * @return \Illuminate\Contracts\Broadcasting\Broadcaster

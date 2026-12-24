@@ -105,15 +105,6 @@
      {
          return $this->connection()->decrby($this->prefix.$key, $value);
      }
-@@ -364,7 +352,7 @@
-      * @param  string  $owner
-      * @return \Illuminate\Contracts\Cache\Lock
-      */
--    public function restoreLock($name, $owner): \Illuminate\Cache\PhpRedisLock|\Illuminate\Cache\RedisLock
-+    public function restoreLock($name, $owner)
-     {
-         return $this->lock($name, 0, $owner);
-     }
 @@ -377,7 +365,7 @@
       */
      public function touch($key, $seconds): bool
@@ -123,15 +114,3 @@
      }
  
      /**
-@@ -471,9 +459,8 @@
-      * Get a collection of all of the cache tags currently being used.
-      *
-      * @param  int  $chunkSize
--     * @return \Illuminate\Support\LazyCollection
--     */
--    protected function currentTags($chunkSize = 1000)
-+     */
-+    protected function currentTags($chunkSize = 1000): \Illuminate\Support\LazyCollection
-     {
-         $connection = $this->connection();
- 

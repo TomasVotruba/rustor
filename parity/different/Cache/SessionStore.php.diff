@@ -9,15 +9,3 @@
      {
          return $seconds > 0 ? (Carbon::now()->getPreciseTimestamp(3) / 1000) + $seconds : 0;
      }
-@@ -146,8 +146,9 @@
-      *
-      * @param  string  $key
-      * @param  mixed  $value
--     */
--    public function forever($key, $value): bool
-+     * @return bool
-+     */
-+    public function forever($key, $value)
-     {
-         return $this->put($key, $value, 0);
-     }

@@ -1,19 +1,5 @@
 --- a/src/Illuminate/Filesystem/FilesystemServiceProvider.php
 +++ b/src/Illuminate/Filesystem/FilesystemServiceProvider.php
-@@ -48,11 +48,11 @@
-     {
-         $this->registerManager();
- 
--        $this->app->singleton('filesystem.disk', function ($app) {
-+        $this->app->singleton('filesystem.disk', function (array $app) {
-             return $app['filesystem']->disk($this->getDefaultDriver());
-         });
- 
--        $this->app->singleton('filesystem.cloud', function ($app) {
-+        $this->app->singleton('filesystem.cloud', function (array $app) {
-             return $app['filesystem']->disk($this->getCloudDriver());
-         });
-     }
 @@ -112,7 +112,7 @@
                      ))($request, $path);
                  })->where('path', '.*')->name('storage.'.$disk);

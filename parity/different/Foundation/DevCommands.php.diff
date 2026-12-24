@@ -5,7 +5,7 @@
      {
          $available = array_values(array_diff(
 -            $colors = array_map(fn ($color) => $color->value, DevCommandColor::cases()),
-+            $colors = array_map(fn (\Illuminate\Foundation\DevCommandColor $color) => $color->value, DevCommandColor::cases()),
++            $colors = array_map(fn (\Illuminate\Foundation\DevCommandColor $color): string => $color->value, DevCommandColor::cases()),
              $existing = array_values(array_filter(array_column($commands, 'color')))
          ));
  

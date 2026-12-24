@@ -1,18 +1,6 @@
 --- a/src/Illuminate/View/FileViewFinder.php
 +++ b/src/Illuminate/View/FileViewFinder.php
-@@ -81,8 +81,9 @@
-      * Get the path to a template with a named path.
-      *
-      * @param  string  $name
--     */
--    protected function findNamespacedView($name): string
-+     * @return string
-+     */
-+    protected function findNamespacedView($name)
-     {
-         [$namespace, $view] = $this->parseNamespaceSegments($name);
- 
-@@ -143,7 +144,7 @@
+@@ -144,7 +144,7 @@
       */
      protected function getPossibleViewFiles($name): array
      {

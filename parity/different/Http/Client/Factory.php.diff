@@ -1,19 +1,6 @@
 --- a/src/Illuminate/Http/Client/Factory.php
 +++ b/src/Illuminate/Http/Client/Factory.php
-@@ -592,10 +592,8 @@
- 
-     /**
-      * Instantiate a new pending request instance for this factory.
--     *
--     * @return \Illuminate\Http\Client\PendingRequest
--     */
--    protected function newPendingRequest()
-+     */
-+    protected function newPendingRequest(): \Illuminate\Http\Client\PendingRequest
-     {
-         return (new PendingRequest($this, $this->globalMiddleware))->withOptions(value($this->globalOptions));
-     }
-@@ -623,6 +621,7 @@
+@@ -623,6 +623,7 @@
      /**
       * Execute a method against a new pending request instance.
       *

@@ -1,19 +1,6 @@
 --- a/src/Illuminate/Foundation/Application.php
 +++ b/src/Illuminate/Foundation/Application.php
-@@ -235,10 +235,8 @@
- 
-     /**
-      * Begin configuring a new Laravel application instance.
--     *
--     * @return \Illuminate\Foundation\Configuration\ApplicationBuilder
--     */
--    public static function configure(?string $basePath = null)
-+     */
-+    public static function configure(?string $basePath = null): \Illuminate\Foundation\Configuration\ApplicationBuilder
-     {
-         $basePath = match (true) {
-             is_string($basePath) => $basePath,
-@@ -1101,7 +1099,7 @@
+@@ -1101,7 +1101,7 @@
          // finished. This is useful when ordering the boot-up processes we run.
          $this->fireAppCallbacks($this->bootingCallbacks);
  
@@ -22,7 +9,7 @@
              $this->bootProvider($p);
          });
  
-@@ -1374,10 +1372,8 @@
+@@ -1374,10 +1374,8 @@
  
      /**
       * Determine if the application is currently down for maintenance.

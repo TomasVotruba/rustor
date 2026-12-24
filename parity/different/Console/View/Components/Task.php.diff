@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Console/View/Components/Task.php
++++ b/src/Illuminate/Console/View/Components/Task.php
+@@ -39,7 +39,7 @@
+         $result = TaskResult::Failure->value;
+ 
+         try {
+-            $result = ($task ?: fn () => TaskResult::Success->value)();
++            $result = ($task ?: fn (): int => TaskResult::Success->value)();
+         } catch (Throwable $e) {
+             throw $e;
+         } finally {

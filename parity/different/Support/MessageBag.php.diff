@@ -27,25 +27,3 @@
       */
      public function setFormat($format = ':message'): static
      {
-@@ -355,8 +355,10 @@
- 
-     /**
-      * Determine if the message bag has any messages.
--     */
--    public function isNotEmpty(): bool
-+     *
-+     * @return bool
-+     */
-+    public function isNotEmpty()
-     {
-         return $this->any();
-     }
-@@ -413,7 +415,7 @@
-      *
-      * @return string
-      */
--    public function toPrettyJson(int $options = 0): string|false
-+    public function toPrettyJson(int $options = 0)
-     {
-         return $this->toJson(JSON_PRETTY_PRINT | $options);
-     }

@@ -1,18 +1,6 @@
 --- a/src/Illuminate/Mail/Attachment.php
 +++ b/src/Illuminate/Mail/Attachment.php
-@@ -59,8 +59,9 @@
-      * Create a mail attachment from a URL.
-      *
-      * @param  string  $url
--     */
--    public static function fromUrl($url): static
-+     * @return static
-+     */
-+    public static function fromUrl($url)
-     {
-         if (! Str::isUrl($url, ['http', 'https'])) {
-             throw new InvalidArgumentException('Attachment URLs must use the http or https scheme.');
-@@ -92,7 +93,7 @@
+@@ -93,7 +93,7 @@
                  ->as($file->getClientOriginalName())
                  ->withMime($file->getMimeType() ?? $file->getClientMimeType());
  
@@ -21,27 +9,3 @@
          });
      }
  
-@@ -100,8 +101,9 @@
-      * Create a mail attachment from a file on the default storage disk.
-      *
-      * @param  string  $path
--     */
--    public static function fromStorage($path): static
-+     * @return static
-+     */
-+    public static function fromStorage($path)
-     {
-         return static::fromStorageDisk(null, $path);
-     }
-@@ -131,8 +133,9 @@
-      * Create a mail attachment from a file on the cloud storage disk.
-      *
-      * @param  string  $path
--     */
--    public static function fromCloudStorage($path): static
-+     * @return static
-+     */
-+    public static function fromCloudStorage($path)
-     {
-         return self::fromStorageDisk(Storage::getDefaultCloudDriver(), $path);
-     }

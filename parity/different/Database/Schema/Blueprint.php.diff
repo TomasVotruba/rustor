@@ -9,24 +9,6 @@
                      ? $this->createCommand($command->change ? 'change' : 'add', ['column' => $command])
                      : $command,
                  $this->commands
-@@ -1306,7 +1306,7 @@
-      * @param  int|null  $precision
-      * @return \Illuminate\Support\Collection<int, \Illuminate\Database\Schema\ColumnDefinition>
-      */
--    public function nullableTimestamps($precision = null): \Illuminate\Support\Collection
-+    public function nullableTimestamps($precision = null)
-     {
-         return $this->timestamps($precision);
-     }
-@@ -1333,7 +1333,7 @@
-      * @param  int|null  $precision
-      * @return \Illuminate\Support\Collection<int, \Illuminate\Database\Schema\ColumnDefinition>
-      */
--    public function nullableTimestampsTz($precision = null): \Illuminate\Support\Collection
-+    public function nullableTimestampsTz($precision = null)
-     {
-         return $this->timestampsTz($precision);
-     }
 @@ -1859,11 +1859,11 @@
       */
      public function removeColumn($name): static

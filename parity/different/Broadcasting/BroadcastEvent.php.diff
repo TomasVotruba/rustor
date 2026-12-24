@@ -40,16 +40,3 @@
      {
          $connectionPayload = is_array($payload[$connection ?? ''] ?? null)
              ? $payload[$connection ?? '']
-@@ -212,8 +207,10 @@
- 
-     /**
-      * Get the display name for the queued job.
--     */
--    public function displayName(): string
-+     *
-+     * @return string
-+     */
-+    public function displayName(): string|false
-     {
-         return $this->event::class;
-     }

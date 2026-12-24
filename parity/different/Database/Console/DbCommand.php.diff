@@ -26,29 +26,3 @@
      {
          return [
              'mysql' => 'mysql',
-@@ -194,8 +190,10 @@
- 
-     /**
-      * Get the arguments for the MariaDB CLI.
--     */
--    protected function getMariaDbArguments(array $connection): array
-+     *
-+     * @return array
-+     */
-+    protected function getMariaDbArguments(array $connection)
-     {
-         return $this->getMysqlArguments($connection);
-     }
-@@ -242,8 +240,10 @@
- 
-     /**
-      * Get the environment variables for the MariaDB CLI.
--     */
--    protected function getMariaDbEnvironment(array $connection): array
-+     *
-+     * @return array
-+     */
-+    protected function getMariaDbEnvironment(array $connection)
-     {
-         return $this->getMysqlEnvironment($connection);
-     }
