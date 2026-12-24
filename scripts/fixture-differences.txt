@@ -34,14 +34,6 @@ rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/NarrowIdenticalWithCons
 rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/NarrowIdenticalWithConsecutiveRector/Fixture/variable_arguments.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/NarrowIdenticalWithConsecutiveRector/Fixture/will_return_on_consecutive_calls.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/SingleWithConsecutiveToWithRector/Fixture/with_assert_inside.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/WithCallbackIdenticalToStandaloneAssertsRector/Fixture/array_key_exists.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/WithCallbackIdenticalToStandaloneAssertsRector/Fixture/assert_method_call_true.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/WithCallbackIdenticalToStandaloneAssertsRector/Fixture/extra_stmt.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/WithCallbackIdenticalToStandaloneAssertsRector/Fixture/handle_solo_isset.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/WithCallbackIdenticalToStandaloneAssertsRector/Fixture/isset_multiple_keys.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/WithCallbackIdenticalToStandaloneAssertsRector/Fixture/multi_callbacks.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/WithCallbackIdenticalToStandaloneAssertsRector/Fixture/on_self.php.inc
-rector-phpunit/rules-tests/CodeQuality/Rector/MethodCall/WithCallbackIdenticalToStandaloneAssertsRector/Fixture/on_static_closure.php.inc
 rector-phpunit/rules-tests/PHPUnit100/Rector/Class_/ParentTestClassConstructorRector/Fixture/after_trait_use.php.inc
 rector-phpunit/rules-tests/PHPUnit100/Rector/MethodCall/RemoveSetMethodsMethodCallRector/Fixture/keep_if_method_is_magic.php.inc
 rector-phpunit/rules-tests/PHPUnit100/Rector/MethodCall/RemoveSetMethodsMethodCallRector/Fixture/some_class.php.inc
