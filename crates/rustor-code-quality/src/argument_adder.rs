@@ -360,15 +360,8 @@ fn add_parameter<'a>(arena: &'a Arena, method: &mut StmtClassMethod<'a>, additio
     if variable_name(parameter) != format!("${}", addition.name) {
         return false;
     }
-    if parameter.attr_groups.as_ref().is_some_and(|groups| !groups.is_empty())
-        || parameter
-            .modifiers
-            .as_ref()
-            .is_some_and(|modifiers| !modifiers.is_empty())
-        || parameter.ampersand_tkn.is_some()
-        || parameter.variadic_tkn.is_some()
-        || parameter.hooks.is_some()
-    {
+    // attributes and flags stay, only the missing type and default are filled
+    if parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() || parameter.hooks.is_some() {
         return false;
     }
     if let Some(default_value) = &parameter.default_value {
@@ -944,6 +937,38 @@ class WithoutType extends \Source\SomeClass
 class WithoutDefault extends \Source\SomeClass
 {
     public function withoutTypeOrDefaultValue(array $arguments = [])
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn completes_a_parameter_keeping_its_attribute_and_visibility() {
+        check(
+            r#"<?php
+class WithAttribute extends \Source\SomeClass
+{
+    public function withoutTypeOrDefaultValue(#[\SensitiveParameter] $arguments)
+    {
+    }
+}
+class Promoted extends \Source\SomeClass
+{
+    public function withoutTypeOrDefaultValue(private $arguments)
+    {
+    }
+}"#,
+            r#"<?php
+class WithAttribute extends \Source\SomeClass
+{
+    public function withoutTypeOrDefaultValue(#[\SensitiveParameter] array $arguments = [])
+    {
+    }
+}
+class Promoted extends \Source\SomeClass
+{
+    public function withoutTypeOrDefaultValue(private array $arguments = [])
     {
     }
 }"#,

@@ -9,7 +9,6 @@ rector-phpunit/tests/ComposerBased/Fixture/backup_static_properties.php.inc
 rector-phpunit/tests/ComposerBased/Fixture/version_bound_method_renames.php.inc
 rector-phpunit/tests/Issues/PHPUnit10DataProvider/Fixture/some_test.php.inc
 rector-phpunit/tests/Issues/RectorOrder/Fixture/some_test.php.inc
-rector-src/rules-tests/Arguments/Rector/ClassMethod/ArgumentAdderRector/Fixture/keep_attribute_on_partial_param.php.inc
 rector-src/rules-tests/Php74/Rector/ArrayDimFetch/CurlyToSquareBracketArrayStringRector/Fixture/OnTrait.php.inc
 rector-src/rules-tests/Php74/Rector/ArrayDimFetch/CurlyToSquareBracketArrayStringRector/Fixture/fixture.php.inc
 rector-src/rules-tests/Php83/Rector/ClassConst/AddTypeToConstRector/FixtureMarkedAsFinal/normal_class_as_final.php.inc
