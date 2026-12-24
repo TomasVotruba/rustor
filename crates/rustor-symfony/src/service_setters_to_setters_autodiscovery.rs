@@ -315,7 +315,6 @@ use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigura
 
 return static function (ContainerConfigurator $containerConfigurator): void {
     $services = $containerConfigurator->services();
-
     $services->set('named', SecondService::class);
     $services->load('App\Services\\', __DIR__ . '/../src/Services/');
 };",
