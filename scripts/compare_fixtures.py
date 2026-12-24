@@ -25,6 +25,7 @@ PACKAGE_CONSTRAINTS = Path(__file__).with_name("rector-package-constraints.txt")
 COMPOSER_JSON = '{"require": {"php": "^8.5"}}'
 FIXTURE_DIRECTORY = re.compile(r"yieldFilesFromDirectory\(\s*__DIR__\s*\.\s*'/([^']+)'")
 CONFIG_FILE = re.compile(r"function provideConfigFilePath\(\).*?return __DIR__\s*\.\s*'/([^']+)'", re.S)
+COMPOSER_JSON_FILE = re.compile(r"function provideComposerJsonFilePath\(\).*?return __DIR__\s*\.\s*'/([^']+)'", re.S)
 
 
 SETS = re.compile(r"SetList::|withComposerBased|withAttributesSets|withPreparedSets")
@@ -32,7 +33,7 @@ CLASS_LIKE = re.compile(r"^\s*((final|abstract|readonly)\s+)*(class|interface|tr
 
 
 def find_fixtures(repository):
-    """Yields each fixture with the config, the directory of its test and the files Composer autoloads."""
+    """Yields each fixture with its config, the composer.json of its test, its directory and the autoloaded files."""
     composer = json.loads((repository / "composer.json").read_text()) if (repository / "composer.json").is_file() else {}
     required = required_versions(composer)
     autoloaded = {
@@ -46,9 +47,11 @@ def find_fixtures(repository):
             config = CONFIG_FILE.search(code)
             if config is None or not (test.parent / config[1]).is_file():
                 continue
+            composer_json = COMPOSER_JSON_FILE.search(code)
+            composer_json = test.parent / composer_json[1] if composer_json is not None else None
             for directory in FIXTURE_DIRECTORY.findall(code):
                 for fixture in sorted((test.parent / directory).rglob("*.php.inc")):
-                    yield fixture, test.parent / config[1], test.parent, autoloaded, required
+                    yield fixture, test.parent / config[1], composer_json, test.parent, autoloaded, required
 
 
 def is_autoloaded(file, autoloaded):
@@ -57,12 +60,12 @@ def is_autoloaded(file, autoloaded):
 
 
 def read_package_versions():
-    """The lowest version of the package each rule bound to one needs."""
+    """The lowest version of each package the rules bound to packages need."""
     versions = {}
     for line in PACKAGE_CONSTRAINTS.read_text().splitlines():
         if not line.startswith("#"):
             rule, package, constraint = line.split(maxsplit=2)
-            versions[rule] = (package, re.search(r">=(\S+)", constraint)[1])
+            versions.setdefault(rule, []).append((package, re.search(r">=(\S+)", constraint)[1]))
     return versions
 
 
@@ -71,7 +74,7 @@ PACKAGE_VERSIONS = read_package_versions()
 
 def required_versions(composer):
     """The lowest version of each package the repository requires that a rule is bound to, as its tests install it."""
-    bound = {package for package, _ in PACKAGE_VERSIONS.values()}
+    bound = {package for bindings in PACKAGE_VERSIONS.values() for package, _ in bindings}
     versions = {}
     for section in ("require", "require-dev"):
         for package, constraint in composer.get(section, {}).items():
@@ -81,20 +84,39 @@ def required_versions(composer):
     return versions
 
 
-def installed_json(config, required):
-    """The vendor/composer/installed.json letting every rule of the config run.
+def installed_json(config, composer_json, required):
+    """The vendor/composer/installed.json: the lowest versions the composer.json of the test requires, as Rector reads
+    them, else versions letting every rule of the config run.
 
     A config with sets gets the packages the repository requires, as its rules are bound to the installed versions."""
-    code = config.read_text()
-    packages = dict(required) if SETS.search(code) else {}
-    for rule in re.findall(r"(\w+Rector)::class", code):
-        if rule in PACKAGE_VERSIONS:
-            package, version = PACKAGE_VERSIONS[rule]
-            packages[package] = max(packages.get(package, "0"), version, key=version_key)
+    if composer_json is not None:
+        packages = {}
+        composer = json.loads(composer_json.read_text())
+        for section in ("require", "require-dev"):
+            for package, constraint in composer.get(section, {}).items():
+                if "/" in package and (version := lowest_version(constraint)) is not None:
+                    packages[package] = version
+    else:
+        code = config.read_text()
+        packages = dict(required) if SETS.search(code) else {}
+        for rule in re.findall(r"(\w+Rector)::class", code):
+            for package, version in PACKAGE_VERSIONS.get(rule, []):
+                packages[package] = max(packages.get(package, "0"), version, key=version_key)
     normalized = {name: ".".join((version.split(".") + ["0"] * 3)[:4]) for name, version in packages.items()}
     return json.dumps(
         {"packages": [{"name": name, "version_normalized": version} for name, version in normalized.items()]}
     )
+
+
+def lowest_version(constraint):
+    """The lowest version of a constraint like `^6.4 || ^7.0` or `>=7.1 <8.0`, None for one of any version."""
+    versions = []
+    for alternative in re.split(r"\s*\|\|?\s*", constraint.strip()):
+        bound = re.match(r"(?:\^|~|>=|==?|v)?(\d+(?:\.\d+)*)", alternative)
+        if bound is None:
+            return None
+        versions.append(bound[1])
+    return min(versions, key=version_key) if versions else None
 
 
 def version_key(version):
@@ -105,7 +127,7 @@ def normalize(code):
     return code.replace("\r\n", "\n").strip().removesuffix("?>").strip()
 
 
-def compare(binary, fixture, config, test_directory, autoloaded, required):
+def compare(binary, fixture, config, composer_json, test_directory, autoloaded, required):
     """Returns None when rustor prints what Rector does, else the diff or the error."""
     parts = re.split(r"\n-----\r?\n", fixture.read_bytes().decode("utf-8", "surrogateescape"))
     source = parts[0]
@@ -117,7 +139,7 @@ def compare(binary, fixture, config, test_directory, autoloaded, required):
         shutil.copy(config, project / "rector.php")
         installed = project / "vendor/composer/installed.json"
         installed.parent.mkdir(parents=True)
-        installed.write_text(installed_json(config, required))
+        installed.write_text(installed_json(config, composer_json, required))
         if (test_directory / "Source").is_dir():
             shutil.copytree(
                 test_directory / "Source",
@@ -165,8 +187,8 @@ def main():
     jobs = {}
     for repository in arguments.repositories:
         repository = repository.resolve()
-        for fixture, config, directory, autoloaded, required in find_fixtures(repository):
-            job = (fixture, config, directory, autoloaded, required)
+        for fixture, config, composer_json, directory, autoloaded, required in find_fixtures(repository):
+            job = (fixture, config, composer_json, directory, autoloaded, required)
             jobs[f"{repository.name}/{fixture.relative_to(repository)}"] = job
     if not jobs:
         sys.exit("no fixtures found")
