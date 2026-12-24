@@ -487,12 +487,16 @@ impl<'a> Flow<'a, '_> {
             Some(Node::ExprBinaryConcat(innermost)) => self.optional(innermost.left.as_ref()),
             _ => None,
         };
+        // an array anywhere in the chain leaves the whole chain out
+        let mut holds_array = false;
         for (depth, node) in spine.iter().enumerate().rev() {
             let Node::ExprBinaryConcat(binary) = node else {
                 continue;
             };
             let right = self.optional(binary.right.as_ref());
-            value = concat(value.as_ref(), right.as_ref());
+            let joined = concat(value.as_ref(), right.as_ref());
+            holds_array |= joined.is_none();
+            value = joined.filter(|_| !holds_array);
             if depth > 0 {
                 value = self.record(node, value);
             }
