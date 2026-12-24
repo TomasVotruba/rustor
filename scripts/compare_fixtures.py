@@ -27,12 +27,14 @@ FIXTURE_DIRECTORY = re.compile(r"yieldFilesFromDirectory\(\s*__DIR__\s*\.\s*'/([
 CONFIG_FILE = re.compile(r"function provideConfigFilePath\(\).*?return __DIR__\s*\.\s*'/([^']+)'", re.S)
 
 
+SETS = re.compile(r"SetList::|withComposerBased|withAttributesSets|withPreparedSets")
 CLASS_LIKE = re.compile(r"^\s*((final|abstract|readonly)\s+)*(class|interface|trait|enum)\s+\w+", re.M)
 
 
 def find_fixtures(repository):
     """Yields each fixture with the config, the directory of its test and the files Composer autoloads."""
     composer = json.loads((repository / "composer.json").read_text()) if (repository / "composer.json").is_file() else {}
+    required = required_versions(composer)
     autoloaded = {
         (repository / file).resolve()
         for section in ("autoload", "autoload-dev")
@@ -46,7 +48,7 @@ def find_fixtures(repository):
                 continue
             for directory in FIXTURE_DIRECTORY.findall(code):
                 for fixture in sorted((test.parent / directory).rglob("*.php.inc")):
-                    yield fixture, test.parent / config[1], test.parent, autoloaded
+                    yield fixture, test.parent / config[1], test.parent, autoloaded, required
 
 
 def is_autoloaded(file, autoloaded):
@@ -67,10 +69,25 @@ def read_package_versions():
 PACKAGE_VERSIONS = read_package_versions()
 
 
-def installed_json(config):
-    """The vendor/composer/installed.json letting every rule of the config run."""
-    packages = {}
-    for rule in re.findall(r"(\w+Rector)::class", config.read_text()):
+def required_versions(composer):
+    """The lowest version of each package the repository requires that a rule is bound to, as its tests install it."""
+    bound = {package for package, _ in PACKAGE_VERSIONS.values()}
+    versions = {}
+    for section in ("require", "require-dev"):
+        for package, constraint in composer.get(section, {}).items():
+            version = re.search(r"\d+(\.\d+)*", constraint)
+            if package in bound and version is not None:
+                versions[package] = version[0]
+    return versions
+
+
+def installed_json(config, required):
+    """The vendor/composer/installed.json letting every rule of the config run.
+
+    A config with sets gets the packages the repository requires, as its rules are bound to the installed versions."""
+    code = config.read_text()
+    packages = dict(required) if SETS.search(code) else {}
+    for rule in re.findall(r"(\w+Rector)::class", code):
         if rule in PACKAGE_VERSIONS:
             package, version = PACKAGE_VERSIONS[rule]
             packages[package] = max(packages.get(package, "0"), version, key=version_key)
@@ -88,7 +105,7 @@ def normalize(code):
     return code.replace("\r\n", "\n").strip().removesuffix("?>").strip()
 
 
-def compare(binary, fixture, config, test_directory, autoloaded):
+def compare(binary, fixture, config, test_directory, autoloaded, required):
     """Returns None when rustor prints what Rector does, else the diff or the error."""
     parts = re.split(r"\n-----\r?\n", fixture.read_bytes().decode("utf-8", "surrogateescape"))
     source = parts[0]
@@ -100,7 +117,7 @@ def compare(binary, fixture, config, test_directory, autoloaded):
         shutil.copy(config, project / "rector.php")
         installed = project / "vendor/composer/installed.json"
         installed.parent.mkdir(parents=True)
-        installed.write_text(installed_json(config))
+        installed.write_text(installed_json(config, required))
         if (test_directory / "Source").is_dir():
             shutil.copytree(
                 test_directory / "Source",
@@ -144,8 +161,9 @@ def main():
     jobs = {}
     for repository in arguments.repositories:
         repository = repository.resolve()
-        for fixture, config, directory, autoloaded in find_fixtures(repository):
-            jobs[f"{repository.name}/{fixture.relative_to(repository)}"] = (fixture, config, directory, autoloaded)
+        for fixture, config, directory, autoloaded, required in find_fixtures(repository):
+            job = (fixture, config, directory, autoloaded, required)
+            jobs[f"{repository.name}/{fixture.relative_to(repository)}"] = job
     if not jobs:
         sys.exit("no fixtures found")
 
