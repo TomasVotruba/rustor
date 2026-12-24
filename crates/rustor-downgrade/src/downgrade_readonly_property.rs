@@ -2,14 +2,15 @@
 //! `@readonly` docblock tag.
 
 use php_parser::ast::{Arena, Node};
-use php_parser::token::Token;
+use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{
     add_tags, count_tags, doc_comment, parameter_leading_token_mut, property_leading_token_mut,
 };
-use rustor_base::rule::internal::nodewalk::inspect_mut;
+use rustor_base::rule::internal::nodewalk::{indentation, inspect_mut};
 use rustor_base::rule::internal::readonlymembers::{has_modifier, is_constructor, remove_readonly};
+use rustor_base::rule::internal::tokens;
 
 /// Replaces `readonly` with a `@readonly` tag.
 #[derive(Default)]
@@ -28,10 +29,14 @@ impl Rule for DowngradeReadonlyProperty {
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
+            let indent = match node {
+                Node::StmtClassMethod(_) | Node::StmtPropertyList(_) => indentation(node),
+                _ => String::new(),
+            };
             match node {
                 Node::StmtPropertyList(property) => {
                     if has_modifier(property.modifiers.as_deref(), "readonly")
-                        && tag_readonly(arena, property_leading_token_mut(property))
+                        && tag_readonly(arena, property_leading_token_mut(property), &indent)
                     {
                         changed = true;
                         if let Some(modifiers) = property.modifiers.as_mut() {
@@ -45,7 +50,7 @@ impl Rule for DowngradeReadonlyProperty {
                             continue;
                         };
                         if !has_modifier(parameter.modifiers.as_deref(), "readonly")
-                            || !tag_readonly(arena, parameter_leading_token_mut(parameter))
+                            || !tag_readonly(arena, parameter_leading_token_mut(parameter), &indent)
                         {
                             continue;
                         }
@@ -64,11 +69,22 @@ impl Rule for DowngradeReadonlyProperty {
 }
 
 /// Adds `@readonly` to the docblock on the carrier unless it has one, false when the docblock cannot be written.
-fn tag_readonly<'a>(arena: &'a Arena, carrier: Option<&mut &'a Token<'a>>) -> bool {
+/// A carrier right after the opening parenthesis, as in `__construct(public readonly $a)`, gets the docblock
+/// there, its lines indented as the line of the node around, as Rector prints it.
+fn tag_readonly<'a>(arena: &'a Arena, carrier: Option<&mut &'a Token<'a>>, indent: &str) -> bool {
     let Some(carrier) = carrier else {
         return false;
     };
     if doc_comment(Some(carrier)).is_some_and(|(_, comment)| count_tags(comment, "@readonly") > 0) {
+        return true;
+    }
+    if carrier.free_floating.is_none_or(<[Token<'_>]>::is_empty) {
+        let comment = format!("/**\n{indent} * @readonly\n{indent} */");
+        let trivia = [
+            *tokens::token(arena, TokenId::T_DOC_COMMENT, &comment),
+            *tokens::token(arena, TokenId::T_WHITESPACE, &format!("\n{indent}")),
+        ];
+        *carrier = tokens::with_trivia(arena, carrier, Some(arena.alloc_slice_copy(&trivia)));
         return true;
     }
     add_tags(arena, Some(carrier), &["@readonly"])
@@ -146,6 +162,29 @@ class SomeClass
          */
         public string $foo = 'foo'
     ) {
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn writes_the_docblock_of_a_parameter_right_after_the_parenthesis() {
+        check(
+            "<?php
+final class Fixture
+{
+    public function __construct(public readonly array $property)
+    {
+    }
+}",
+            "<?php
+final class Fixture
+{
+    public function __construct(/**
+     * @readonly
+     */
+    public array $property)
+    {
     }
 }",
         );

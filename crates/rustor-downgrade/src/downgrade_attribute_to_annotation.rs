@@ -99,8 +99,16 @@ impl DowngradeAttributeToAnnotation {
                 let Node::Attribute(attribute) = attribute else {
                     return false;
                 };
-                let resolved = attribute.name.as_ref().and_then(resolved_name).unwrap_or_default();
-                let name = resolved.strip_prefix('\\').unwrap_or(resolved).to_lowercase();
+                // an attribute an earlier rule added, as `#[\ReturnTypeWillChange]`, has no resolved name yet
+                let resolved = attribute
+                    .name
+                    .as_ref()
+                    .and_then(|name| match resolved_name(name) {
+                        Some(resolved) => Some(resolved.to_string()),
+                        None => matches!(name, Node::NameFullyQualified(_)).then(|| name_text(name)),
+                    })
+                    .unwrap_or_default();
+                let name = resolved.strip_prefix('\\').unwrap_or(&resolved).to_lowercase();
                 if KEPT_ATTRIBUTES.contains(&name.as_str()) {
                     kept_by_group[group_index].push(attribute_index);
                     continue;
@@ -353,6 +361,35 @@ mod tests {
         )
         .expect("configure");
         assert_rule_as(&rule, Version::new(8, 0), source, expected);
+    }
+
+    /// The mixed type downgrade, adding `#[\ReturnTypeWillChange]`, then this rule.
+    struct AfterMixedTypeDowngrade(DowngradeAttributeToAnnotation);
+
+    impl Rule for AfterMixedTypeDowngrade {
+        fn name(&self) -> &'static str {
+            "after-mixed-type-downgrade"
+        }
+
+        fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
+            let mixed = crate::downgrade_mixed_type_declaration::DowngradeMixedTypeDeclaration::default();
+            mixed.apply(root, context) | self.0.apply(root, context)
+        }
+    }
+
+    #[test]
+    fn keeps_a_return_type_will_change_attribute_an_earlier_rule_added() {
+        let mut rule = DowngradeAttributeToAnnotation::new();
+        rule.configure(
+            r#"[{"attributeClass": "Symfony\\Contracts\\Service\\Attribute\\Required", "tag": "required"}]"#,
+        )
+        .expect("configure");
+        assert_rule_as(
+            &AfterMixedTypeDowngrade(rule),
+            Version::new(8, 0),
+            "<?php\nclass SomeClass implements \\ArrayAccess\n{\n    public function offsetGet($key): mixed\n    {\n    }\n}",
+            "<?php\nclass SomeClass implements \\ArrayAccess\n{\n    /**\n     * @return mixed\n     */\n    #[\\ReturnTypeWillChange]\n    public function offsetGet($key)\n    {\n    }\n}",
+        );
     }
 
     #[test]

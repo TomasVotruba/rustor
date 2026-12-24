@@ -25,9 +25,7 @@ rector-downgrade-php/rules-tests/DowngradePhp84/Rector/FuncCall/DowngradeExitNam
 rector-downgrade-php/tests/Issues/DowngradeAttributeSameLineWithPromotion/Fixture/fixture.php.inc
 rector-downgrade-php/tests/Issues/DowngradeNamedTrailing/Fixture/fixture.php.inc
 rector-downgrade-php/tests/Issues/DowngradeNewInArrayInitializerPromotion/Fixture/new_in_array.php.inc
-rector-downgrade-php/tests/Issues/DowngradeReadonlyClassPropertyToPhp80/Fixture/fixture.php.inc
 rector-downgrade-php/tests/Issues/DowngradeThrowNullsafe/Fixture/fixture.php.inc
-rector-downgrade-php/tests/Issues/IssueDowngradeMixedType/Fixture/do_not_add_newline_before_open_tag.php.inc
 rector-pest/tests/ComposerBased/Fixture/pest_2_to_5.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/Class_/TestWithToDataProviderRector/Fixture/fixture.php.inc
 rector-phpunit/rules-tests/CodeQuality/Rector/Class_/TestWithToDataProviderRector/Fixture/fixture2_array.php.inc
