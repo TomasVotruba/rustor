@@ -99,15 +99,11 @@ impl<'t, 'a> MockUsage<'t, 'a> {
 
     /// Whether the variable (no `$`) is put in an array assigned to another
     /// variable or iterated, assigned to another variable, or captured by a
-    /// closure or arrow function, while the method configures some mock with
-    /// expects(): the alias may be the one configured.
+    /// closure or arrow function: the alias may be the one configured.
     pub fn is_variable_escaping_to_alias(&self, method: &StmtClassMethod<'_>, variable_name: &str) -> bool {
         let Some(body) = &method.stmt else {
             return false;
         };
-        if !has_expects_call(body) {
-            return false;
-        }
         let mut escapes = false;
         inspect(body, &mut |node| {
             if escapes {
@@ -643,7 +639,7 @@ final class SomeTest extends TestCase
                 true,
             ),
             ("$run = fn () => $mock->expects($this->once());", true),
-            ("$mocks = [$mock];", false),
+            ("$mocks = [$mock];", true),
             ("$this->run([$mock]); $other->expects($this->once());", false),
         ];
         for (body, expected) in cases {
