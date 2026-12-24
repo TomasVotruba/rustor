@@ -3,9 +3,10 @@
 //! the statement itself, and an arrow function throwing becomes a closure.
 //!
 //! A short ternary on anything but a variable is assigned first, then checked: returned, it lands in `$result` when
-//! the file has no such variable. Unlike Rector it declines where the rewrite would evaluate a call twice or out of
-//! turn: a coalesce must guard a plain variable, property or array fetch - or a returned call, which lands in
-//! `$result` first - and a throw on a branch that may not run, such as the right of `&&`, stays.
+//! the file has no such variable. A coalesce on anything but a variable, property or array fetch is assigned first
+//! too, then checked against null: into the assigned variable, or into `$result` when returned. Unlike Rector it
+//! declines where the rewrite would evaluate a call twice or out of turn: such a coalesce assigned to a property or
+//! array item, or nested deeper in the statement, stays, and so does every throw after it in that statement.
 
 use std::collections::HashSet;
 
@@ -236,7 +237,7 @@ fn expression_lines<'a>(
             }
         }
         Some(Node::ExprBinaryCoalesce(coalesce)) => {
-            if let Some(lines) = coalesce_lines(coalesce, None, indent) {
+            if let Some(lines) = coalesce_lines(coalesce, None, indent, reprinted) {
                 return lines;
             }
         }
@@ -260,7 +261,7 @@ fn expression_lines<'a>(
 fn assign_lines(assign: &ExprAssign<'_>, indent: &str, reprinted: &mut bool) -> Option<Option<Vec<String>>> {
     match assign.expr.as_ref() {
         Some(throw @ Node::ExprThrow(_)) => Some(Some(vec![throw_line(throw)])),
-        Some(Node::ExprBinaryCoalesce(coalesce)) => coalesce_lines(coalesce, Some(assign), indent),
+        Some(Node::ExprBinaryCoalesce(coalesce)) => coalesce_lines(coalesce, Some(assign), indent, reprinted),
         Some(Node::ExprTernary(expr)) => {
             let (condition, throw, kept) = split_ternary(expr)?;
             if is_throw(expr.if_true.as_ref()) {
@@ -285,11 +286,12 @@ fn assign_lines(assign: &ExprAssign<'_>, indent: &str, reprinted: &mut bool) -> 
 }
 
 /// Handles a coalesce ending in a throw, alone or assigned; the outer option tells whether it was one. A chain
-/// `$a ?? $b ?? throw` is assigned first, then checked.
+/// `$a ?? $b ?? throw`, or a left side isset() cannot read, is assigned first, then checked, so it runs once.
 fn coalesce_lines(
     coalesce: &ExprBinaryCoalesce<'_>,
     assign: Option<&ExprAssign<'_>>,
     indent: &str,
+    reprinted: &mut bool,
 ) -> Option<Option<Vec<String>>> {
     let mut operands = vec![coalesce.left.as_ref()];
     let mut current = coalesce.right.as_ref();
@@ -313,6 +315,7 @@ fn coalesce_lines(
         }
         let mut lines = vec![format!("{target} = {chain};")];
         lines.extend(guard(&format!("{target} === null"), throw, indent));
+        *reprinted = is_variable(assign.var.as_ref());
         return Some(Some(lines));
     }
     let left = operands[0]?;
@@ -323,7 +326,12 @@ fn coalesce_lines(
             | Node::ExprPropertyFetch(_)
             | Node::ExprStaticPropertyFetch(_)
     ) {
-        return None;
+        let assign = assign.filter(|assign| is_variable(assign.var.as_ref()))?;
+        let target = print_opt(assign.var.as_ref());
+        let mut lines = vec![format!("{target} = {};", print(left))];
+        lines.extend(guard(&format!("{target} === null"), throw, indent));
+        *reprinted = true;
+        return Some(Some(lines));
     }
     if !free(left) && !is_static_property_fetch(left) {
         return Some(None);
@@ -404,46 +412,50 @@ fn argument_lines<'a>(
     Some(lines)
 }
 
-/// Handles `... ($value ?? throw ...) ...` anywhere the statement always evaluates it: the check moves ahead, the
+/// Handles `... ($value ?? throw ...) ...` anywhere the statement always evaluates it: the checks move ahead, each
 /// coalesce leaves its left side in place.
 fn direct_coalesce_lines(statement: &mut Node<'_>, indent: &str) -> Option<Vec<String>> {
-    let mut found = None;
-    find_direct_coalesce(statement, &mut found);
-    let (left, throw) = found??;
-    let mut lines = vec![
-        format!("if ({left} === null) {{"),
-        format!("{}{throw}", indent_unit(indent)),
-        "}".to_string(),
-    ];
+    let mut found = Vec::new();
+    find_direct_coalesces(statement, &mut found, &mut false);
+    if found.is_empty() {
+        return None;
+    }
+    let mut lines = Vec::new();
+    for (left, throw) in found {
+        lines.push(format!("if ({left} === null) {{"));
+        lines.push(format!("{}{throw}", indent_unit(indent)));
+        lines.push("}".to_string());
+    }
     lines.push(print(statement));
     Some(lines)
 }
 
-/// Finds the first coalesce ending in a throw the statement always evaluates and, when its left side is free to
-/// read twice, puts that side in its place, recording the printed side and throw line.
-fn find_direct_coalesce<'a>(node: &mut Node<'a>, found: &mut Option<Option<(String, String)>>) {
+/// Finds the coalesces ending in a throw the statement always evaluates and puts the left side of each in its
+/// place, recording the printed side and throw line. It stops at the first whose left side is not free to read
+/// twice.
+fn find_direct_coalesces<'a>(node: &mut Node<'a>, found: &mut Vec<(String, String)>, stopped: &mut bool) {
     each_slot(node, &mut |child| {
-        if found.is_some() {
+        if *stopped {
             return;
         }
         if let Node::ExprBinaryCoalesce(coalesce) = child
             && let Some(throw @ Node::ExprThrow(_)) = &coalesce.right
         {
             if !is_free(coalesce.left.as_ref()) {
-                *found = Some(None);
+                *stopped = true;
                 return;
             }
             let throw = throw_line(throw);
             if let Some(left) = coalesce.left.take() {
                 *child = left;
             }
-            *found = Some(Some((print(child), throw)));
+            found.push((print(child), throw));
             return;
         }
         if may_not_run(child) {
             return;
         }
-        find_direct_coalesce(child, found);
+        find_direct_coalesces(child, found, stopped);
     });
 }
 
@@ -647,10 +659,34 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_coalesce_on_a_call_evaluated_twice_and_a_throw_behind_and() {
+    fn assigns_a_coalesce_call_once_before_checking_it() {
         check(
-            "<?php\nfunction run($enum, $value, $ready)\n{\n    $first = $enum::tryFrom($value) ?? throw new RuntimeException();\n    $second = $ready && ($value ?? throw new RuntimeException());\n}",
-            "<?php\nfunction run($enum, $value, $ready)\n{\n    $first = $enum::tryFrom($value) ?? throw new RuntimeException();\n    $second = $ready && ($value ?? throw new RuntimeException());\n}",
+            "<?php\nfunction run($enum, $value)\n{\n    $id = $enum::tryFrom($value) ?? throw new RuntimeException();\n}",
+            "<?php\nfunction run($enum, $value)\n{\n    $id = $enum::tryFrom($value);\n    if ($id === null) {\n        throw new RuntimeException();\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn guards_every_coalesce_of_an_array() {
+        check(
+            "<?php\nfunction run($a, $b, $c)\n{\n    $items = [$a ?? throw new LogicException(), $c ?? 'default', $b ?? throw new RuntimeException()];\n}",
+            "<?php\nfunction run($a, $b, $c)\n{\n    if ($a === null) {\n        throw new LogicException();\n    }\n    if ($b === null) {\n        throw new RuntimeException();\n    }\n    $items = [$a, $c ?? 'default', $b];\n}",
+        );
+    }
+
+    #[test]
+    fn stops_guarding_an_array_at_a_call_evaluated_twice() {
+        check(
+            "<?php\nfunction run($a, $b)\n{\n    $items = [$a ?? throw new LogicException(), create() ?? throw new LogicException(), $b ?? throw new RuntimeException()];\n}",
+            "<?php\nfunction run($a, $b)\n{\n    if ($a === null) {\n        throw new LogicException();\n    }\n    $items = [$a, create() ?? throw new LogicException(), $b ?? throw new RuntimeException()];\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_call_coalesce_assigned_to_a_property_and_a_throw_behind_and() {
+        check(
+            "<?php\nfunction run($enum, $value, $ready)\n{\n    $this->first = $enum::tryFrom($value) ?? throw new RuntimeException();\n    $second = $ready && ($value ?? throw new RuntimeException());\n}",
+            "<?php\nfunction run($enum, $value, $ready)\n{\n    $this->first = $enum::tryFrom($value) ?? throw new RuntimeException();\n    $second = $ready && ($value ?? throw new RuntimeException());\n}",
         );
     }
 }
