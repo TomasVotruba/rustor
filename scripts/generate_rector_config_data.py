@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Writes what rustor needs of Rector to read a rector.php: rector-levels.txt and rector-package-constraints.txt.
+"""Writes what rustor needs of Rector to read a rector.php: rector-levels.txt, rector-package-constraints.txt and
+the sets that configure rules, in rector-sets/.
 
 Usage: scripts/generate_rector_config_data.py <rector-src> [<rector-phpunit> <rector-symfony> ...]
 """
 
 import os
 import re
+import shutil
 import sys
 
 from compare_sets import level_rules, set_rules
 
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
+
+# the sets whose configured rules rustor reads: rustor set, repository, set file
+CONFIGURING_SETS = [("doctrine-composer-based", "rector-doctrine", "config/sets/composer-based.php")]
 
 LEVELS = {
     "type-declaration": "TypeDeclarationLevel",
@@ -57,6 +62,10 @@ def main():
         "Rules that run only with the package version installed: <Rector class> <package> <constraint>",
         sorted(constraints(sys.argv[1:])),
     )
+    for set_name, repository_name, file in CONFIGURING_SETS:
+        for repository in sys.argv[1:]:
+            if os.path.basename(os.path.normpath(repository)) == repository_name:
+                shutil.copyfile(os.path.join(repository, file), os.path.join(SCRIPTS, "rector-sets", f"{set_name}.php"))
 
 
 if __name__ == "__main__":
