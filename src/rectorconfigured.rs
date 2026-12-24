@@ -357,7 +357,7 @@ struct Configuration {
 
 /// The configurations of the calls of the rector.php file. The configurations of one rule are merged as by
 /// `array_merge()` in `RectorConfig::ruleWithConfiguration()`. AnnotationToAttributeRector leaves out the skipped
-/// attribute classes.
+/// attribute and annotation classes.
 fn read(file: &Path, calls: &[ConfiguredCall], skipped_attributes: &[String]) -> Vec<Configuration> {
     let mut configurations: Vec<Configuration> = Vec::new();
     for call in calls {
@@ -408,11 +408,12 @@ fn read(file: &Path, calls: &[ConfiguredCall], skipped_attributes: &[String]) ->
         && let Ok(entries) = &mut configuration.entries
     {
         entries.retain(|(_, entry)| {
-            let attribute_class = entry
-                .get("attributeClass")
-                .and_then(Json::as_str)
-                .or_else(|| entry.get("tag").and_then(Json::as_str));
-            !attribute_class.is_some_and(|class| skipped_attributes.iter().any(|skipped| skipped == class))
+            !["attributeClass", "tag"].iter().any(|property| {
+                entry.get(*property).and_then(Json::as_str).is_some_and(|class| {
+                    let class = class.trim_start_matches('\\');
+                    skipped_attributes.iter().any(|skipped| skipped == class)
+                })
+            })
         });
     }
     configurations
@@ -860,6 +861,28 @@ return static function (RectorConfig $rectorConfig): void {
                 ("ListRector".to_string(), Ok(json!(["a", "b"]))),
                 ("MapRector".to_string(), Ok(json!({"a": "z", "c": "d"}))),
             ]
+        );
+    }
+
+    #[test]
+    fn leaves_out_annotations_of_the_skipped_attributes() {
+        let project = Project::configured(
+            "skip-attributes",
+            r"->withConfiguredRule(\Rector\Php80\Rector\Class_\AnnotationToAttributeRector::class, [
+                new \Rector\Php80\ValueObject\AnnotationToAttribute('OldName1', 'NewName1'),
+                new \Rector\Php80\ValueObject\AnnotationToAttribute('OldName2', 'NewName2'),
+                new \Rector\Php80\ValueObject\AnnotationToAttribute('\Foo'),
+            ])
+            ->withSkip(attributes: ['\OldName1', 'Foo'])",
+        );
+        assert_eq!(
+            project.entries(),
+            vec![(
+                ANNOTATION_TO_ATTRIBUTE_RECTOR.to_string(),
+                Ok(
+                    json!([{"@class": r"Rector\Php80\ValueObject\AnnotationToAttribute", "tag": "OldName2", "attributeClass": "NewName2"}])
+                )
+            )]
         );
     }
 
