@@ -6,18 +6,23 @@
 //!
 //! As in Rector, the switch compares loosely where match compared strictly, and
 //! an unmatched value falls through instead of throwing UnhandledMatchError.
-//! Unlike Rector it leaves a match carrying comments.
+//! A comment in front of an arm, or closing the line before it, goes above the
+//! arm's first `case`. Unlike Rector, which would lose it, it leaves a match with
+//! a comment anywhere else: on the match itself, inside an arm, between the
+//! conditions of an arm or after the last arm. It also leaves a match with a
+//! comment of several lines in front of an arm.
 
 use std::collections::HashSet;
 
-use php_parser::ast::{Arena, ExprArrowFunction, ExprMatch, Node, Vec};
+use php_parser::ast::{Arena, ExprArrowFunction, ExprMatch, MatchArm, Node, Vec};
+use php_parser::token::{Token, TokenId};
 use php_parser::visitor::walk_mut::for_each_child_mut;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::downgrade::{line_indentation, node_id, use_variables, uses_variable, variable};
 use rustor_base::rule::internal::nodewalk::{
-    comment_text, indentation, leading_token, rewrite_statements, set_leading_trivia,
+    comment_text, indentation, leading_token, rewrite_statements, set_leading_trivia, token_comments,
 };
 use rustor_base::rule::internal::snippet::{parse_expression, parse_statements, print};
 use rustor_base::rule::internal::tokens;
@@ -133,7 +138,7 @@ fn is_first_class_callable_statement(statement: &Node<'_>) -> bool {
 
 /// The walk state of [`inline`]: whether a match or an arrow function was
 /// rewritten, and the first match met otherwise, with whether it carries
-/// comments.
+/// comments the switch has no place for.
 struct Inline {
     changed: bool,
     found: Option<(usize, bool)>,
@@ -176,7 +181,7 @@ fn visit_slot<'a>(
     let child_indent = line_indentation(child).unwrap_or_else(|| line_indent.to_string());
     match child {
         Node::ExprMatch(_) => {
-            let has_comments = !comment_text(child).is_empty();
+            let has_comments = loses_comment(child);
             if parent_is_argument_or_item
                 && !has_comments
                 && let Some(closure) = invoked_closure(arena, child, &child_indent)
@@ -242,7 +247,7 @@ fn closure_from_arrow<'a>(arena: &'a Arena, arrow: &ExprArrowFunction<'a>, inden
         return None;
     };
     let has_attributes = arrow.attr_groups.as_ref().is_some_and(|groups| !groups.is_empty());
-    if !comment_text(match_node).is_empty() || arrow.ampersand_tkn.is_some() || has_attributes {
+    if loses_comment(match_node) || arrow.ampersand_tkn.is_some() || has_attributes {
         return None;
     }
     let unit = indent_unit(indent);
@@ -375,7 +380,7 @@ fn dim_fetch_match<'a>(
         let Some(match_node @ Node::ExprMatch(matched)) = inner.dim.as_ref() else {
             return None;
         };
-        if match_name_taken || !comment_text(match_node).is_empty() {
+        if match_name_taken || loses_comment(match_node) {
             return None;
         }
         switch_source(matched, indent, ArmMode::Assign, "$match")?
@@ -412,16 +417,28 @@ fn switch_source_with(
 ) -> Option<String> {
     let unit = indent_unit(indent);
     let subject = matched.expr.as_ref().map(print).unwrap_or_default();
+    let comments = arm_comments(matched)?;
     let mut source = format!("\n{indent}switch ({subject}) {{");
-    for arm in matched.arms.iter().flatten() {
+    for (arm, comments) in matched.arms.iter().flatten().zip(&comments) {
         let Node::MatchArm(arm) = arm else {
             return None;
         };
+        for comment in comments {
+            source.push_str(&format!("\n{indent}{unit}{comment}"));
+        }
         if arm.default_tkn.is_some() {
             source.push_str(&format!("\n{indent}{unit}default:"));
         }
         for condition in arm.exprs.iter().flatten() {
-            source.push_str(&format!("\n{indent}{unit}case {}:", print(unwrap_brackets(condition))));
+            let printed = print(unwrap_brackets(condition));
+            // the comments in front of the arm are already above the case
+            let printed = match comments.is_empty() {
+                true => printed.as_str(),
+                false => printed
+                    .strip_prefix(leading_trivia(arm).trim_start())
+                    .unwrap_or(&printed),
+            };
+            source.push_str(&format!("\n{indent}{unit}case {printed}:"));
         }
         let statements = match arm.return_expr.as_ref() {
             Some(throw @ Node::ExprThrow(_)) => format!("{};", print(throw)),
@@ -433,6 +450,68 @@ fn switch_source_with(
     }
     source.push_str(&format!("\n{indent}}}"));
     Some(source)
+}
+
+/// Whether the match carries a comment the switch has no place for: one
+/// that is not in front of an arm, or one of several lines.
+fn loses_comment(node: &Node<'_>) -> bool {
+    let Node::ExprMatch(matched) = node else {
+        return !comment_text(node).is_empty();
+    };
+    let mut in_front_of_arms = String::new();
+    for arm in matched.arms.iter().flatten() {
+        if let Node::MatchArm(arm) = arm {
+            in_front_of_arms.push_str(&token_comments(arm_leading_token(arm)));
+        }
+    }
+    arm_comments(matched).is_none() || comment_text(node) != in_front_of_arms
+}
+
+/// The comments in front of each arm, which go above the arm's first case as
+/// in Rector. None when one of them takes several lines.
+fn arm_comments(matched: &ExprMatch<'_>) -> Option<std::vec::Vec<std::vec::Vec<String>>> {
+    let mut comments = std::vec::Vec::new();
+    for arm in matched.arms.iter().flatten() {
+        let Node::MatchArm(arm) = arm else {
+            return None;
+        };
+        let mut lines = std::vec::Vec::new();
+        for trivia in arm_leading_token(arm)
+            .and_then(|token| token.free_floating)
+            .unwrap_or_default()
+        {
+            if trivia.id != TokenId::T_COMMENT && trivia.id != TokenId::T_DOC_COMMENT {
+                continue;
+            }
+            // a line comment may hold its line break
+            let comment = String::from_utf8_lossy(trivia.bytes()).trim_end().to_string();
+            if comment.contains('\n') {
+                return None;
+            }
+            lines.push(comment);
+        }
+        comments.push(lines);
+    }
+    Some(comments)
+}
+
+fn arm_leading_token<'t, 'a>(arm: &'t MatchArm<'a>) -> Option<&'t Token<'a>> {
+    match arm.default_tkn {
+        Some(token) => Some(token),
+        None => arm.exprs.as_ref()?.first().and_then(leading_token),
+    }
+}
+
+/// The whitespace and comments in front of an arm, as printed.
+fn leading_trivia(arm: &MatchArm<'_>) -> String {
+    let mut bytes = std::vec::Vec::new();
+    for trivia in arm_leading_token(arm)
+        .and_then(|token| token.free_floating)
+        .unwrap_or_default()
+    {
+        bytes.extend_from_slice(trivia.bytes());
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 fn unwrap_brackets<'t, 'a>(mut node: &'t Node<'a>) -> &'t Node<'a> {
@@ -681,5 +760,109 @@ function call($value, $first, $second)
     })->run(...);
 }",
         );
+    }
+
+    #[test]
+    fn puts_the_comments_in_front_of_an_arm_above_its_first_case() {
+        check(
+            "<?php
+function run($statusCode)
+{
+    $message = match ($statusCode) {
+        // success
+        200, 300 => null, // closes the line
+        /* client error */
+        400 => 'not found',
+        // fallback
+        default => 'unknown status code',
+    };
+    output(match ($statusCode) {
+        // success
+        200 => null,
+        default => 'unknown',
+    });
+    $mapped = fn ($default) => match (true) {
+        // text
+        is_string($default) => 'text',
+        default => $default,
+    };
+}",
+            "<?php
+function run($statusCode)
+{
+    switch ($statusCode) {
+        // success
+        case 200:
+        case 300:
+            $message = null;
+            break;
+        // closes the line
+        /* client error */
+        case 400:
+            $message = 'not found';
+            break;
+        // fallback
+        default:
+            $message = 'unknown status code';
+            break;
+    }
+    output((function () use ($statusCode) {
+        switch ($statusCode) {
+            // success
+            case 200:
+                return null;
+            default:
+                return 'unknown';
+        }
+    })());
+    $mapped = function ($default) {
+        switch (true) {
+            // text
+            case is_string($default):
+                return 'text';
+            default:
+                return $default;
+        }
+    };
+}",
+        );
+    }
+
+    #[test]
+    fn leaves_a_match_with_a_comment_the_switch_has_no_place_for() {
+        let source = "<?php
+function run($statusCode)
+{
+    $onMatch = /* status */ match ($statusCode) {
+        200 => null,
+        default => 'unknown',
+    };
+    $inArm = match ($statusCode) {
+        200 => // success
+            null,
+        default => 'unknown',
+    };
+    $betweenConditions = match ($statusCode) {
+        200, /* redirect */ 300 => null,
+        default => 'unknown',
+    };
+    $afterLastArm = match ($statusCode) {
+        200 => null,
+        default => 'unknown', // fallback
+    };
+    $severalLines = match ($statusCode) {
+        /*
+         * success
+         */
+        200 => null,
+        default => 'unknown',
+    };
+    return (string) match ($statusCode) {
+        200 => 'ok',
+        default => 'unknown',
+        // nothing else
+    };
+}";
+        check(source, source);
     }
 }
