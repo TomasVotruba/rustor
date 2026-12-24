@@ -29,8 +29,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope;
 use rustor_base::rule::internal::enumcollector::EnumCollector;
 use rustor_base::rule::internal::fnmatch::fnmatch;
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::{identifier, text};
+use rustor_base::rule::internal::nodeutil::{identifier, node_id, text};
 use rustor_base::rule::internal::nodewalk::{inspect, replace};
 use rustor_base::rule::internal::tokens::{self, Trivia};
 

@@ -303,13 +303,7 @@ fn switch_statement<'a>(
             if is_match(&typed.expr) {
                 switch_source(expr_match(typed.expr.as_ref())?, indent, ArmMode::Return, "")
             } else {
-                let (template, matched) = nested_template(arena, typed.expr.as_mut()?, match_id)?;
-                let Node::ExprMatch(matched) = &matched else {
-                    return None;
-                };
-                switch_source_with(matched, indent, &|body| {
-                    format!("return {};", template.replace(ARM_MARKER, body))
-                })
+                nested_switch_source(arena, typed.expr.as_mut()?, match_id, indent, "return ", "")
             }
         }
         Node::StmtEcho(typed) => match typed.exprs.as_deref() {
@@ -327,13 +321,7 @@ fn switch_statement<'a>(
                 let target = assign.var.as_ref().map(print).unwrap_or_default();
                 switch_source(expr_match(assign.expr.as_ref())?, indent, ArmMode::Assign, &target)
             } else {
-                let (template, matched) = nested_template(arena, typed.expr.as_mut()?, match_id)?;
-                let Node::ExprMatch(matched) = &matched else {
-                    return None;
-                };
-                switch_source_with(matched, indent, &|body| {
-                    format!("{};\nbreak;", template.replace(ARM_MARKER, body))
-                })
+                nested_switch_source(arena, typed.expr.as_mut()?, match_id, indent, "", "\nbreak;")
             }
         }
         _ => None,
@@ -457,10 +445,26 @@ fn unwrap_brackets<'t, 'a>(mut node: &'t Node<'a>) -> &'t Node<'a> {
     node
 }
 
-/// Prints an expression with the match somewhere inside, [`ARM_MARKER`] in the
-/// match's place for each arm's value to take, as Rector replaces the match in
-/// a copy of the expression per arm. The match is taken out and handed back, a
-/// placeholder left in its place, as the statement is replaced anyway.
+/// The switch whose cases each run the expression around a nested match with their arm's value in its place.
+fn nested_switch_source<'a>(
+    arena: &'a Arena,
+    expression: &mut Node<'a>,
+    match_id: usize,
+    indent: &str,
+    before: &str,
+    after: &str,
+) -> Option<String> {
+    let (template, matched) = nested_template(arena, expression, match_id)?;
+    let Node::ExprMatch(matched) = &matched else {
+        return None;
+    };
+    switch_source_with(matched, indent, &|body| {
+        format!("{before}{};{after}", template.replace(ARM_MARKER, body))
+    })
+}
+
+/// Prints an expression with the match somewhere inside, [`ARM_MARKER`] in its place for each arm's value to
+/// take. The match is taken out and handed back, as the statement is replaced anyway.
 fn nested_template<'a>(arena: &'a Arena, expression: &mut Node<'a>, match_id: usize) -> Option<(String, Node<'a>)> {
     let mut matched = None;
     take_match(arena, expression, match_id, &mut matched);

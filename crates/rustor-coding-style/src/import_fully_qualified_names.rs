@@ -17,7 +17,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::printer::Printer;
 use serde_json::Value;
 
-use crate::remove_unused_imports::RemoveUnusedImports;
+use crate::remove_unused_imports::{RemoveUnusedImports, is_comment};
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::commentwalk::{self, Edit};
@@ -256,7 +256,7 @@ impl ImportFullyQualifiedNames {
                 if let Some(alias) = aliased.get(&address) {
                     return Some(new_name_as(arena, child, Some(alias)));
                 }
-                replaced.contains(&address).then(|| new_short_name(arena, child))
+                replaced.contains(&address).then(|| new_name_as(arena, child, None))
             });
         }
         let doc_references = if self.skip_doc_block_names {
@@ -375,11 +375,7 @@ impl Collector {
         let Some(name) = single.r#use.as_ref().and_then(join_name) else {
             return;
         };
-        let fully_qualified = if prefix.is_empty() {
-            name
-        } else {
-            format!("{prefix}\\{name}")
-        };
+        let fully_qualified = prefixed(prefix, name);
         if let Some(Node::Identifier(alias)) = &single.alias {
             self.imported_names.insert(text(alias.value).to_lowercase());
             self.aliased_uses.push(fully_qualified.to_lowercase());
@@ -511,9 +507,7 @@ impl Collector {
             {
                 return;
             }
-            if let Some(existing) = existing
-                && !existing.eq_ignore_ascii_case(fully_qualified)
-            {
+            if existing.is_some() && !is_imported {
                 return;
             }
             importable.insert(short_name.to_string(), fully_qualified.to_string());
@@ -597,13 +591,7 @@ struct Symbols {
 impl Symbols {
     fn collect(root: &Node<'_>, namespace_name: &str, imported_names: &HashSet<String>) -> Self {
         let mut symbols = Symbols::default();
-        let in_namespace = |name: &str| {
-            if namespace_name.is_empty() {
-                name.to_string()
-            } else {
-                format!("{namespace_name}\\{name}")
-            }
-        };
+        let in_namespace = |name: &str| prefixed(namespace_name, name.to_string());
         nodewalk::inspect(root, &mut |node| {
             match node {
                 Node::StmtUseList(list) => {
@@ -659,11 +647,7 @@ impl Symbols {
         let Some(name) = single.r#use.as_ref().and_then(join_name) else {
             return;
         };
-        let fully_qualified = if prefix.is_empty() {
-            name
-        } else {
-            format!("{prefix}\\{name}")
-        };
+        let fully_qualified = prefixed(prefix, name);
         let bound = match &single.alias {
             Some(Node::Identifier(alias)) => text(alias.value).to_string(),
             _ => last_segment(&fully_qualified).to_string(),
@@ -875,11 +859,6 @@ fn address(node: &Node<'_>) -> Option<usize> {
     }
 }
 
-/// A plain name of the last segment, keeping the trivia ahead of the original.
-fn new_short_name<'a>(arena: &'a Arena, node: &Node<'a>) -> Node<'a> {
-    new_name_as(arena, node, None)
-}
-
 /// The name written as `alias`, else as its last segment, with the trivia of the original.
 fn new_name_as<'a>(arena: &'a Arena, node: &Node<'a>, alias: Option<&str>) -> Node<'a> {
     let (separator, parts) = match node {
@@ -1022,23 +1001,21 @@ fn insert_use_statements<'a>(
             .count();
 
     let old = std::mem::replace(statements, Vec::new_in(arena));
-    let mut merged = std::vec::Vec::new();
+    let mut existing = std::vec::Vec::new();
     let mut rest = std::vec::Vec::new();
     for (index, statement) in old.into_iter().enumerate() {
         if index < block_start {
             statements.push(statement);
         } else if index < block_end {
-            merged.push(statement);
+            existing.push(statement);
         } else {
             rest.push(statement);
         }
     }
-    let mut existing = std::mem::take(&mut merged);
-    merged.extend(
-        names
-            .iter()
-            .map(|(symbol, name)| new_use_statement(arena, name, *symbol)),
-    );
+    let mut merged: std::vec::Vec<Node<'a>> = names
+        .iter()
+        .map(|(symbol, name)| new_use_statement(arena, name, *symbol))
+        .collect();
     // the comments of the first import go to the first new one, as Rector's mirrorUseComments
     if let Some(comments) = existing.first_mut().and_then(|first| take_use_comments(arena, first))
         && let Some(slot) = merged.first_mut().and_then(use_token_mut)
@@ -1162,7 +1139,6 @@ fn take_use_comments<'a>(arena: &'a Arena, statement: &mut Node<'a>) -> Option<&
     let slot = use_token_mut(statement)?;
     let use_tkn = (*slot)?;
     let trivia = use_tkn.free_floating.unwrap_or_default();
-    let is_comment = |token: &Token<'_>| token.id == TokenId::T_COMMENT || token.id == TokenId::T_DOC_COMMENT;
     let first = trivia.iter().position(is_comment)?;
     let last = trivia.iter().rposition(is_comment)?;
     *slot = Some(tokens::with_trivia(arena, use_tkn, Some(&trivia[..first])));
@@ -1414,6 +1390,15 @@ fn join_parts(parts: &[Node<'_>]) -> Option<String> {
         })
         .collect::<Option<std::vec::Vec<&str>>>()?;
     Some(segments.join("\\"))
+}
+
+/// The name under a prefix, alone when the prefix is empty.
+fn prefixed(prefix: &str, name: String) -> String {
+    if prefix.is_empty() {
+        name
+    } else {
+        format!("{prefix}\\{name}")
+    }
 }
 
 fn last_segment(fully_qualified: &str) -> &str {

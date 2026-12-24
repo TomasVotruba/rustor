@@ -15,8 +15,7 @@ use php_parser::token::TokenId;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::text;
+use rustor_base::rule::internal::nodeutil::{node_id, text};
 use rustor_base::rule::internal::{nodewalk, sideeffect, tokens};
 
 /// Turns a single-case switch into an if.

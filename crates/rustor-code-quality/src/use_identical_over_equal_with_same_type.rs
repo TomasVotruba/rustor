@@ -26,8 +26,7 @@ use rustor_base::classsignature::ConstantLookup;
 use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::flow::{Atom, Type, TypeMap};
 use rustor_base::rule::internal::nativetype::{Kind, Resolver};
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::{identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{identifier_name, node_id, text};
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 use rustor_base::rule::internal::{funccall, methodreturn, nativefunction, nodewalk, tokens};
 

@@ -19,8 +19,7 @@ use rustor_base::rule::internal::methodreturn::{expression_type, type_text};
 use rustor_base::rule::internal::narrowreturn::{Body, functions, methods_with_return_docblock};
 use rustor_base::rule::internal::nativeclass;
 use rustor_base::rule::internal::nativetype::{self, Kind};
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant};
+use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, node_id};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::tokens::{self, Trivia};
 

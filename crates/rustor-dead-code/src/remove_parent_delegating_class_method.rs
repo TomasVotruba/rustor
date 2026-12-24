@@ -15,8 +15,7 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 use rustor_base::classsignature::{self, Collector, Method};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::memberaccess::{self, Kind};
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, node_id, text};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect_mut, remove_statements};
 
 /// Removes methods that only delegate to their parent.

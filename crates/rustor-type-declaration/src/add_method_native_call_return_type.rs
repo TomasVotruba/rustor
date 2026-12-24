@@ -9,10 +9,8 @@
 //! A public or protected method is held back when a subclass overrides it or
 //! its hierarchy cannot be proven.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-
-use std::collections::HashSet;
 
 use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtReturn, StmtTrait};
 use php_parser::version::Version;
@@ -209,6 +207,7 @@ fn get_class_types(root: &Node<'_>, flow: &TypeMap) -> HashMap<usize, &'static s
     types
 }
 
+/// The type of `get_class($argument)` in the method, none when the argument may be null or a non-object.
 fn get_class_type(
     argument: &Node<'_>,
     method: &StmtClassMethod<'_>,
@@ -368,7 +367,6 @@ fn add_member<'t>(members: &mut Vec<&'t str>, member: &'t str) {
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
     use rustor_base::testing::{assert_rule, assert_rule_as, with_root};
 

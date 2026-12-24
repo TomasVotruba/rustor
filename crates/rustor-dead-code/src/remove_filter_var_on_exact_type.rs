@@ -10,8 +10,7 @@ use php_parser::ast::{Node, StmtClass};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::{self, adopt_leading_trivia, single_name_part};
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::text;
+use rustor_base::rule::internal::nodeutil::{node_id, text};
 use rustor_base::rule::internal::nodewalk::{inspect, replace};
 
 /// Removes filter_var() calls that cannot change their value.

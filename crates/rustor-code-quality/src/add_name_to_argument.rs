@@ -21,8 +21,7 @@ use rustor_base::classsignature::{Collector, LiteralKind, Method};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::{is_constant, single_name_part};
 use rustor_base::rule::internal::localcallee::is_this;
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, node_id, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, inspect_mut, leading_token, set_leading_trivia, token_comments,
 };

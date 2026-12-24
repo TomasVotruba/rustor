@@ -26,8 +26,7 @@ use rustor_base::rule::internal::methodreturn::{
     self, add_types, always_returns, collect_returns, contains_yield, file_registry, type_identifier, type_text,
     write_count_in,
 };
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, node_id, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 
 const RESPONSE_CLASS: &str = "Symfony\\Component\\HttpFoundation\\Response";

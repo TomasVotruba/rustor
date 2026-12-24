@@ -20,8 +20,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope;
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
-use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::nodeutil::node_id;
+use rustor_base::rule::internal::nodeutil::{identifier_name, node_id};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, expression_statements, inspect, leading_token, remove_statements, rewrite_statements,
     set_leading_trivia, token_text,

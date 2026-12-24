@@ -10,8 +10,7 @@ use php_parser::ast::{Arena, IntoNode, Node, StmtExpression, StmtReturn, Vec};
 use php_parser::token::TokenId;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::nodeutil::node_id;
+use rustor_base::rule::internal::nodeutil::{identifier_name, node_id};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, set_leading_trivia};
 use rustor_base::rule::internal::sideeffect;
 use rustor_base::rule::internal::tokens::{self, Trivia};

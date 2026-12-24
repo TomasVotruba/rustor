@@ -383,7 +383,7 @@ fn is_unwrappable(if_node: &StmtIf<'_>) -> bool {
 
 /// Whether the assigned value is natively always an instance of the checked class.
 fn is_assign_of_checked_class(types: &Types<'_>, instance_of: &ExprInstanceOf<'_>) -> bool {
-    let (Some(Node::ExprAssign(assign)), Some(checked)) =
+    let (Some(assign_node @ Node::ExprAssign(assign)), Some(checked)) =
         (assign_of(instance_of), class_name(instance_of.class.as_ref()))
     else {
         return false;
@@ -391,10 +391,7 @@ fn is_assign_of_checked_class(types: &Types<'_>, instance_of: &ExprInstanceOf<'_
     let Some(value) = assign.expr.as_ref() else {
         return false;
     };
-    let Some(known) = assign_of(instance_of)
-        .and_then(|node| types.get(node))
-        .or_else(|| types.get(value))
-    else {
+    let Some(known) = types.get(assign_node).or_else(|| types.get(value)) else {
         return false;
     };
     match known.atoms() {
@@ -459,6 +456,11 @@ fn move_assigns<'a>(
         branches.insert(address(if_node), Branch::Body);
         true
     });
+    move_and_assigns(arena, root, assigns);
+}
+
+/// Puts the assign of each dead `&&` check in front of its `if`, which keeps the rest of the condition.
+fn move_and_assigns<'a>(arena: &'a Arena, root: &mut Node<'a>, assigns: &HashMap<usize, AssignCheck>) {
     rewrite_statements(root, &mut |statements| {
         let mut index = 0;
         while index < statements.len() {
@@ -968,6 +970,7 @@ class SomeClass
             "<?php\nfunction run(Node|Other $var)\n{\n    goto end;\n    if ($var instanceof Node) {\n        return 1;\n    }\n    end:\n    if ($var instanceof Other) {\n        return 2;\n    }\n}",
         );
     }
+
     #[test]
     fn keeps_only_the_assign_of_a_check_on_an_assign_that_always_holds() {
         check(

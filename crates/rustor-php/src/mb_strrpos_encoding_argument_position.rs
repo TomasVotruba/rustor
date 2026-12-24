@@ -12,8 +12,7 @@ use php_parser::version::Version;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::nativetype::{self, Kind};
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::text;
+use rustor_base::rule::internal::nodeutil::{node_id, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token};
 use rustor_base::rule::internal::tokens::{self, Trivia};
 

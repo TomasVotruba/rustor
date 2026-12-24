@@ -15,8 +15,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::{self, has_modifier, identifier_name, name_text};
+use rustor_base::rule::internal::nodeutil::{self, has_modifier, identifier_name, name_text, node_id};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, remove_statements};
 use rustor_base::rule::internal::tokens::{self, Trivia};
 

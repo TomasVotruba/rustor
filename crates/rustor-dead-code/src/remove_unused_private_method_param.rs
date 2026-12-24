@@ -303,17 +303,16 @@ fn is_trailing(indexes: &[usize], count: usize) -> bool {
         .all(|(offset, &index)| count + offset >= sorted.len() && index == count + offset - sorted.len())
 }
 
-/// The `$other->name()` calls whose receiver is natively typed as the class
-/// itself, so they reach its private method, and in a final class those whose
-/// receiver the `@param` tag types as unrelated classes, as Rector reads it.
+/// The `$other->name()` calls whose receiver is natively typed as the class itself, so they reach its private
+/// method, and those of a final class whose receiver the `@param` tag types as unrelated classes, as Rector reads it.
 fn receiver_calls(class_node: &Node<'_>, imports: &Imports, name: &str) -> (HashSet<usize>, HashSet<usize>) {
-    let mut calls = HashSet::new();
+    let mut own = HashSet::new();
     let mut foreign = HashSet::new();
     let Node::StmtClass(class) = class_node else {
-        return (calls, foreign);
+        return (own, foreign);
     };
     let Some(class_name) = attributes_resolved_name(&class.attributes) else {
-        return (calls, foreign);
+        return (own, foreign);
     };
     let class_name = class_name.strip_prefix('\\').unwrap_or(class_name);
     let is_final = classscope::has_final_modifier(class);
@@ -339,7 +338,7 @@ fn receiver_calls(class_node: &Node<'_>, imports: &Imports, name: &str) -> (Hash
             && let [only] = &types[..]
             && only.strip_prefix('\\').unwrap_or(only).eq_ignore_ascii_case(class_name)
         {
-            calls.insert(node_id(node));
+            own.insert(node_id(node));
         } else if is_final
             && let Some(classes) = types::doc_param_classes(receiver, scope, imports)
             && classes.iter().all(|doc_class| {
@@ -351,7 +350,7 @@ fn receiver_calls(class_node: &Node<'_>, imports: &Imports, name: &str) -> (Hash
             foreign.insert(node_id(node));
         }
     });
-    (calls, foreign)
+    (own, foreign)
 }
 
 /// Whether a string literal may name the method, as a plain `'name'` callable

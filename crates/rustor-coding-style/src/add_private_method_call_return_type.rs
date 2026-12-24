@@ -40,8 +40,7 @@ use rustor_base::rule::internal::methodreturn::{
     type_identifier, type_text,
 };
 use rustor_base::rule::internal::nativefunction;
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::{has_modifier, has_return_annotation, identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier, has_return_annotation, identifier_name, node_id, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::samefile::find_method;
 

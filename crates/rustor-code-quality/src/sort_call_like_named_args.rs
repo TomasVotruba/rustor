@@ -10,8 +10,7 @@ use php_parser::ast::{Arena, ExprStaticCall, Node, StmtClass, StmtClassMethod, V
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, node_id, text};
 use rustor_base::rule::internal::samefile::{self, Declarations};
 use rustor_base::rule::internal::{nodewalk, sideeffect};
 

@@ -12,8 +12,7 @@ use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::{identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{identifier_name, node_id, text};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, remove_statements, rewrite_statements};
 use rustor_base::rule::internal::sideeffect;
 use rustor_base::rule::internal::variablescope::{count_variable, has_hidden_access};

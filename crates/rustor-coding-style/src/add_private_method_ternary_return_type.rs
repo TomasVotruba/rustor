@@ -31,8 +31,7 @@ use rustor_base::rule::internal::methodreturn::{
     public_protected_gate_excusing, type_identifier, type_text, write_count_in,
 };
 use rustor_base::rule::internal::nativefunction;
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, is_boolean_constant, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, is_boolean_constant, node_id, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::returnscope::variable_name;
 

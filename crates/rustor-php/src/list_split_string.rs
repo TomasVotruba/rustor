@@ -10,8 +10,7 @@ use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::nodeutil::node_id;
+use rustor_base::rule::internal::nodeutil::{identifier_name, node_id};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, rewrite_statements, set_leading_trivia};
 
 /// Rewrites `list($first) = 'abc'` to `list($first) = str_split('abc')`.

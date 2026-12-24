@@ -294,20 +294,22 @@ fn is_used(single: &StmtUse<'_>, is_constant: bool, names: &[String], namespace:
         return true;
     }
     let last = compared.rsplit_once('\\').map_or("", |(_, last)| last);
+    let compared_prefix = format!("{compared}\\");
+    let last_prefix = format!("{last}\\");
     let prefix = if last.is_empty() {
-        format!("{compared}\\")
+        &compared_prefix
     } else {
-        format!("{last}\\")
+        &last_prefix
     };
     for name in names {
         if name.starts_with('\\') {
             continue;
         }
-        if is_sub_namespace(name, &compared, &prefix) {
+        if is_sub_namespace(name, &compared, prefix) {
             return true;
         }
-        if !name.starts_with(&format!("{last}\\")) {
-            if name.starts_with(&format!("{compared}\\")) {
+        if !name.starts_with(&last_prefix) {
+            if name.starts_with(&compared_prefix) {
                 return true;
             }
             continue;
@@ -411,7 +413,7 @@ fn kept_part<'a>(trivia: &'a [Token<'a>]) -> &'a [Token<'a>] {
         .map_or(&[], |index| &trivia[..=index])
 }
 
-fn is_comment(token: &Token<'_>) -> bool {
+pub(crate) fn is_comment(token: &Token<'_>) -> bool {
     token.id == TokenId::T_COMMENT || token.id == TokenId::T_DOC_COMMENT
 }
 

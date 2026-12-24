@@ -22,6 +22,9 @@ use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 
+const CONST_AND_STRICT_RECTOR: &str = "BoolReturnTypeFromBooleanConstAndStrictReturnsRector";
+const STRICT_RECTOR: &str = "BoolReturnTypeFromBooleanStrictReturnsRector";
+
 /// Types methods returning native bool calls.
 #[derive(Default)]
 pub struct AddMethodNativeBoolCallReturnType {
@@ -104,12 +107,8 @@ impl Rule for AddMethodNativeBoolCallReturnType {
     }
 }
 
-const CONST_AND_STRICT_RECTOR: &str = "BoolReturnTypeFromBooleanConstAndStrictReturnsRector";
-const STRICT_RECTOR: &str = "BoolReturnTypeFromBooleanStrictReturnsRector";
-
 impl AddMethodNativeBoolCallReturnType {
-    /// Whether every return of a function yields bool, at least one not as a
-    /// literal, and it never falls off the end, as for a method.
+    /// Whether the function never falls off the end and its returns are typed, as for a method.
     fn is_bool_function(&self, function: &StmtFunction<'_>) -> bool {
         let Some(statements) = function.stmts.as_deref() else {
             return false;
@@ -121,8 +120,7 @@ impl AddMethodNativeBoolCallReturnType {
         self.are_typed_returns(&returns)
     }
 
-    /// Requires every return to be bool and at least one not to be a literal;
-    /// literal-only methods are left to add-private-method-bool-return-type.
+    /// Whether the returns are bool, with or without a literal as the picked Rector rule asks.
     fn are_typed_returns(&self, returns: &[&StmtReturn<'_>]) -> bool {
         are_bool_returns(returns)
             && self.literal_return.is_none_or(|literal_return| {
@@ -177,6 +175,8 @@ fn is_bool_type(type_text: &str) -> bool {
     type_text.eq_ignore_ascii_case("bool") || type_text.eq_ignore_ascii_case("boolean")
 }
 
+/// Requires every return to be bool and at least one not to be a literal;
+/// literal-only methods are left to add-private-method-bool-return-type.
 fn are_bool_returns(returns: &[&StmtReturn<'_>]) -> bool {
     let is_bool = |return_node: &&StmtReturn<'_>| return_node.expr.as_ref().and_then(classify_bool_return).is_some();
     !returns.is_empty() && returns.iter().all(is_bool) && !returns.iter().all(|return_node| is_literal(return_node))
@@ -819,7 +819,6 @@ const BOOL_FUNCTIONS: &[&str] = &[
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
     use rustor_base::testing::{assert_rule, assert_rule_as};
 

@@ -20,8 +20,7 @@ use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::doctrineannotation::{self, Argument, Item, Kind, Renderer, Replacement, Tag};
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::{name_part, text};
+use rustor_base::rule::internal::nodeutil::{name_part, node_id, text};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, leading_token};
 
 const ANNOTATION_TO_ATTRIBUTE_CLASS: &str = "Rector\\Php80\\ValueObject\\AnnotationToAttribute";

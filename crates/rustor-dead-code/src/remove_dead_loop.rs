@@ -15,8 +15,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arrayvariable;
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::{identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{identifier_name, node_id, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, inspect_mut, leading_token, set_leading_trivia, token_text,
 };

@@ -9,8 +9,7 @@ use php_parser::token::TokenId;
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::{identifier, text};
+use rustor_base::rule::internal::nodeutil::{identifier, node_id, text};
 use rustor_base::rule::internal::{funccall, methodreturn, nodewalk, tokens};
 
 /// Turns `__sleep()` into `__serialize()`.

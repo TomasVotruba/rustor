@@ -13,8 +13,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{self, doc_comment, method_leading_token};
 use rustor_base::rule::internal::docclass::{self, Imports};
-use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::nodeutil::node_id;
+use rustor_base::rule::internal::nodeutil::{identifier_name, node_id};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, remove_statements};
 
 const ABSTRACT_RECTOR: &str = "Rector\\Rector\\AbstractRector";

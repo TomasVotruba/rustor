@@ -10,8 +10,7 @@ use std::collections::HashSet;
 use php_parser::ast::{Arena, Node, StmtIf, Vec};
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::nodeutil::node_id;
+use rustor_base::rule::internal::nodeutil::{identifier_name, node_id};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, inspect_mut, remove_statements, rewrite_statements,
 };

@@ -414,20 +414,14 @@ fn build<'a>(
     }
     let spread = spread.map(source);
     // a lone `$this->callback(fn ($item) => $item === 5)` asserts the first parameter directly, as in Rector
-    let direct = match consecutive_arguments.as_slice() {
-        [argument] => argument
-            .expr
-            .as_ref()
-            .and_then(|value| callback_assert(value, "$parameters[0]"))
-            .filter(|assert| assert.starts_with("$this->assertSame(")),
+    let lone_value = match consecutive_arguments.as_slice() {
+        [argument] => argument.expr.as_ref(),
         _ => None,
     };
-    if let (Some(_), Some(value)) = (
-        &direct,
-        consecutive_arguments
-            .first()
-            .and_then(|argument| argument.expr.as_ref()),
-    ) {
+    let direct = lone_value
+        .and_then(|value| callback_assert(value, "$parameters[0]"))
+        .filter(|assert| assert.starts_with("$this->assertSame("));
+    if let (Some(_), Some(value)) = (&direct, lone_value) {
         used.collect(value);
     }
     for argument in consecutive_arguments.iter().filter(|_| direct.is_none()) {
@@ -465,13 +459,16 @@ fn build<'a>(
         let will_arguments = call_positional_arguments(will)?;
         let first_argument = || will_arguments.first().and_then(|argument| argument.expr.as_ref());
         match will_name.as_str() {
-            "willreturn" => {
+            "willreturn" | "willreturnreference" => {
                 if will_arguments.len() != 1 {
                     return None;
                 }
                 let value = first_argument()?;
                 final_statement = format!("return {};", source(value));
                 used.collect(value);
+                if will_name == "willreturnreference" {
+                    reference = Some(variable_name(value).map(str::to_string));
+                }
             }
             "willreturnonconsecutivecalls" => {
                 if spread.is_some() || will_arguments.len() != sets.len() {
@@ -500,15 +497,6 @@ fn build<'a>(
                     return None;
                 }
                 final_statement = format!("return $parameters[{}];", source(value));
-            }
-            "willreturnreference" => {
-                if will_arguments.len() != 1 {
-                    return None;
-                }
-                let value = first_argument()?;
-                final_statement = format!("return {};", source(value));
-                used.collect(value);
-                reference = Some(variable_name(value).map(str::to_string));
             }
             "willthrowexception" => {
                 if will_arguments.len() != 1 {

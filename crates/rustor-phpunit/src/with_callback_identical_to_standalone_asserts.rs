@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use php_parser::ast::{
-    Arena, Argument, ExprArrowFunction, ExprClassConstFetch, ExprClosure, ExprClosureUse, ExprConstFetch,
+    Arena, Argument, ExprArrowFunction, ExprClassConstFetch, ExprClosure, ExprClosureUse, ExprConstFetch, ExprIsset,
     ExprMethodCall, ExprStaticCall, ExprVariable, IntoNode, Node, StmtExpression, StmtReturn, Vec,
 };
 use php_parser::token::{Token, TokenId};
@@ -301,7 +301,7 @@ fn plan(expr: &Node<'_>) -> Option<std::vec::Vec<&'static str>> {
 }
 
 /// The array dim fetches an isset() checks, none when it checks anything else.
-fn isset_dim_fetches<'t, 'a>(isset: &'t php_parser::ast::ExprIsset<'a>) -> Option<std::vec::Vec<&'t Node<'a>>> {
+fn isset_dim_fetches<'t, 'a>(isset: &'t ExprIsset<'a>) -> Option<std::vec::Vec<&'t Node<'a>>> {
     isset
         .vars
         .iter()
@@ -389,7 +389,7 @@ fn create_asserts<'a>(arena: &'a Arena, expr: Node<'a>, is_static: bool, indent:
 /// `assertArrayHasKey()` and `assertNotNull()` for each key an isset() checks, as isset() is false for a null value.
 fn isset_asserts<'a>(
     arena: &'a Arena,
-    isset: &mut php_parser::ast::ExprIsset<'a>,
+    isset: &mut ExprIsset<'a>,
 ) -> std::vec::Vec<(&'static str, std::vec::Vec<Node<'a>>)> {
     let mut asserts = std::vec::Vec::new();
     for var in isset.vars.take().into_iter().flatten() {
@@ -662,7 +662,7 @@ fn indent_unit(indent: &str) -> &'static str {
     if indent.starts_with('\t') { "\t" } else { "    " }
 }
 
-fn with_trivia<'a>(arena: &'a Arena, id: TokenId, value: &str, trivia: Trivia<'a>) -> &'a php_parser::token::Token<'a> {
+fn with_trivia<'a>(arena: &'a Arena, id: TokenId, value: &str, trivia: Trivia<'a>) -> &'a Token<'a> {
     tokens::with_trivia(arena, tokens::token(arena, id, value), trivia)
 }
 

@@ -97,7 +97,7 @@ fn negated<'a>(node: Node<'a>) -> Option<Node<'a>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustor_base::testing::{assert_rule, with_root};
+    use rustor_base::testing::{assert_rule, registry};
 
     #[test]
     fn applies_to_test_case_of_project_base_class() {
@@ -105,10 +105,7 @@ mod tests {
         let source = "<?php\nfinal class SomeTest extends Base_Test {\n    public function test() {\n        $this->assertTrue(!$value);\n    }\n}\n";
         let expected = "<?php\nfinal class SomeTest extends Base_Test {\n    public function test() {\n        $this->assertFalse($value);\n    }\n}\n";
         assert_rule(&AssertNotOperator::default(), source, source);
-        let mut registry = Registry::new();
-        with_root(base, |_, root| registry.collect(root));
-        with_root(source, |_, root| registry.collect(root));
-        let rule = AssertNotOperator::default().with_class_registry(Arc::new(registry));
+        let rule = AssertNotOperator::default().with_class_registry(Arc::new(registry(&[base, source])));
         assert_rule(&rule, source, expected);
     }
 

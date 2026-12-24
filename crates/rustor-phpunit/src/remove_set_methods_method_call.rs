@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use php_parser::ast::Node;
+use php_parser::ast::{Argument, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classresolver::Registry;
@@ -104,17 +104,10 @@ fn change_of(node: &Node<'_>, calls: &CallSet, signatures: Option<&Collector>) -
 }
 
 /// The listed methods the mocked class declares by its `@method` tags, in the order listed.
-fn magic_method_names(
-    builder: &Node<'_>,
-    arguments: &[&php_parser::ast::Argument<'_>],
-    signatures: Option<&Collector>,
-) -> Vec<String> {
+fn magic_method_names(builder: &Node<'_>, arguments: &[&Argument<'_>], signatures: Option<&Collector>) -> Vec<String> {
     let Some(tags) = mocked_class(builder).and_then(|class| signatures?.method_tags(&class)) else {
         return Vec::new();
     };
-    if tags.is_empty() {
-        return Vec::new();
-    }
     let Some(Some(Node::ExprArray(methods))) = arguments.first().map(|argument| &argument.expr) else {
         return Vec::new();
     };

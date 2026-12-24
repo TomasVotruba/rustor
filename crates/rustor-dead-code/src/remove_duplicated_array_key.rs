@@ -14,8 +14,7 @@ use php_parser::ast::{Arena, ExprArray, ExprArrayItem, Node, Vec};
 use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::text;
+use rustor_base::rule::internal::nodeutil::{node_id, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, inspect_mut, leading_token, set_leading_trivia, token_text,
 };

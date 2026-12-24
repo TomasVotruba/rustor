@@ -10,8 +10,7 @@ use php_parser::token::TokenId;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::{identifier, text};
+use rustor_base::rule::internal::nodeutil::{identifier, node_id, text};
 use rustor_base::rule::internal::nodewalk::{self, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::{arraycallable, funccall, tokens};

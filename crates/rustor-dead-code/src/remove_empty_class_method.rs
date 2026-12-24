@@ -14,8 +14,7 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, node_id, text};
 use rustor_base::rule::internal::{blankline, nativeclass, nodewalk, tokens};
 
 /// Records project-wide the lowercased name of every method call, so an empty

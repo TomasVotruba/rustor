@@ -10,8 +10,7 @@ use serde_json::Value;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name};
+use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name, node_id};
 use rustor_base::rule::internal::nodewalk;
 use rustor_base::rule::internal::scope;
 

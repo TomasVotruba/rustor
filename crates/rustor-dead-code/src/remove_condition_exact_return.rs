@@ -11,8 +11,7 @@ use php_parser::ast::{Node, Vec};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::text;
+use rustor_base::rule::internal::nodeutil::{node_id, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, leading_token, rewrite_statements, set_leading_trivia, token_comments, token_text,
 };

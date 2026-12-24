@@ -21,8 +21,7 @@ use rustor_base::rule::internal::docblock::{self, method_leading_token, method_l
 use rustor_base::rule::internal::docclass::is_class_name;
 use rustor_base::rule::internal::methodreturn::{add_type, file_registry};
 use rustor_base::rule::internal::narrowreturn::methods_with_return_docblock;
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::{has_return_docblock, text};
+use rustor_base::rule::internal::nodeutil::{has_return_docblock, node_id, text};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
 
 /// Narrows class return types to the created class.

@@ -232,7 +232,6 @@ fn checker(class: &StmtClass<'_>) -> Option<(usize, usize, Option<usize>)> {
     }
     let constructor = method_index(class, "__construct")?;
     let method = method_at(class, constructor)?;
-    let old_variable = format!("${OLD_PROPERTY}");
     let mut found = None;
     for (index, parameter) in method.params.iter().flatten().enumerate() {
         let Node::Parameter(parameter) = parameter else {

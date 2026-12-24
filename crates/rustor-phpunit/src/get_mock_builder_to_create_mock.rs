@@ -1,7 +1,7 @@
 //! Turns `$this->getMockBuilder(Foo::class)->disableOriginalConstructor()->getMock()`
 //! into `$this->createMock(Foo::class)` in a PHPUnit test case. Only the builder
-//! methods createMock() applies anyway may sit between the two calls, and the class must exist, as createMock()
-//! fails on an unknown one.
+//! methods createMock() applies anyway may sit between the two calls, and the
+//! class must exist, as createMock() fails on an unknown one.
 
 use std::sync::Arc;
 

@@ -11,8 +11,7 @@ use php_parser::ast::{ExprBinaryBooleanAnd, ExprBinaryBooleanOr, ExprBinaryIdent
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::{self, is_constant, single_name_part};
 use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
-use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::nodeutil::text;
+use rustor_base::rule::internal::nodeutil::{node_id, text};
 use rustor_base::rule::internal::nodewalk::{inspect, replace};
 
 /// Removes type checks the native type already answers.

@@ -10,8 +10,7 @@ use php_parser::ast::{Arena, Node, Vec as ArenaVec};
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::attributeconstructor;
-use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::nodeutil::node_id;
+use rustor_base::rule::internal::nodeutil::{identifier_name, node_id};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, leading_token, set_leading_trivia};
 
 /// Sorts named attribute arguments into constructor parameter order.

@@ -87,11 +87,10 @@ impl Rule for AddPrivateMethodConstantReturnType {
                 return None;
             }
             let (constant_types, class_fqn) = class_constants.get(&std::ptr::from_ref(body))?;
-            let inherited = signatures.map(|signatures| (signatures, class_fqn.as_deref()));
             let mut type_name: Option<String> = None;
             for return_node in returns {
                 let expr = return_node.expr.as_ref();
-                let resolved = constant_fetch_type(expr, constant_types, inherited, &types)
+                let resolved = constant_fetch_type(expr, constant_types, signatures, class_fqn.as_deref(), &types)
                     .or_else(|| global_constant_fetch_type(expr, &global_constant_types))?;
                 if type_name.as_ref().is_some_and(|type_name| *type_name != resolved) {
                     return None;
@@ -127,10 +126,12 @@ impl Rule for AddPrivateMethodConstantReturnType {
 /// constant whose type cannot be told maps to "".
 type ConstantTypes = HashMap<String, String>;
 
-/// The own constants and the name of the class around each method body, keyed by the body's address, and the type
-/// of each constant the file declares with `const`, keyed by its fully qualified name. A trait has no class name.
+/// The own constants and the name of the class around each method body, keyed by the body's address. A trait has
+/// no class name.
 type BodyConstants<'a> = HashMap<*const Node<'a>, (ConstantTypes, Option<String>)>;
 
+/// The constants of each method body, and the type of each constant the file declares with `const`, keyed by its
+/// fully qualified name.
 fn collect_constants<'a>(root: &Node<'a>) -> (BodyConstants<'a>, HashMap<String, String>) {
     let mut class_constants = HashMap::new();
     let mut global_constant_types = HashMap::new();
@@ -198,7 +199,8 @@ fn own_constant_types(statements: &[Node<'_>]) -> ConstantTypes {
 fn constant_fetch_type(
     expr: Option<&Node<'_>>,
     constant_types: &ConstantTypes,
-    inherited: Option<(&Collector, Option<&str>)>,
+    signatures: Option<&Collector>,
+    class_fqn: Option<&str>,
     types: &TypeMap,
 ) -> Option<String> {
     let Some(Node::ExprClassConstFetch(fetch)) = expr else {
@@ -213,10 +215,6 @@ fn constant_fetch_type(
             _ => None,
         };
     }
-    let (signatures, class_fqn) = match inherited {
-        Some((signatures, class_fqn)) => (Some(signatures), class_fqn),
-        None => (None, None),
-    };
     let class_fqn = if is_self(fetch.class.as_ref()) {
         if let Some(type_name) = constant_types.get(name) {
             return Some(type_name.clone()).filter(|type_name| !type_name.is_empty());

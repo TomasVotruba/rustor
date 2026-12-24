@@ -9,8 +9,7 @@ use php_parser::ast::{Arena, Node, StmtForeach};
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::nodeutil::node_id;
+use rustor_base::rule::internal::nodeutil::{identifier_name, node_id};
 use rustor_base::rule::internal::nodewalk::{comment_text, leading_token, replace, set_leading_trivia, token_comments};
 use rustor_base::rule::internal::phpunit::{TestClasses, call_of, call_positional_arguments, rename_call};
 

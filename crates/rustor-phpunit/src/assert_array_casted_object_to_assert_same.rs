@@ -12,8 +12,7 @@ use php_parser::token::TokenId;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::identifier;
-use rustor_base::rule::internal::nodeutil::node_id;
+use rustor_base::rule::internal::nodeutil::{identifier, node_id};
 use rustor_base::rule::internal::nodewalk::{
     clone, comment_text, expression_statements, leading_token, rewrite_statements, token_comments,
 };

@@ -91,7 +91,7 @@ impl Rule for SpecificAssertInternalType {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::testing::{assert_rule, registry};
 
     #[test]
     fn replaces_with_type_specific_assertions() {
@@ -182,11 +182,8 @@ class SomeTest extends Base_Test
         $this->assertInternalType('string', $value);
     }
 }"#;
-        let mut registry = Registry::new();
-        rustor_base::testing::with_root(base, |_, root| registry.collect(root));
-        rustor_base::testing::with_root(source, |_, root| registry.collect(root));
         assert_rule(
-            &SpecificAssertInternalType::default().with_class_registry(Arc::new(registry)),
+            &SpecificAssertInternalType::default().with_class_registry(Arc::new(registry(&[base, source]))),
             source,
             r#"<?php
 class SomeTest extends Base_Test
