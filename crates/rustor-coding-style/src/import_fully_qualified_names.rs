@@ -8,7 +8,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use php_parser::ast::{Arena, IntoNode, Name, NameFullyQualified, NamePart, Node, StmtUse, StmtUseList, Vec};
+use php_parser::ast::{
+    Arena, Identifier, IntoNode, Name, NameFullyQualified, NamePart, Node, StmtUse, StmtUseList, Vec,
+};
 use php_parser::token::{Token, TokenId};
 use php_parser::visitor::leading::leading_token_mut;
 use php_parser::visitor::nsresolver::resolved_name;
@@ -178,8 +180,9 @@ impl ImportFullyQualifiedNames {
                     .is_some_and(|signatures| signatures.declares(fully_qualified))
         });
 
+        let symbols = Symbols::collect(root, &namespace_name, &collector.imported_names);
         let mut importable = collector.importable_short_names(&doc_references);
-        if importable.is_empty() {
+        if importable.is_empty() && symbols.references.is_empty() {
             return false;
         }
         drop_docblock_short_names(
@@ -189,9 +192,6 @@ impl ImportFullyQualifiedNames {
             &collector.existing_use_names,
             &namespace_name,
         );
-        if importable.is_empty() {
-            return false;
-        }
 
         // in the order the names are met, code first, as Rector adds its pending imports
         let mut names_to_add: std::vec::Vec<String> = std::vec::Vec::new();
@@ -210,7 +210,9 @@ impl ImportFullyQualifiedNames {
             }
         };
 
-        let mut replaced = HashSet::new();
+        let (mut replaced, mut symbol_uses) = symbols.import(&namespace_name);
+        // constants before functions, as Rector's UseAddingPostRector
+        symbol_uses.sort_by_key(|(symbol, _)| *symbol == Symbol::Function);
         for reference in &collector.references {
             if importable.get(&reference.short_name) != Some(&reference.fully_qualified) {
                 continue;
@@ -236,8 +238,11 @@ impl ImportFullyQualifiedNames {
             changed = true;
         }
 
-        changed |= !names_to_add.is_empty();
-        insert_use_statements(arena, root, block_start, &names_to_add);
+        let mut uses: std::vec::Vec<(Option<Symbol>, String)> =
+            names_to_add.into_iter().map(|name| (None, name)).collect();
+        uses.extend(symbol_uses.into_iter().map(|(symbol, name)| (Some(symbol), name)));
+        changed |= !uses.is_empty();
+        insert_use_statements(arena, root, block_start, &uses);
         changed
     }
 }
@@ -264,7 +269,21 @@ impl Collector {
         // function and constant names live apart from class names
         let mut other_names = HashSet::new();
         nodewalk::inspect(root, &mut |node| {
+            if symbol_of_use_list(node).is_some() {
+                return false;
+            }
             match node {
+                Node::StmtGroupUseList(group) => {
+                    let prefix = group.prefix.as_ref().and_then(join_name).unwrap_or_default();
+                    for single in group.uses.as_deref().unwrap_or_default() {
+                        if let Node::StmtUse(single) = single
+                            && single.r#type.is_none()
+                        {
+                            self.record_existing_use(single, &prefix);
+                        }
+                    }
+                    return false;
+                }
                 Node::ExprFunctionCall(call) => other_names.extend(call.function.as_ref().and_then(address)),
                 Node::ExprConstFetch(fetch) => other_names.extend(fetch.r#const.as_ref().and_then(address)),
                 Node::Name(name) => {
@@ -300,26 +319,30 @@ impl Collector {
                     self.consider_all(interface.extends.as_deref());
                 }
                 Node::StmtTrait(trait_node) => self.record_declared_name(trait_node.name.as_ref()),
-                Node::StmtUse(single) => self.record_existing_use(single),
+                Node::StmtUse(single) => self.record_existing_use(single, ""),
                 _ => {}
             }
             true
         });
     }
 
-    fn record_existing_use(&mut self, single: &StmtUse<'_>) {
+    /// Records an import, of a group use when prefix is not empty.
+    fn record_existing_use(&mut self, single: &StmtUse<'_>, prefix: &str) {
+        let Some(name) = single.r#use.as_ref().and_then(join_name) else {
+            return;
+        };
+        let fully_qualified = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}\\{name}")
+        };
         if let Some(Node::Identifier(alias)) = &single.alias {
             self.imported_names.insert(text(alias.value).to_lowercase());
-            if let Some(fully_qualified) = single.r#use.as_ref().and_then(join_name) {
-                self.aliased_uses.push(fully_qualified.to_lowercase());
-            }
+            self.aliased_uses.push(fully_qualified.to_lowercase());
         }
         if single.alias.is_some() {
             return;
         }
-        let Some(fully_qualified) = single.r#use.as_ref().and_then(join_name) else {
-            return;
-        };
         self.imported_names
             .insert(last_segment(&fully_qualified).to_lowercase());
         self.existing_use_names
@@ -455,6 +478,213 @@ impl Collector {
             }
         }
         importable
+    }
+}
+
+/// A function or a constant, imported with `use function` or `use const`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Symbol {
+    Function,
+    Constant,
+}
+
+impl Symbol {
+    /// The key a short name binds by: functions ignore case, constants do not.
+    fn key(self, short_name: &str) -> String {
+        match self {
+            Symbol::Function => short_name.to_lowercase(),
+            Symbol::Constant => short_name.to_string(),
+        }
+    }
+}
+
+/// The `function` or `const` of a use list importing one kind only.
+fn symbol_of_use_list(node: &Node<'_>) -> Option<Symbol> {
+    let r#type = match node {
+        Node::StmtUseList(list) => list.r#type.as_ref(),
+        Node::StmtGroupUseList(group) => group.r#type.as_ref(),
+        _ => None,
+    };
+    symbol_of(r#type)
+}
+
+fn symbol_of(r#type: Option<&Node<'_>>) -> Option<Symbol> {
+    let Some(Node::Identifier(identifier)) = r#type else {
+        return None;
+    };
+    let keyword = text(identifier.value);
+    if keyword.eq_ignore_ascii_case("function") {
+        Some(Symbol::Function)
+    } else if keyword.eq_ignore_ascii_case("const") {
+        Some(Symbol::Constant)
+    } else {
+        None
+    }
+}
+
+/// One fully qualified function or constant name in code, identified by address.
+struct SymbolReference {
+    symbol: Symbol,
+    fully_qualified: String,
+    short_name: String,
+    address: usize,
+}
+
+/// The fully qualified functions and constants of a file, and what the short names already stand for.
+#[derive(Default)]
+struct Symbols {
+    references: std::vec::Vec<SymbolReference>,
+    /// Per kind and key, the name an import or a declaration binds; None for a bare name of unknown binding.
+    claimed: HashMap<(Symbol, String), Option<String>>,
+}
+
+impl Symbols {
+    fn collect(root: &Node<'_>, namespace_name: &str, imported_names: &HashSet<String>) -> Self {
+        let mut symbols = Symbols::default();
+        let in_namespace = |name: &str| {
+            if namespace_name.is_empty() {
+                name.to_string()
+            } else {
+                format!("{namespace_name}\\{name}")
+            }
+        };
+        nodewalk::inspect(root, &mut |node| {
+            match node {
+                Node::StmtUseList(list) => {
+                    for single in list.uses.as_deref().unwrap_or_default() {
+                        symbols.record_use(symbol_of(list.r#type.as_ref()), single, "");
+                    }
+                    return false;
+                }
+                Node::StmtGroupUseList(group) => {
+                    let prefix = group.prefix.as_ref().and_then(join_name).unwrap_or_default();
+                    for single in group.uses.as_deref().unwrap_or_default() {
+                        let r#type = match single {
+                            Node::StmtUse(single) if single.r#type.is_some() => single.r#type.as_ref(),
+                            _ => group.r#type.as_ref(),
+                        };
+                        symbols.record_use(symbol_of(r#type), single, &prefix);
+                    }
+                    return false;
+                }
+                Node::StmtFunction(function) => {
+                    if let Some(Node::Identifier(name)) = &function.name {
+                        let name = text(name.value);
+                        symbols.claim(Symbol::Function, name, Some(in_namespace(name)));
+                    }
+                }
+                Node::StmtConstList(list) => {
+                    for constant in list.consts.as_deref().unwrap_or_default() {
+                        if let Node::StmtConstant(constant) = constant
+                            && let Some(Node::Identifier(name)) = &constant.name
+                        {
+                            let name = text(name.value);
+                            symbols.claim(Symbol::Constant, name, Some(in_namespace(name)));
+                        }
+                    }
+                }
+                Node::ExprFunctionCall(call) => {
+                    symbols.consider(Symbol::Function, call.function.as_ref(), imported_names)
+                }
+                Node::ExprConstFetch(fetch) => {
+                    symbols.consider(Symbol::Constant, fetch.r#const.as_ref(), imported_names)
+                }
+                _ => {}
+            }
+            true
+        });
+        symbols
+    }
+
+    fn record_use(&mut self, symbol: Option<Symbol>, single: &Node<'_>, prefix: &str) {
+        let (Some(symbol), Node::StmtUse(single)) = (symbol, single) else {
+            return;
+        };
+        let Some(name) = single.r#use.as_ref().and_then(join_name) else {
+            return;
+        };
+        let fully_qualified = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}\\{name}")
+        };
+        let bound = match &single.alias {
+            Some(Node::Identifier(alias)) => text(alias.value).to_string(),
+            _ => last_segment(&fully_qualified).to_string(),
+        };
+        self.claim(symbol, &bound, Some(fully_qualified));
+    }
+
+    fn claim(&mut self, symbol: Symbol, short_name: &str, fully_qualified: Option<String>) {
+        self.claimed
+            .entry((symbol, symbol.key(short_name)))
+            .or_insert(fully_qualified);
+    }
+
+    /// Records a fully qualified or qualified name, a bare one claims its short name.
+    fn consider(&mut self, symbol: Symbol, name: Option<&Node<'_>>, imported_names: &HashSet<String>) {
+        let Some(name) = name else {
+            return;
+        };
+        let fully_qualified = match name {
+            Node::NameFullyQualified(fully_qualified) => {
+                let parts = fully_qualified.parts.as_deref().unwrap_or_default();
+                if parts.len() < 2 {
+                    return;
+                }
+                join_parts(parts)
+            }
+            Node::Name(qualified) => {
+                let parts = qualified.parts.as_deref().unwrap_or_default();
+                if let [Node::NamePart(part)] = parts {
+                    self.claim(symbol, text(part.value), None);
+                    return;
+                }
+                // written under an imported namespace
+                if let Some(Node::NamePart(first)) = parts.first()
+                    && imported_names.contains(&text(first.value).to_lowercase())
+                {
+                    return;
+                }
+                resolved_name(name).map(|resolved| resolved.strip_prefix('\\').unwrap_or(resolved).to_string())
+            }
+            _ => return,
+        };
+        let (Some(fully_qualified), Some(address)) = (fully_qualified, address(name)) else {
+            return;
+        };
+        self.references.push(SymbolReference {
+            symbol,
+            short_name: last_segment(&fully_qualified).to_string(),
+            fully_qualified,
+            address,
+        });
+    }
+
+    /// The addresses of the names to shorten and the imports to add, the first name of a short name winning, as
+    /// Rector's pending imports.
+    fn import(&self, namespace_name: &str) -> (HashSet<usize>, std::vec::Vec<(Symbol, String)>) {
+        let mut claimed = self.claimed.clone();
+        let mut replaced = HashSet::new();
+        let mut uses = std::vec::Vec::new();
+        for reference in &self.references {
+            let key = (reference.symbol, reference.symbol.key(&reference.short_name));
+            let is_new = !claimed.contains_key(&key);
+            let bound = claimed
+                .entry(key)
+                .or_insert_with(|| Some(reference.fully_qualified.clone()));
+            if !bound
+                .as_deref()
+                .is_some_and(|bound| bound.eq_ignore_ascii_case(&reference.fully_qualified))
+            {
+                continue;
+            }
+            replaced.insert(reference.address);
+            if is_new && !is_in_namespace(&reference.fully_qualified, namespace_name) {
+                uses.push((reference.symbol, reference.fully_qualified.clone()));
+            }
+        }
+        (replaced, uses)
     }
 }
 
@@ -632,7 +862,7 @@ fn new_short_name<'a>(arena: &'a Arena, node: &Node<'a>) -> Node<'a> {
 }
 
 /// Builds `use Some\Value\Item;`, its leading whitespace set later.
-fn new_use_statement<'a>(arena: &'a Arena, fully_qualified: &str) -> Node<'a> {
+fn new_use_statement<'a>(arena: &'a Arena, fully_qualified: &str, symbol: Option<Symbol>) -> Node<'a> {
     let mut parts = Vec::new_in(arena);
     let mut separators = Vec::new_in(arena);
     let segments: std::vec::Vec<&str> = fully_qualified.split('\\').collect();
@@ -669,8 +899,22 @@ fn new_use_statement<'a>(arena: &'a Arena, fully_qualified: &str) -> Node<'a> {
         }
         .node(arena),
     );
+    let r#type = symbol.map(|symbol| {
+        let (id, keyword) = match symbol {
+            Symbol::Function => (TokenId::T_FUNCTION, "function"),
+            Symbol::Constant => (TokenId::T_CONST, "const"),
+        };
+        let token = tokens::with_trivia(arena, tokens::token(arena, id, keyword), tokens::whitespace(arena, " "));
+        Identifier {
+            identifier_tkn: Some(token),
+            value: token.value,
+            ..Default::default()
+        }
+        .node(arena)
+    });
     StmtUseList {
         use_tkn: Some(tokens::token(arena, TokenId::T_USE, "use")),
+        r#type,
         uses: Some(uses),
         semi_colon_tkn: Some(tokens::char_token(arena, b';')),
         ..Default::default()
@@ -681,7 +925,12 @@ fn new_use_statement<'a>(arena: &'a Arena, fully_qualified: &str) -> Node<'a> {
 /// Adds one `use` per name, in the given order, at the head of the `use` block, ahead of the
 /// imports already there. The block opens with a blank line; every later import
 /// sits on the next line.
-fn insert_use_statements<'a>(arena: &'a Arena, root: &mut Node<'a>, block_start: usize, names: &[String]) {
+fn insert_use_statements<'a>(
+    arena: &'a Arena,
+    root: &mut Node<'a>,
+    block_start: usize,
+    names: &[(Option<Symbol>, String)],
+) {
     if names.is_empty() {
         return;
     }
@@ -707,7 +956,7 @@ fn insert_use_statements<'a>(arena: &'a Arena, root: &mut Node<'a>, block_start:
     let block_end = block_start
         + statements[block_start.min(statements.len())..]
             .iter()
-            .take_while(|statement| matches!(statement, Node::StmtUseList(_)))
+            .take_while(|statement| matches!(statement, Node::StmtUseList(_) | Node::StmtGroupUseList(_)))
             .count();
 
     let old = std::mem::replace(statements, Vec::new_in(arena));
@@ -723,7 +972,11 @@ fn insert_use_statements<'a>(arena: &'a Arena, root: &mut Node<'a>, block_start:
         }
     }
     let existing = std::mem::take(&mut merged);
-    merged.extend(names.iter().map(|name| new_use_statement(arena, name)));
+    merged.extend(
+        names
+            .iter()
+            .map(|(symbol, name)| new_use_statement(arena, name, *symbol)),
+    );
     merged.extend(existing);
 
     for (index, use_list) in merged.iter_mut().enumerate() {
@@ -732,10 +985,12 @@ fn insert_use_statements<'a>(arena: &'a Arena, root: &mut Node<'a>, block_start:
             let ends_with_newline = open_tag.last().is_some_and(|tag| tag.bytes().ends_with(b"\n"));
             leading_whitespace = if ends_with_newline { "\n" } else { "\n\n" };
         }
-        let Node::StmtUseList(use_list) = use_list else {
-            continue;
+        let slot = match use_list {
+            Node::StmtUseList(use_list) => &mut use_list.use_tkn,
+            Node::StmtGroupUseList(group) => &mut group.use_tkn,
+            _ => continue,
         };
-        let Some(use_tkn) = use_list.use_tkn else {
+        let Some(use_tkn) = *slot else {
             continue;
         };
         let mut trivia: std::vec::Vec<Token<'a>> = use_tkn.free_floating.unwrap_or_default().to_vec();
@@ -747,7 +1002,7 @@ fn insert_use_statements<'a>(arena: &'a Arena, root: &mut Node<'a>, block_start:
         if index == 0 && !open_tag.is_empty() {
             trivia.splice(0..0, open_tag.iter().copied());
         }
-        use_list.use_tkn = Some(tokens::with_trivia(
+        *slot = Some(tokens::with_trivia(
             arena,
             use_tkn,
             Some(arena.alloc_slice_copy(&trivia)),
@@ -2044,6 +2299,44 @@ class Controller
             SHORT_CLASSES,
             "<?php\n\nnamespace App;\n\n/**\n * @throws \\Office\\Exception\n */\nfunction run() {\n    throw new \\Exception();\n}\n",
             "<?php\n\nnamespace App;\n\nuse Exception;\n\n/**\n * @throws \\Office\\Exception\n */\nfunction run() {\n    throw new Exception();\n}\n",
+        );
+    }
+
+    #[test]
+    fn imports_functions_and_constants_after_the_classes() {
+        check(
+            "<?php\n\nnamespace App;\n\nreturn \\Lib\\Text\\split(\\Lib\\SEPARATOR, new \\Lib\\Item(), \\Lib\\Text\\split(''));\n",
+            "<?php\n\nnamespace App;\n\nuse Lib\\Item;\nuse const Lib\\SEPARATOR;\nuse function Lib\\Text\\split;\n\nreturn split(SEPARATOR, new Item(), split(''));\n",
+        );
+    }
+
+    #[test]
+    fn shortens_a_function_of_the_namespace_without_import() {
+        check(
+            "<?php\n\nnamespace App;\n\nfunction run() {}\n\n\\App\\run();\n",
+            "<?php\n\nnamespace App;\n\nfunction run() {}\n\nrun();\n",
+        );
+    }
+
+    #[test]
+    fn skips_a_global_function_and_a_short_name_a_bare_call_or_another_import_takes() {
+        let source = "<?php\n\nnamespace App;\n\nuse function Other\\trim;\n\n\\strlen('');\n\\Lib\\count([]);\ncount([]);\n\\Lib\\trim('');\n";
+        check(source, source);
+    }
+
+    #[test]
+    fn imports_the_first_function_of_a_short_name_in_any_case() {
+        check(
+            "<?php\n\nnamespace App;\n\n\\urls\\Needprofile();\n\\stuff\\NeedProfile();\n",
+            "<?php\n\nnamespace App;\n\nuse function urls\\Needprofile;\n\nNeedprofile();\n\\stuff\\NeedProfile();\n",
+        );
+    }
+
+    #[test]
+    fn reuses_a_class_of_a_group_use() {
+        check(
+            "<?php\n\nnamespace App;\n\nuse Lib\\{Item};\n\nnew \\Lib\\Item();\n",
+            "<?php\n\nnamespace App;\n\nuse Lib\\{Item};\n\nnew Item();\n",
         );
     }
 }
