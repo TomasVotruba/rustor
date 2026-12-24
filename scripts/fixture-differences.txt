@@ -84,8 +84,6 @@ rector-src/rules-tests/Php74/Rector/Closure/ClosureToArrowFunctionRector/Fixture
 rector-src/rules-tests/Php74/Rector/Closure/ClosureToArrowFunctionRector/Fixture/referenced_inner_class.php.inc
 rector-src/rules-tests/Php83/Rector/ClassConst/AddTypeToConstRector/FixtureMarkedAsFinal/normal_class_as_final.php.inc
 rector-src/rules-tests/Renaming/Rector/Cast/RenameCastRector/Fixture/fixture.php.inc
-rector-src/rules-tests/Renaming/Rector/MethodCall/RenameMethodRector/Fixture/rename_method_and_method_call.php.inc
-rector-src/rules-tests/Renaming/Rector/Name/RenameClassRector/Fixture/skip_case_only_rename_already_correct.php.inc
 rector-src/rules-tests/Renaming/Rector/Name/RenameClassRector/Fixture/skip_rename_target_interface_class_const_fetch_not_found.php.inc
 rector-src/rules-tests/Renaming/Rector/Name/RenameClassRector/FixtureAutoImportNames/auto_import_conflict_name_all_fqcn_same_namespace.php.inc
 rector-src/rules-tests/Renaming/Rector/Name/RenameClassRector/FixtureAutoImportNames/do_not_rename_class_with_same_name_inside_different_namespace_class_not_exists.php.inc
