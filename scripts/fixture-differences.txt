@@ -115,6 +115,9 @@ rector-src/tests/Issues/PrintAnonymousClassSpaced/Fixture/skip_space_changed_par
 rector-src/tests/Issues/PrintStringNowDocUnderAttributeTarget/Fixture/fixture.php.inc
 rector-src/tests/Issues/ReturnEmptyNodes/Fixture/empty_if_stmts.php.inc
 rector-src/tests/Issues/ScopeNotAvailable/FixtureForeachValue/fixture.php.inc
+rector-src/tests/Issues/SkipImportPaths/Fixture/import_names.php.inc
+rector-src/tests/Issues/SkipImportPaths/Fixture/skip_import_names.php.inc
+rector-src/tests/Issues/SkipImportPaths/Fixture/skip_unused_import.php.inc
 rector-src/tests/Issues/SplitMultiAssignRemovePrivate/Fixture/multi_assign_extract.php.inc
 rector-src/tests/Issues/TernaryNarrowedScopeRefresh/Fixture/keep_args_of_narrowed_call_in_ternary.php.inc
 rector-src/tests/Issues/WithPhpSets/Fixture/fixture.php.inc
