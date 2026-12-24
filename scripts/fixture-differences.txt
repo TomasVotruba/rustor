@@ -1,5 +1,4 @@
 rector-doctrine/rules-tests/TypedCollections/Rector/ClassMethod/CollectionSetterParamNativeTypeRector/Fixture/keep_nullable_in_tests.php.inc
-rector-doctrine/tests/ComposerBased/Fixture/version_bound_criteria_sort_direction.php.inc
 rector-doctrine/tests/ComposerBased/Fixture/version_bound_migrations.php.inc
 rector-doctrine/tests/ComposerBased/Fixture/version_bound_odm_renames.php.inc
 rector-doctrine/tests/Set/TypedCollections/Fixture/param_type_position.php.inc
@@ -96,14 +95,10 @@ rector-src/tests/Issues/PrintAnonymousClassSpaced/Fixture/skip_space_changed_par
 rector-src/tests/Issues/PrintStringNowDocUnderAttributeTarget/Fixture/fixture.php.inc
 rector-src/tests/Issues/ReturnEmptyNodes/Fixture/empty_if_stmts.php.inc
 rector-src/tests/Issues/ScopeNotAvailable/FixtureForeachValue/fixture.php.inc
-rector-src/tests/Issues/SkipImportPaths/Fixture/import_names.php.inc
-rector-src/tests/Issues/SkipImportPaths/Fixture/skip_import_names.php.inc
-rector-src/tests/Issues/SkipImportPaths/Fixture/skip_unused_import.php.inc
 rector-src/tests/Issues/SplitMultiAssignRemovePrivate/Fixture/multi_assign_extract.php.inc
 rector-src/tests/Issues/TernaryNarrowedScopeRefresh/Fixture/keep_args_of_narrowed_call_in_ternary.php.inc
 rector-src/tests/Issues/WithPhpSets/Fixture/fixture.php.inc
 rector-src/tests/Testing/RectorRuleShouldNotBeApplied/Fixture/no_change.php.inc
-rector-symfony/rules-tests/Symfony30/Rector/MethodCall/StringFormTypeToClassRector/FixtureWithContainer/fixture.php.inc
 rector-symfony/tests/ComposerBased/Fixture/authorization_checker_is_granted.php.inc
 rector-symfony/tests/ComposerBased/Fixture/symfony70_attribute_renames.php.inc
 rector-symfony/tests/ComposerBased/Fixture/version_bound_renames.php.inc
