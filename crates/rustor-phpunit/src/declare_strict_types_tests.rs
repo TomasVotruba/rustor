@@ -23,6 +23,13 @@ pub struct DeclareStrictTypesTests {
 }
 
 impl DeclareStrictTypesTests {
+    pub const fn new(php_version: Option<Version>) -> Self {
+        Self {
+            php_version,
+            class_registry: None,
+        }
+    }
+
     /// Resolves the test case ancestry against project-wide data.
     pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
         self.class_registry = Some(class_registry);

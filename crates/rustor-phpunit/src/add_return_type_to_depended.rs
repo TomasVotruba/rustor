@@ -72,7 +72,7 @@ impl Rule for AddReturnTypeToDepended {
     }
 
     fn needles(&self) -> &'static [&'static str] {
-        &["testcase"]
+        &["test"]
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
