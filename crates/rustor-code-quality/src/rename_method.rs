@@ -193,13 +193,11 @@ impl RenameMethod {
                 continue;
             };
             let name = identifier_name(method.name.as_ref()).unwrap_or_default();
-            if let Some(rename) = self
-                .renames
-                .iter()
-                .find(|rename| name.eq_ignore_ascii_case(&rename.old_method))
-                && self.declaration_matches(resolver, scope, rename)
-                && !declares_method(statements, &rename.new_method)
-            {
+            if let Some(rename) = self.renames.iter().find(|rename| {
+                name.eq_ignore_ascii_case(&rename.old_method)
+                    && self.declaration_matches(resolver, scope, rename)
+                    && !declares_method(statements, &rename.new_method)
+            }) {
                 renamed.insert(
                     std::ptr::from_ref(&**identifier) as *const () as usize,
                     rename.new_method.clone(),
@@ -660,6 +658,18 @@ enum SomeEnumWithMethod: string { case FIRST = 'first'; public function oldEnumM
             r"<?php namespace Fixture; $class = new \Source\OldClassWithMethod(); $class->old();",
             r"<?php namespace Fixture; $class = new \Source\OldClassWithMethod(); $class->new();",
             CONFIGURATION,
+        );
+    }
+
+    #[test]
+    fn renames_a_method_by_the_rename_of_its_own_class() {
+        assert_case(
+            "<?php namespace Fixture; final class CustomType { public function notify(): int { return 5; } }",
+            "<?php namespace Fixture; final class CustomType { public function __invoke(): int { return 5; } }",
+            r#"[
+	{"@class": "Rector\\Renaming\\ValueObject\\MethodCallRename", "class": "Source\\AbstractType", "oldMethod": "notify", "newMethod": "__invoke"},
+	{"@class": "Rector\\Renaming\\ValueObject\\MethodCallRename", "class": "Fixture\\CustomType", "oldMethod": "notify", "newMethod": "__invoke"}
+]"#,
         );
     }
 

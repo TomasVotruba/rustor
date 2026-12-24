@@ -90,6 +90,13 @@ impl RenameClass {
         Ok(())
     }
 
+    /// The class a name is renamed to, none for a case-only rename the name already has.
+    fn new_class(&self, class_name: &str) -> Option<&String> {
+        self.new_by_old
+            .get(&class_name.to_lowercase())
+            .filter(|new_class| new_class.as_str() != class_name)
+    }
+
     /// Mirrors Rector's guards against a rename that would not compile.
     fn is_valid_change<'a>(
         &self,
@@ -201,7 +208,7 @@ impl Rule for RenameClass {
                     return false;
                 };
                 let lowered = resolved.to_lowercase();
-                let Some(new_class) = self.new_by_old.get(&lowered) else {
+                let Some(new_class) = self.new_class(resolved) else {
                     return false;
                 };
                 if !self.is_valid_change(node, parent, new_class, &final_classes) {
@@ -433,6 +440,29 @@ class NameInsensitive extends \Source\NewClassWithoutTypo
 }
 "#
         );
+    }
+
+    #[test]
+    fn skips_a_case_only_rename_the_name_already_has() {
+        let source = r#"<?php
+namespace Fixture;
+
+use Doctrine\DBAL\Platforms\SQLitePlatform;
+
+final class SkipCaseOnlyRenameAlreadyCorrect
+{
+    /**
+     * @param SQLitePlatform $platform
+     */
+    public function run($platform): bool
+    {
+        return $platform instanceof SQLitePlatform;
+    }
+}
+"#;
+        let configuration =
+            r#"{"Doctrine\\DBAL\\Platforms\\SqlitePlatform": "Doctrine\\DBAL\\Platforms\\SQLitePlatform"}"#;
+        assert_eq!(apply(configuration, source, ""), source);
     }
 
     #[test]

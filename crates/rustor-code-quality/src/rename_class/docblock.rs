@@ -86,7 +86,7 @@ impl RenameClass {
             let Some(resolved) = resolve(&type_text[start..end]) else {
                 continue;
             };
-            let Some(new_class) = self.new_by_old.get(&resolved.to_lowercase()) else {
+            let Some(new_class) = self.new_class(&resolved) else {
                 continue;
             };
             renamed_old.insert(resolved.to_lowercase());
@@ -133,7 +133,7 @@ impl RenameClass {
                         return None;
                     }
                     let target = resolve_target(target, imports)?;
-                    let new_class = self.new_by_old.get(&target.to_lowercase())?;
+                    let new_class = self.new_class(&target)?;
                     renamed_old.insert(target.to_lowercase());
                     Some(format!("{key}{assign}\"{new_class}\""))
                 })?;
@@ -157,7 +157,7 @@ impl RenameClass {
             if !inner.contains('\\') {
                 return None;
             }
-            let new_class = self.new_by_old.get(&inner.to_lowercase())?;
+            let new_class = self.new_class(inner)?;
             renamed_old.insert(inner.to_lowercase());
             Some(format!("\"{new_class}\""))
         })?;
