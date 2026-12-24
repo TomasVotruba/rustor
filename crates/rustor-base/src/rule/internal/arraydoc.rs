@@ -15,12 +15,22 @@ use super::nodeutil::{identifier_name, text};
 use super::nodewalk::{inspect, inspect_mut};
 use super::tokens;
 
-fn find_tag(comment: &str, tag_name: &str, variable: &str) -> (Option<usize>, TagLine, usize) {
-    let (mut index, mut found, mut count) = (None, TagLine::default(), 0);
-    for (line_index, line) in comment.split('\n').enumerate() {
-        let Some(tag) = docblock::parse_tag_line(line) else {
+fn find_tag(comment: &str, tag_name: &str, variable: &str) -> (Option<usize>, TagLine, usize, bool) {
+    let (mut index, mut found, mut count, mut multiline) = (None, TagLine::default(), 0, false);
+    let lines: Vec<&str> = comment.split('\n').collect();
+    for line_index in 0..lines.len() {
+        let Some(mut tag) = docblock::parse_tag_line(lines[line_index]) else {
             continue;
         };
+        let mut span = 1;
+        if bracket_depth(&tag.r#type) > 0 {
+            let joined;
+            (joined, span) = join_open_brackets(&lines, line_index);
+            let Some(joined_tag) = docblock::parse_tag_line(&joined) else {
+                continue;
+            };
+            tag = joined_tag;
+        }
         if tag.name != tag_name {
             continue;
         }
@@ -30,8 +40,34 @@ fn find_tag(comment: &str, tag_name: &str, variable: &str) -> (Option<usize>, Ta
         index = Some(line_index);
         found = tag;
         count += 1;
+        multiline = span > 1;
     }
-    (index, found, count)
+    (index, found, count, multiline)
+}
+
+/// The line with its continuation lines while brackets stay open, as in a multi-line `array{...}` shape,
+/// and how many lines it spans.
+fn join_open_brackets(lines: &[&str], start: usize) -> (String, usize) {
+    let mut joined = lines[start].to_string();
+    let mut depth = bracket_depth(&joined);
+    let mut end = start + 1;
+    while depth > 0 && end < lines.len() && !lines[end].trim().starts_with("*/") {
+        let text = lines[end].trim();
+        let text = text.strip_prefix('*').unwrap_or(text).trim();
+        depth += bracket_depth(text);
+        joined.push(' ');
+        joined.push_str(text);
+        end += 1;
+    }
+    (joined, end - start)
+}
+
+fn bracket_depth(text: &str) -> i32 {
+    text.chars().fold(0, |depth, character| match character {
+        '<' | '{' | '(' | '[' => depth + 1,
+        '>' | '}' | ')' | ']' => depth - 1,
+        _ => depth,
+    })
 }
 
 /// Writes the type into the matching tag of the carrier's docblock, replacing the type of the tag there
@@ -59,8 +95,8 @@ pub fn set_tag_type<'a>(
     let free_floating = carrier.free_floating.unwrap_or_default();
 
     let mut lines: Vec<String> = comment.split('\n').map(str::to_string).collect();
-    let (line_index, tag, count) = find_tag(comment, tag_name, variable);
-    if count > 1 {
+    let (line_index, tag, count, multiline) = find_tag(comment, tag_name, variable);
+    if count > 1 || multiline {
         return false;
     }
     if let Some(line_index) = line_index {
@@ -552,7 +588,7 @@ pub fn tag_type(carrier: Option<&Token<'_>>, tag_name: &str, variable: &str) -> 
     let Some((_, comment)) = docblock::doc_comment(Some(carrier)) else {
         return Some(String::new());
     };
-    let (_, tag, count) = find_tag(comment, tag_name, variable);
+    let (_, tag, count, _) = find_tag(comment, tag_name, variable);
     if count > 1 || (count == 1 && tag.r#type.is_empty()) {
         return None;
     }

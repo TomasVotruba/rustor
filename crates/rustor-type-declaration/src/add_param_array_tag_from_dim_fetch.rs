@@ -184,6 +184,13 @@ mod tests {
     }
 
     #[test]
+    fn skips_a_multi_line_array_shape_tag() {
+        let docblock = "/**\n     * @param  array{\n     *     key?:         string,\n     *     another_key?: int,\n     * }  $data\n     *\n     * @throws Exception\n     */\n    ";
+        let source = method("", docblock, "array $data", STRING_KEYS_BODY);
+        check(&source, &source);
+    }
+
+    #[test]
     fn skips_a_key_of_mixed_type() {
         let source = method("", "", "array $data, int|string $key", "$item = $data[$key];");
         check(&source, &source);
