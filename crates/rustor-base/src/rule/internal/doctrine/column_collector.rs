@@ -5,8 +5,9 @@ use std::collections::HashMap;
 use php_parser::ast::Node;
 use php_parser::visitor::nsresolver::resolved_name;
 
-use super::mapping::{COLUMN_CLASS, attribute, column_type, decoded, named_argument};
-use crate::rule::internal::docclass;
+use super::mapping::{COLUMN_CLASS, annotation_value, attribute, column_type, decoded, doc_annotation, named_argument};
+use super::type_node::is_identifier_type;
+use crate::rule::internal::docclass::{self, Imports};
 use crate::rule::internal::nodeutil::identifier_name;
 use crate::rule::internal::nodewalk::inspect;
 use crate::rule::internal::propertyinit::variable_name;
@@ -54,6 +55,7 @@ impl ColumnCollector {
                     Node::StmtPropertyList(list) => {
                         let Some(column_type) = column_type(statement, &imports)
                             .or_else(|| constant_column_type(list.attr_groups.as_deref()))
+                            .or_else(|| native_string_column_type(statement, &imports))
                         else {
                             continue;
                         };
@@ -113,6 +115,28 @@ fn constant_column_type(attr_groups: Option<&[Node<'_>]>) -> Option<String> {
     let constant_name = identifier_name(fetch.r#const.as_ref())?;
     let class_name = class_name.strip_prefix('\\').unwrap_or(class_name);
     Some(format!("{CONSTANT_TYPE_PREFIX}{class_name}::{constant_name}"))
+}
+
+/// The `string` type Doctrine infers for a Column that names no type on a
+/// native `string` property.
+fn native_string_column_type(list_node: &Node<'_>, imports: &Imports) -> Option<String> {
+    let Node::StmtPropertyList(list) = list_node else {
+        return None;
+    };
+    let column_attribute = attribute(list.attr_groups.as_deref(), &[COLUMN_CLASS]);
+    let annotation = doc_annotation(list_node, imports, &[COLUMN_CLASS]);
+    if column_attribute.is_none() && annotation.is_none() {
+        return None;
+    }
+    if named_argument(column_attribute, "type").is_some()
+        || annotation.is_some_and(|annotation| annotation_value(&annotation, "type").is_some())
+    {
+        return None;
+    }
+    list.r#type
+        .as_ref()
+        .is_some_and(|type_node| is_identifier_type(type_node, "string"))
+        .then(|| "string".to_string())
 }
 
 /// Records the class constants holding a string literal.

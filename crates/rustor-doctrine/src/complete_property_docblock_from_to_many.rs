@@ -5,8 +5,10 @@
 //! replacing a `Collection|Training[]` or `Training[]` @var.
 //!
 //! An `indexBy` mapping keys the collection by int or string, as the target
-//! class maps the field as an integer or string column. Unlike Rector it leaves
-//! a field of another or unknown column type, and a target class it cannot find.
+//! class maps the field as an integer column or as a string, ascii_string, guid
+//! or text one; a column of no type on a native `string` property is a string
+//! one. Unlike Rector it leaves a field of another or unknown column type, and
+//! a target class it cannot find.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -117,7 +119,7 @@ mod tests {
     use rustor_base::testing::{assert_rule, with_root};
 
     /// Stands in for the target entity, declared in another file.
-    const TRAINING: &str = "<?php\nnamespace App\\Entity;\nuse Doctrine\\ORM\\Mapping as ORM;\nclass Training\n{\n    #[ORM\\Column(type: 'integer')]\n    private int $id;\n    #[ORM\\Column(type: 'string')]\n    private string $name;\n}";
+    const TRAINING: &str = "<?php\nnamespace App\\Entity;\nuse Doctrine\\ORM\\Mapping as ORM;\nclass Training\n{\n    #[ORM\\Column(type: 'integer')]\n    private int $id;\n    #[ORM\\Column(type: 'string')]\n    private string $name;\n    /**\n     * @ORM\\Column(name=\"uuid\", type=\"guid\")\n     */\n    private string $uuid;\n    #[ORM\\Column]\n    private string $slug;\n    #[ORM\\Column]\n    private ?string $note;\n}";
 
     fn check(source: &str, expected: &str) {
         let mut columns = ColumnCollector::new();
@@ -299,6 +301,108 @@ class Trainer
      * @ORM\OneToMany(targetEntity=Training::class, indexBy="name")
      * @var \Doctrine\Common\Collections\Collection<string, \App\Entity\Training>
      */
+    private $trainings = [];
+}"#,
+        );
+    }
+
+    #[test]
+    fn keys_an_indexby_guid_column_by_string() {
+        check(
+            r#"<?php
+namespace App;
+use Doctrine\ORM\Mapping as ORM;
+use Doctrine\Common\Collections\Collection;
+use App\Entity\Training;
+#[ORM\Entity]
+class Trainer
+{
+    /**
+     * @var Training[]
+     */
+    #[ORM\OneToMany(targetEntity: Training::class, indexBy: 'uuid')]
+    private $trainings = [];
+}"#,
+            r#"<?php
+namespace App;
+use Doctrine\ORM\Mapping as ORM;
+use Doctrine\Common\Collections\Collection;
+use App\Entity\Training;
+#[ORM\Entity]
+class Trainer
+{
+    /**
+     * @var \Doctrine\Common\Collections\Collection<string, \App\Entity\Training>
+     */
+    #[ORM\OneToMany(targetEntity: Training::class, indexBy: 'uuid')]
+    private $trainings = [];
+}"#,
+        );
+    }
+
+    #[test]
+    fn keys_an_indexby_untyped_column_on_a_string_property_by_string() {
+        check(
+            r#"<?php
+namespace App;
+use Doctrine\ORM\Mapping as ORM;
+use Doctrine\Common\Collections\Collection;
+use App\Entity\Training;
+#[ORM\Entity]
+class Trainer
+{
+    /**
+     * @var Training[]
+     */
+    #[ORM\OneToMany(targetEntity: Training::class, indexBy: 'slug')]
+    private $trainings = [];
+}"#,
+            r#"<?php
+namespace App;
+use Doctrine\ORM\Mapping as ORM;
+use Doctrine\Common\Collections\Collection;
+use App\Entity\Training;
+#[ORM\Entity]
+class Trainer
+{
+    /**
+     * @var \Doctrine\Common\Collections\Collection<string, \App\Entity\Training>
+     */
+    #[ORM\OneToMany(targetEntity: Training::class, indexBy: 'slug')]
+    private $trainings = [];
+}"#,
+        );
+    }
+
+    #[test]
+    fn skips_an_indexby_untyped_column_on_a_nullable_string_property() {
+        check(
+            r#"<?php
+namespace App;
+use Doctrine\ORM\Mapping as ORM;
+use Doctrine\Common\Collections\Collection;
+use App\Entity\Training;
+#[ORM\Entity]
+class Trainer
+{
+    /**
+     * @var Training[]
+     */
+    #[ORM\OneToMany(targetEntity: Training::class, indexBy: 'note')]
+    private $trainings = [];
+}"#,
+            r#"<?php
+namespace App;
+use Doctrine\ORM\Mapping as ORM;
+use Doctrine\Common\Collections\Collection;
+use App\Entity\Training;
+#[ORM\Entity]
+class Trainer
+{
+    /**
+     * @var Training[]
+     */
+    #[ORM\OneToMany(targetEntity: Training::class, indexBy: 'note')]
     private $trainings = [];
 }"#,
         );
