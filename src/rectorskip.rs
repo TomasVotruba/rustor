@@ -324,6 +324,17 @@ return $config;
         );
     }
 
+    #[test]
+    fn reads_a_skipped_path_given_through_realpath() {
+        let source = br"<?php
+return \Rector\Config\RectorConfig::configure()
+    ->withSkip([realpath(__DIR__ . '/missing/..') . '/Git.php', realpath(__DIR__ . '/.') . '/Dumper.php']);
+";
+        let root = std::env::temp_dir().canonicalize().expect("temporary directory");
+        let skips = parse_skips(source, &root).expect("parses");
+        assert_eq!(skips.paths, [format!("{}/Dumper.php", root.display())]);
+    }
+
     /// laravel/framework skips a list of rules in the same paths.
     #[test]
     fn reads_skips_spread_from_array_fill_keys() {

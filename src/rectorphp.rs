@@ -1,6 +1,7 @@
 //! Reads a rector.php once, for the config calls, skips and configured rules. The config is not run: string
 //! literals, `__DIR__`, concatenation, `X::class`, constants, `PhpVersion::X - 1`, arrays, `new`,
-//! `array_fill_keys()` and variables holding them are evaluated, appends and a `foreach` over such a variable included.
+//! `array_fill_keys()`, `realpath()` and variables holding them are evaluated, appends and a `foreach` over such a
+//! variable included.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -674,6 +675,22 @@ impl Reader {
                     (Some(Value::Array(keys)), Some(value)) => {
                         Value::Array(keys.into_iter().map(|(_, key)| (Some(key), value.clone())).collect())
                     }
+                    _ => Value::Other,
+                }
+            }
+            Node::ExprFunctionCall(call)
+                if call
+                    .function
+                    .as_ref()
+                    .is_some_and(|function| name_text(function).eq_ignore_ascii_case("realpath")) =>
+            {
+                let path = match call.args.as_deref() {
+                    Some([Node::Argument(argument)]) => argument.expr.as_ref().map(|expr| self.evaluate(expr)),
+                    _ => None,
+                };
+                match path {
+                    Some(Value::String(path)) => fs::canonicalize(path)
+                        .map_or(Value::Other, |real| Value::String(real.to_string_lossy().into_owned())),
                     _ => Value::Other,
                 }
             }

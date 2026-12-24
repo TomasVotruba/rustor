@@ -7,6 +7,7 @@ use rustor_base::classsignature::Collector;
 use rustor_base::rector::Rule;
 
 pub mod add_dependency;
+pub mod add_fully_qualified_identifier_docblock;
 pub mod add_trait_by_reflection;
 pub mod change_last_index1;
 pub mod finalize_by_reflection;
@@ -16,6 +17,7 @@ pub mod remove_index1;
 pub mod some_attribute_target;
 
 use add_dependency::AddDependency;
+use add_fully_qualified_identifier_docblock::AddFullyQualifiedIdentifierDocblock;
 use add_trait_by_reflection::AddTraitByReflection;
 use change_last_index1::ChangeLastIndex1;
 use finalize_by_reflection::FinalizeByReflection;
@@ -25,7 +27,7 @@ use remove_index1::RemoveIndex1;
 use some_attribute_target::SomeAttributeTarget;
 
 /// The Rector test class of each rule.
-const RECTOR_CLASSES: [(&str, &str); 9] = [
+const RECTOR_CLASSES: [(&str, &str); 10] = [
     (
         r"Rector\Tests\Issues\ClassReflectionRefresh\Source\AddTraitByReflectionRector",
         "add-trait-by-reflection",
@@ -45,6 +47,10 @@ const RECTOR_CLASSES: [(&str, &str); 9] = [
     (
         r"Rector\Tests\Issues\ImportCopiedPartialName\Source\AddDependencyRector",
         "add-dependency",
+    ),
+    (
+        r"Rector\Tests\Issues\ImportFullyQualifiedIdentifierDocblock\Source\AddFullyQualifiedIdentifierDocblockRector",
+        "add-fully-qualified-identifier-docblock",
     ),
     (
         r"Rector\Tests\Issues\IndexedStmt\Source\ChangeLastIndex1Rector",
@@ -77,6 +83,7 @@ pub fn rule_name(rector_class: &str) -> Option<&'static str> {
 pub fn rule(name: &str, signatures: &dyn Fn() -> Arc<Collector>) -> Option<Box<dyn Rule>> {
     Some(match name {
         "add-dependency" => Box::new(AddDependency::with_collector(signatures())),
+        "add-fully-qualified-identifier-docblock" => Box::new(AddFullyQualifiedIdentifierDocblock),
         "add-trait-by-reflection" => Box::new(AddTraitByReflection::some_trait()),
         "add-other-trait-by-reflection" => Box::new(AddTraitByReflection::other_trait()),
         "finalize-by-reflection" => Box::new(FinalizeByReflection),

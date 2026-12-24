@@ -12,10 +12,6 @@ rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_arg_value.ph
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_attribute_value.php.inc
 rector-src/tests/Issues/ChangeSwitchTernary/Fixture/fixture.php.inc
 rector-src/tests/Issues/DeadInstanceFlip/Fixture/fixture.php.inc
-rector-src/tests/Issues/ImportFullyQualifiedIdentifierDocblock/Fixture/add_property_var.php.inc
-rector-src/tests/Issues/ImportFullyQualifiedIdentifierDocblock/Fixture/add_property_var2.php.inc
-rector-src/tests/Issues/ImportFullyQualifiedIdentifierDocblock/Fixture/add_property_var3.php.inc
-rector-src/tests/Issues/ImportFullyQualifiedIdentifierDocblock/Fixture/keep_import_used_in_param.php.inc
 rector-src/tests/Issues/InfiniteLoop/FixtureDeadStmtUnusedVariable/fixture.php.inc
 rector-src/tests/Issues/InheritedConstructorFromOtherFile/Fixture/inherited_constructor_from_other_file.php.inc
 rector-src/tests/Issues/InlineTypedFromConstructorDefaultValue/Fixture/inlined_typed_property.php.inc
