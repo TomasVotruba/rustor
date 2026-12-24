@@ -68,7 +68,6 @@ rector-src/rules-tests/Arguments/Rector/ClassMethod/ArgumentAdderRector/Fixture/
 rector-src/rules-tests/CodeQuality/Rector/Catch_/ThrowWithPreviousExceptionRector/Fixture/code_after_custom_param.php.inc
 rector-src/rules-tests/CodeQuality/Rector/Catch_/ThrowWithPreviousExceptionRector/Fixture/previous_after_optional_params.php.inc
 rector-src/rules-tests/CodeQuality/Rector/Catch_/ThrowWithPreviousExceptionRector/FixturePhp74/default_code.php.inc
-rector-src/rules-tests/CodeQuality/Rector/Ternary/UnnecessaryTernaryExpressionRector/Fixture/skip_nan_unsafe_comparison.php.inc
 rector-src/rules-tests/CodingStyle/Rector/ArrowFunction/ArrowFunctionDelegatingCallToFirstClassCallableRector/Fixture/event_handler_named_call.php.inc
 rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/Fixture/global_namespace.php.inc
 rector-src/rules-tests/CodingStyle/Rector/Namespace_/ImportFullyQualifiedNamesRector/FixtureGeneric/repository.php.inc
