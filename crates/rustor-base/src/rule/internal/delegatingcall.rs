@@ -52,6 +52,8 @@ struct Converter<'t, 'a> {
     /// Closures kept as a value, whose caller may pass more arguments than
     /// they declare.
     unknown_caller: HashSet<usize>,
+    /// Closures handed straight to a native function, which calls them without strict types either way.
+    native_called: HashSet<usize>,
     replacements: HashSet<usize>,
 }
 
@@ -77,6 +79,7 @@ pub fn convert<'a>(
             functions: file_functions(root),
             skipped: rebound(root),
             unknown_caller: unknown_caller(root),
+            native_called: HashSet::new(),
             replacements: HashSet::new(),
         };
         converter.skip_call_arguments(root);
@@ -173,14 +176,14 @@ impl<'t, 'a> Converter<'t, 'a> {
         } else if let Some((arguments, signature)) = self.resolve(call, current) {
             if !forwards_parameters(params, arguments)
                 || signature.takes_by_reference()
-                || signature.has_scalar_typed_parameter()
+                || (signature.has_scalar_typed_parameter() && !self.native_called.contains(&node_id(node)))
             {
                 return;
             }
             if !is_variadic(params) && !same_arity(params, &signature) {
                 return;
             }
-        } else if !self.forwards_to_scanned_static(call, params) {
+        } else if !self.forwards_to_scanned_static(call, params, self.native_called.contains(&node_id(node))) {
             return;
         }
         // a comment inside the closure would go with it
@@ -259,6 +262,7 @@ impl<'t, 'a> Converter<'t, 'a> {
     /// is a native function with no plain callable parameter.
     fn skip_call_arguments(&mut self, root: &Node<'_>) {
         let mut skipped = std::vec::Vec::new();
+        let mut native_called = std::vec::Vec::new();
         nodewalk::inspect(root, &mut |node| {
             let mut native = Function {
                 takes_variadic_callable: true,
@@ -277,19 +281,22 @@ impl<'t, 'a> Converter<'t, 'a> {
                 Node::ExprNew(call) => args(&call.args),
                 _ => &[],
             };
-            if !native.takes_variadic_callable {
-                return true;
-            }
+            let closures = if native.takes_variadic_callable {
+                &mut skipped
+            } else {
+                &mut native_called
+            };
             for argument in arguments {
                 if let Node::Argument(argument) = argument
                     && let Some(expr @ (Node::ExprClosure(_) | Node::ExprArrowFunction(_))) = &argument.expr
                 {
-                    skipped.push(node_id(expr));
+                    closures.push(node_id(expr));
                 }
             }
             true
         });
         self.skipped.extend(skipped);
+        self.native_called.extend(native_called);
     }
 
     /// Whether no subclass can replace a method: the file proves it, or the
@@ -317,7 +324,7 @@ impl<'t, 'a> Converter<'t, 'a> {
     /// Whether the call forwards the parameters to a public static method of a
     /// scanned class called by its name, which takes them exactly as the
     /// closure passes them.
-    fn forwards_to_scanned_static(&self, call: &Node<'_>, params: &[Node<'_>]) -> bool {
+    fn forwards_to_scanned_static(&self, call: &Node<'_>, params: &[Node<'_>], native_called: bool) -> bool {
         let Node::ExprStaticCall(call) = call else {
             return false;
         };
@@ -350,7 +357,7 @@ impl<'t, 'a> Converter<'t, 'a> {
         if method
             .params
             .iter()
-            .any(|parameter| parameter.by_reference || mentions_scalar(&parameter.r#type.text))
+            .any(|parameter| parameter.by_reference || (!native_called && mentions_scalar(&parameter.r#type.text)))
         {
             return false;
         }

@@ -355,24 +355,34 @@ class Runner {
 
     #[test]
     fn keeps_a_scalar_typed_or_by_reference_callee() {
+        let source = r#"<?php
+class Runner {
+    public function run($items) {
+        array_map(fn ($item) => $this->push($item), $items);
+        return fn ($item) => $this->count($item);
+    }
+    private function count(int $item) {}
+    private function push(&$item) {}
+}"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn converts_a_scalar_typed_callee_a_native_function_calls() {
         check(
             r#"<?php
-class Runner {
-    public function run($items) {
-        array_map(fn ($item) => $this->count($item), $items);
-        array_map(fn ($item) => $this->push($item), $items);
+final class Runner {
+    public function run(array $dates) {
+        return array_map(fn ($date) => self::on($date), $dates);
     }
-    private function count(int $item) {}
-    private function push(&$item) {}
+    public static function on(string $date): string {}
 }"#,
             r#"<?php
-class Runner {
-    public function run($items) {
-        array_map(fn ($item) => $this->count($item), $items);
-        array_map(fn ($item) => $this->push($item), $items);
+final class Runner {
+    public function run(array $dates) {
+        return array_map(self::on(...), $dates);
     }
-    private function count(int $item) {}
-    private function push(&$item) {}
+    public static function on(string $date): string {}
 }"#,
         );
     }
