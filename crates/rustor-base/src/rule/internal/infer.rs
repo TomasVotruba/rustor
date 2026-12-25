@@ -297,6 +297,13 @@ impl<'t, 'a> Inferrer<'t, 'a, '_> {
             Kind::String => "string",
             Kind::Object | Kind::Unknown => {
                 let known = self.types.get(expr).map(Type::members);
+                // narrowed by `instanceof static`, it stays static
+                if known
+                    .as_ref()
+                    .is_some_and(|known| known.len() == 1 && known[0] == "static")
+                {
+                    return known;
+                }
                 let Some([name]) = self
                     .objects
                     .object_types(expr, scope)
