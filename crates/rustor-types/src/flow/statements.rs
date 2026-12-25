@@ -10,6 +10,7 @@ use super::facts::Facts;
 use super::{Atom, ClassScope, Env, Flow, Jump, Place, Type, join};
 use crate::boolexpr;
 use crate::classsignature::type_of;
+use crate::nativefunction;
 use crate::nodeutil::{has_modifier_in, identifier_name, name_text, text};
 
 /// Rounds after which a loop variable still changing its type is given up.
@@ -247,6 +248,8 @@ impl<'a> Flow<'a, '_> {
         let item = self
             .optional(foreach.expr.as_ref())
             .filter(|known| known.is(&Atom::class("DirectoryIterator")));
+        let is_split = foreach.expr.as_ref().is_some_and(nativefunction::returns_split_list);
+        let item = item.or_else(|| is_split.then(|| [Atom::String, Atom::ARRAY].into_iter().collect()));
         self.repeat(
             |flow| {
                 let leave = flow.env.clone();

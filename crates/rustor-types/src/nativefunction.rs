@@ -309,6 +309,13 @@ fn str_word_count_type(args: &[Node<'_>]) -> Option<&'static str> {
     }
 }
 
+/// Whether the node calls `preg_split()`, whose items PHPStan reads natively as a string or the pair of
+/// `PREG_SPLIT_OFFSET_CAPTURE`, whatever the flags.
+pub fn returns_split_list(expr: &Node<'_>) -> bool {
+    matches!(expr, Node::ExprFunctionCall(call)
+        if single_name_part(call.function.as_ref()).is_some_and(|part| text(part.value).eq_ignore_ascii_case("preg_split")))
+}
+
 /// Whether the node calls a native function returning a list of strings, whose every item is a string:
 /// `explode()`, `str_split()` and `mb_str_split()`.
 pub fn returns_string_list(expr: &Node<'_>) -> bool {

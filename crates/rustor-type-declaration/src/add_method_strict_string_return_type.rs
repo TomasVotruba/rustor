@@ -159,7 +159,7 @@ fn native_strings<'a>(root: &Node<'a>, context: &FileContext<'a>, types: &TypeMa
             && let Some(expr) = &statement.expr
         {
             let is_flow_string = types.get(expr).is_some_and(|known| known.is(&Atom::String));
-            if concats_array(expr, &resolver) {
+            if concats_array(expr, &resolver, types) {
                 array_concats.insert(std::ptr::from_ref(expr).addr());
             } else if is_flow_string
                 || (!matches!(expr, Node::ExprVariable(_))
@@ -178,13 +178,18 @@ fn native_strings<'a>(root: &Node<'a>, context: &FileContext<'a>, types: &TypeMa
 /// itself, a call of a native function that may return one, or a local
 /// holding either. Only its own two operands count, PHPStan reads a nested
 /// concatenation of an array as mixed, which joins into a string.
-fn concats_array(expr: &Node<'_>, resolver: &Resolver<'_, '_>) -> bool {
+fn concats_array(expr: &Node<'_>, resolver: &Resolver<'_, '_>, types: &TypeMap) -> bool {
     match expr {
-        Node::ExprBrackets(node) => node.expr.as_ref().is_some_and(|inner| concats_array(inner, resolver)),
-        Node::ExprBinaryConcat(node) => [&node.left, &node.right]
-            .into_iter()
-            .flatten()
-            .any(|operand| may_be_array(operand, resolver, 0)),
+        Node::ExprBrackets(node) => node
+            .expr
+            .as_ref()
+            .is_some_and(|inner| concats_array(inner, resolver, types)),
+        Node::ExprBinaryConcat(node) => [&node.left, &node.right].into_iter().flatten().any(|operand| {
+            may_be_array(operand, resolver, 0)
+                || types
+                    .get(operand)
+                    .is_some_and(|known| known.atoms().iter().any(Atom::is_array))
+        }),
         _ => false,
     }
 }
@@ -304,6 +309,21 @@ mod tests {
             (
                 method("public ", "$value", "", "return (string) $value;"),
                 method("public ", "$value", "", "return (string) $value;"),
+            ),
+            // leaves the concatenation of a preg_split() item, a string or an array, untouched
+            (
+                method(
+                    "public ",
+                    "$value",
+                    "",
+                    "foreach (preg_split('/,/', $value) as $part) { return 'x' . $part; }\n        return '';",
+                ),
+                method(
+                    "public ",
+                    "$value",
+                    "",
+                    "foreach (preg_split('/,/', $value) as $part) { return 'x' . $part; }\n        return '';",
+                ),
             ),
             // leaves a boolean return untouched
             (

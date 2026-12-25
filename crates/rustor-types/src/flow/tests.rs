@@ -707,6 +707,18 @@ fn reads_an_item_of_a_list_of_strings_as_a_string() {
 }
 
 #[test]
+fn reads_an_item_of_preg_split_as_a_string_or_an_array() {
+    assert_eq!(
+        returned(
+            "function run($s) { foreach (preg_split('/,/', $s) as $part) { return $part; } return ''; }
+            function joined($s) { foreach (preg_split('/,/', $s) as $part) { return 'a' . $part; } return ''; }
+            function other($s) { foreach (explode(',', $s) as $part) { return 'a' . $part; } return ''; }"
+        ),
+        ["string|array", "string", "-", "string", "string", "string"]
+    );
+}
+
+#[test]
 fn bounds_a_type_check_call_by_bool() {
     with_root("<?php\nfunction run($value) { return is_int($value); }", |_, root| {
         let types = TypeMap::of(root, None);
