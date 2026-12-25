@@ -105,7 +105,7 @@ impl AddPrivateMethodExactClassReturnType {
         if body.contains_yield() {
             return None;
         }
-        let type_name = self.resolve_exact_class_return(returns, body, scopes, own_class)?;
+        let type_name = self.resolve_exact_class_return(returns, parameters, body, scopes, own_class)?;
         if returns_parameter_of_type(returns, parameters, &type_name) {
             return Some(type_name);
         }
@@ -115,10 +115,14 @@ impl AddPrivateMethodExactClassReturnType {
     fn resolve_exact_class_return(
         &self,
         returns: &[&StmtReturn<'_>],
+        parameters: Option<&[Node<'_>]>,
         body: Body<'_, '_>,
         scopes: &Scopes<'_, '_>,
         own_class: Option<&str>,
     ) -> Option<String> {
+        if !returns_created_variables_alike(returns, parameters, body) {
+            return None;
+        }
         let classes = returns
             .iter()
             .map(|return_node| self.resolve_returned_class(return_node, body, scopes, own_class))
@@ -454,6 +458,43 @@ fn returns_parameter_of_type(returns: &[&StmtReturn<'_>], parameters: Option<&[N
     })
 }
 
+/// Whether the returned variables are fit to type: each one a parameter, or assigned a `new` by the last statement
+/// writing it at the top of the body - and then every return is such a variable, as Rector reads them.
+fn returns_created_variables_alike(
+    returns: &[&StmtReturn<'_>],
+    parameters: Option<&[Node<'_>]>,
+    body: Body<'_, '_>,
+) -> bool {
+    let mut created: HashMap<&str, bool> = HashMap::new();
+    for statement in body.statements().unwrap_or_default() {
+        if let Node::StmtExpression(expression) = statement
+            && let Some(Node::ExprAssign(assign)) = &expression.expr
+            && let Some(name) = variable_name(assign.var.as_ref())
+        {
+            created.insert(name, matches!(assign.expr, Some(Node::ExprNew(_))));
+        }
+    }
+    let is_parameter = |name: &str| {
+        parameters.unwrap_or_default().iter().any(
+            |parameter| matches!(parameter, Node::Parameter(parameter) if variable_name(parameter.var.as_ref()) == Some(name)),
+        )
+    };
+    let mut created_count = 0;
+    for return_node in returns {
+        let Some(name) = variable_name(return_node.expr.as_ref()) else {
+            continue;
+        };
+        if is_parameter(name) {
+            continue;
+        }
+        if created.get(name) != Some(&true) {
+            return false;
+        }
+        created_count += 1;
+    }
+    created_count == 0 || created_count == returns.len()
+}
+
 fn variable_name<'a>(expr: Option<&Node<'a>>) -> Option<&'a str> {
     match expr? {
         Node::ExprVariable(variable) => identifier_name(variable.name.as_ref()),
@@ -695,6 +736,25 @@ mod tests {
             "if ($x) { return new class extends Repository implements Countable {}; }\n        return new self();",
             ": self",
         );
+    }
+
+    #[test]
+    fn types_a_variable_a_statement_of_the_body_creates() {
+        check_typed(
+            "$money = new Money(1);\n        $money->round();\n        return $money;",
+            ": \\Money",
+        );
+    }
+
+    #[test]
+    fn leaves_a_variable_created_inside_another_expression_untouched() {
+        check_untouched("$this->items[] = $money = new Money(1);\n        return $money;");
+        check_untouched("if ($x) {\n            $money = new Money(1);\n        }\n        return $money;");
+    }
+
+    #[test]
+    fn leaves_a_created_variable_next_to_a_returned_new_untouched() {
+        check_untouched("if ($x) { return new Money(0); }\n        $money = new Money(1);\n        return $money;");
     }
 
     #[test]
