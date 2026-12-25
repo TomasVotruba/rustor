@@ -75,13 +75,11 @@ fn covers_native_type(documented_type: &str, native: &[String]) -> bool {
     if has("mixed") {
         return true;
     }
-    native
-        .iter()
-        .all(|member| {
-            has(member)
-                || ((member == "false" || member == "true") && has("bool"))
-                || (member.eq_ignore_ascii_case("\\Closure") && has("callable"))
-        })
+    native.iter().all(|member| {
+        has(member)
+            || ((member == "false" || member == "true") && has("bool"))
+            || (member.eq_ignore_ascii_case("\\Closure") && has("callable"))
+    })
 }
 
 #[cfg(test)]
