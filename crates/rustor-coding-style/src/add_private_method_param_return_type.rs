@@ -9,11 +9,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use php_parser::ast::{Node, StmtClass, StmtClassMethod};
+use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtReturn};
 use php_parser::version::Version;
 
 use rustor_base::classresolver::Registry;
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::TypeMap;
 use rustor_base::rule::internal::localcallee;
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
@@ -26,6 +28,7 @@ pub struct AddPrivateMethodParamReturnType {
     php_version: Option<Version>,
     public_protected: bool,
     class_registry: Option<Arc<Registry>>,
+    signatures: Option<Arc<Collector>>,
 }
 
 impl AddPrivateMethodParamReturnType {
@@ -47,7 +50,14 @@ impl AddPrivateMethodParamReturnType {
             php_version,
             public_protected: true,
             class_registry,
+            signatures: None,
         }
+    }
+
+    /// Reads the by-reference parameters of the project's methods, for a parameter the body writes.
+    pub fn with_signatures(mut self, signatures: Arc<Collector>) -> Self {
+        self.signatures = Some(signatures);
+        self
     }
 }
 
@@ -68,6 +78,7 @@ impl Rule for AddPrivateMethodParamReturnType {
             return false;
         }
 
+        let flow = context.types(root, self.signatures.as_deref());
         let types = if self.public_protected {
             let built;
             let class_registry = match &self.class_registry {
@@ -78,9 +89,9 @@ impl Rule for AddPrivateMethodParamReturnType {
                 }
             };
             let gate = methodreturn::public_protected_gate(root, class_registry);
-            method_types(root, &gate, true)
+            method_types(root, &gate, true, &flow)
         } else {
-            method_types(root, &|method| has_modifier(method, "private"), false)
+            method_types(root, &|method| has_modifier(method, "private"), false, &flow)
         };
         if types.is_empty() {
             return false;
@@ -96,6 +107,7 @@ fn method_types<'a>(
     root: &Node<'a>,
     accept: &dyn Fn(&StmtClassMethod<'a>) -> bool,
     skip_unions: bool,
+    flow: &TypeMap,
 ) -> HashMap<usize, String> {
     let mut owners: HashMap<*const StmtClassMethod<'a>, &StmtClass<'a>> = HashMap::new();
     inspect(root, &mut |node| {
@@ -115,7 +127,7 @@ fn method_types<'a>(
             && method.return_type.is_none()
             && accept(method)
             && let Some(type_name) =
-                method_type(method, owners.get(&std::ptr::from_ref(&**method)).copied(), skip_unions)
+                method_type(method, owners.get(&std::ptr::from_ref(&**method)).copied(), skip_unions, flow)
         {
             types.insert(std::ptr::from_ref(node.attributes()) as usize, type_name);
         }
@@ -124,7 +136,12 @@ fn method_types<'a>(
     types
 }
 
-fn method_type(method: &StmtClassMethod<'_>, class: Option<&StmtClass<'_>>, skip_unions: bool) -> Option<String> {
+fn method_type(
+    method: &StmtClassMethod<'_>,
+    class: Option<&StmtClass<'_>>,
+    skip_unions: bool,
+    flow: &TypeMap,
+) -> Option<String> {
     let body = method.stmt.as_ref()?;
     let parameter_types = typed_parameters(method.params.as_deref());
     if parameter_types.is_empty() {
@@ -147,14 +164,40 @@ fn method_type(method: &StmtClassMethod<'_>, class: Option<&StmtClass<'_>>, skip
     let returned_name = returned_name?;
 
     let type_name = parameter_types.get(returned_name)?;
+    if skip_unions && is_union(type_name) {
+        return None;
+    }
     if methodreturn::is_written(body, returned_name)
-        || passed_to_unproven_call(body, returned_name, class)
-        || (skip_unions && is_union(type_name))
+        || (passed_to_unproven_call(body, returned_name, class) && !keeps_one_type(body, &returns, flow))
     {
         return None;
     }
     // a method that can fall off the end returns null implicitly
     methodreturn::always_returns(body).then(|| type_name.clone())
+}
+
+/// Whether the parameter handed to a call still holds one type where the body returns it, as Rector reads it: the
+/// only return ends the body and the flow pass proves one type besides null.
+fn keeps_one_type<'a>(body: &Node<'a>, returns: &[&StmtReturn<'a>], flow: &TypeMap) -> bool {
+    let [only] = returns else {
+        return false;
+    };
+    let Node::StmtStmtList(list) = body else {
+        return false;
+    };
+    let ends_body = matches!(
+        list.stmts.as_deref().and_then(<[Node<'_>]>::last),
+        Some(Node::StmtReturn(last)) if std::ptr::eq(&**last, *only)
+    );
+    ends_body
+        && only
+            .expr
+            .as_ref()
+            .and_then(|expr| flow.get_defined(expr))
+            .is_some_and(|known| {
+                let known = known.without_null();
+                known.is_bool() || known.atoms().len() == 1
+            })
 }
 
 /// Each parameter safe to copy onto the return type, by name, with its type
@@ -355,6 +398,34 @@ mod tests {
             &resolve("ParamType $item", "", "return $item;"),
             &resolve("ParamType $item", ": ParamType", "return $item;"),
         );
+    }
+
+    #[test]
+    fn types_from_a_parameter_a_call_takes_by_reference_and_keeps_its_type() {
+        let bodies = [
+            "array_splice($items, 1, 0, $items[0]); unset($items[2]); return $items;",
+            "sort($items); return $items;",
+        ];
+        for body in bodies {
+            assert_rule(
+                &AddPrivateMethodParamReturnType::new(),
+                &resolve("array $items", "", body),
+                &resolve("array $items", ": array", body),
+            );
+        }
+    }
+
+    #[test]
+    fn leaves_a_parameter_a_call_may_retype_untouched() {
+        let bodies = [
+            "$this->fill($items); return $items;",
+            "if ($items === []) { return $items; } sort($items); return $items;",
+            "preg_match('/a/', 'a', $items); return $items;",
+        ];
+        for body in bodies {
+            let source = resolve("array $items", "", body);
+            assert_rule(&AddPrivateMethodParamReturnType::new(), &source, &source);
+        }
     }
 
     #[test]

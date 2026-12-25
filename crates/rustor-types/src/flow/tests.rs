@@ -699,3 +699,29 @@ fn bounds_a_ternary_branch_no_path_reaches() {
         assert_eq!(bounds, [(false, Some(super::Type::bool()))]);
     });
 }
+
+#[test]
+fn zz_probe() {
+    let cases = [
+        "class A { function run(array $a, $k) { foreach ($a as $x) { $a[$k] = 1; } return $a; } }",
+        "class A { function run(array $a, $k) { if (isset($a['x'])) { $a['as'] = $a['x'].($a['y'] ?? ''); } return $a; } }",
+        "class A { function run(array $a, $k) { array_splice($a, $k, 0, $a[$k]); unset($a[$k + 1]); return $a; } }",
+        "class A { function run(array $a, $k) { $this->splice($a, $k); return $a; } function splice(array &$p, $k) {} }",
+        "class A { function run(array $a, $k) { $this->splice($a, $k); return $a; } function splice(&$p, $k) {} }",
+        "class A { function run(array $a, $k) { if ($x = $this->foo($a)) { $a['c'] = $x; } elseif (! empty($a['key'])) { $a['c'] = 1; if (! empty($a['t'])) { $a['c']['t'] = $a['t']; } } return $a; } }",
+        "class A { function run($v) { if (is_null($v)) { return []; } return is_array($v) ? $v : [$v]; } }",
+        "class A { function run(array $c) { if (isset($c['ssl']) && is_array($c['ssl'])) { return $c['ssl']; } return $c; } }",
+        "class A { function run() { $r = []; foreach ($this->x as $k => $v) { $r[$k] = $v; } return $r; } }",
+        "class A { function run($a) { $r = []; $f = function ($d) use (&$r, &$f) { $r[1] = $d; }; $f($a); $f = null; return $r; } }",
+        "class A { function run($c) { $c = json_decode($c); return is_array($c) ? $c : []; } }",
+        "class A { function run() { if (is_array($this->source)) { return $this->source; } return iterator_to_array($this->getIterator()); } }",
+        "class A { function run($e) { if (method_exists($e, 'b') && ! is_null($p = $e->b())) { return array_merge($p, ['s' => 1]); } $p = []; foreach ($e as $q) { $p[$q->n()] = 1; } unset($p['b']); return $p; } }",
+        "class A { function run($d) { if ($d = $this->h->read(1)) { $d = @unserialize($d); if ($d !== false && is_array($d)) { return $d; } } return []; } }",
+        "class A { function run(string $name) { return ['a' => ['b']][$name] ?? []; } }",
+        "class A { function run($cb) { return static::contains($cb, '@') ? explode('@', $cb, 2) : [$cb, 1]; } }",
+        "class A { function run(array $a) { if (count($this->f()) > 0 && ! static::$u) { return array_intersect_key($a, array_flip($this->f())); } return $a; } }",
+    ];
+    for case in cases {
+        println!("{:?} <= {case}", returned(case));
+    }
+}
