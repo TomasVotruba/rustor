@@ -316,6 +316,21 @@ fn types_calls_by_their_declaration() {
 }
 
 #[test]
+fn types_a_project_function_call_by_its_native_return_type() {
+    assert_eq!(
+        returned(
+            "if (! function_exists('e')) { function e($value): string { return ''; } }
+            function &reference(): array { static $items = []; return $items; }
+            function documented() { return ''; }
+            function run() { return e(1); }
+            function items() { return reference(); }
+            function untyped() { return documented(); }"
+        ),
+        ["string", "-", "string", "string", "-", "-"]
+    );
+}
+
+#[test]
 fn leaves_out_a_repeated_nullable_call() {
     assert_eq!(
         returned(

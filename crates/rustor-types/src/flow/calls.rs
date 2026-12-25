@@ -60,7 +60,20 @@ impl<'a> Flow<'a, '_> {
         let known = nativefunction::return_type(expr)
             .or_else(|| nativefunction::union_return_type(expr))
             .or_else(|| nativefunction::call_return_type(expr));
-        self.called(name, Type::parse(known?)?)
+        let Some(known) = known else {
+            return self.project_function_call(name, call);
+        };
+        self.called(name, Type::parse(known)?)
+    }
+
+    /// The native return type a function of the project declares.
+    fn project_function_call(&self, name: &str, call: &ExprFunctionCall<'a>) -> Option<Type> {
+        let declared = self.signatures?.called_function(call.function.as_ref()?)?;
+        let source = declared.return_type.source.as_str();
+        if declared.by_reference_return || source.eq_ignore_ascii_case("never") {
+            return None;
+        }
+        self.called(name, Type::parse(source)?)
     }
 
     /// A method call on an object, held by the variable when one does.
