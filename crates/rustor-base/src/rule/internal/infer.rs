@@ -275,7 +275,12 @@ impl<'t, 'a> Inferrer<'t, 'a, '_> {
                 .map(|member| if member == "bool" { "true".to_string() } else { member })
                 .collect(),
         };
-        members.extend(self.infer(ternary.if_false.as_ref()?, scope)?);
+        let otherwise = self.infer(ternary.if_false.as_ref()?, scope)?;
+        // PHPStan answers with the branch type that holds the other one, as it is
+        if members.iter().all(|member| otherwise.contains(member)) {
+            return Some(otherwise);
+        }
+        members.extend(otherwise);
         Some(members)
     }
 
