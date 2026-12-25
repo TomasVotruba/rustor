@@ -323,6 +323,7 @@ impl Pruner<'_> {
             && !ancestor_documents_another_return(&new_value, signature)
             && let Some(pruned) = prune_return_lines(&new_value, native_return, &self.imports, &|doc| {
                 !says_static_over_another(doc, native_return) && self.same_type(native_return, doc, signature)
+                    || self.rector && replaces_scalar(native_return, doc, false)
             })
         {
             new_value = pruned;
@@ -458,6 +459,7 @@ impl Pruner<'_> {
                 .unwrap_or_default();
             if *declared_type != canonical_type(&param.r#type) {
                 if self.same_type(native_spelling, &param.r#type, signature)
+                    || self.rector && replaces_scalar(native_spelling, &param.r#type, true)
                     || self
                         .imports
                         .collapses_to_class(&param.r#type, native_spelling, self.class_registry)
@@ -512,6 +514,47 @@ fn names_an_object(canonical: &str) -> bool {
         let member = member.trim_start_matches('?').trim_end_matches("[]");
         matches!(member, "self" | "static" | "parent") || !is_reserved_type_name(member)
     })
+}
+
+/// Whether a tag documents scalars the native scalar type replaced, as `@return bool` over `int|false`: Rector takes
+/// two scalar types of another kind for equal, once `true` and `false` read as `bool`. A tag narrowing the native
+/// type stays, and so do two different unions and a `@return` union holding `true` or `false`.
+fn replaces_scalar(native_spelling: &str, docblock_spelling: &str, is_param: bool) -> bool {
+    let native = scalar_canonical_type(native_spelling);
+    let docblock = scalar_canonical_type(docblock_spelling);
+    let native: Vec<&str> = native.split('|').collect();
+    let docblock: Vec<&str> = docblock.split('|').collect();
+    let is_scalar = |member: &&str| matches!(*member, "int" | "float" | "string" | "bool" | "true" | "false");
+    let is_bool_value = |member: &&str| matches!(*member, "true" | "false");
+    if !native.iter().all(is_scalar) || !docblock.iter().all(is_scalar) {
+        return false;
+    }
+    if !is_param && docblock.len() > 1 && docblock.iter().any(is_bool_value) {
+        return false;
+    }
+    let narrows = docblock
+        .iter()
+        .all(|member| native.contains(member) || is_bool_value(member) && native.contains(&"bool"));
+    if narrows {
+        return false;
+    }
+    fn kinds<'m>(members: &[&'m str]) -> Vec<&'m str> {
+        let mut kinds: Vec<&str> = members
+            .iter()
+            .map(|member| {
+                if matches!(*member, "true" | "false") {
+                    "bool"
+                } else {
+                    member
+                }
+            })
+            .collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        kinds
+    }
+    let (native, docblock) = (kinds(&native), kinds(&docblock));
+    native == docblock || native.len() == 1 || docblock.len() == 1
 }
 
 /// [`canonical_type`] with keyword members lowercased and the `boolean`,
@@ -992,8 +1035,12 @@ fn concat_parts(part_lists: &[&[Node<'_>]]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::RemoveRedundantTags;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::classresolver::Registry;
+    use rustor_base::rector::Rector;
+    use rustor_base::testing::{assert_rule, print, with_root};
 
     #[test]
     fn keeps_the_method_indentation_when_a_misindented_docblock_goes() {
@@ -1379,6 +1426,161 @@ class FileReader implements Reader
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn rector_removes_tags_of_scalars_the_native_scalar_type_replaced() {
+        let source = r#"<?php
+namespace App;
+
+class V {
+    /**
+     * @return int|string
+     */
+    public function a(): int|float
+    {
+        return 1;
+    }
+    /**
+     * @return int|false
+     */
+    public function b(): string
+    {
+        return 1;
+    }
+    /**
+     * @return true
+     */
+    public function c(): int
+    {
+        return 1;
+    }
+    /**
+     * @return bool
+     */
+    public function d(): int|bool
+    {
+        return 1;
+    }
+    /**
+     * @return int|bool
+     */
+    public function e(): int|false
+    {
+        return 1;
+    }
+    /**
+     * @return float
+     */
+    public function f(): int
+    {
+        return 1;
+    }
+    /**
+     * @return array
+     */
+    public function g(): int
+    {
+        return 1;
+    }
+    /**
+     * @return string|null
+     */
+    public function h(): int
+    {
+        return 1;
+    }
+    /**
+     * @return string|null
+     */
+    public function i(): string
+    {
+        return 1;
+    }
+    /**
+     * @param int $a
+     * @param int|string $b
+     * @param bool $c
+     * @param int|false $d
+     * @param float $e
+     * @return void
+     */
+    public function p(string $a, string $b, int|false $c, string $d, string|int $e)
+    {
+        echo 1;
+    }
+}"#;
+        let expected = r#"<?php
+namespace App;
+
+class V {
+    /**
+     * @return int|string
+     */
+    public function a(): int|float
+    {
+        return 1;
+    }
+    /**
+     * @return int|false
+     */
+    public function b(): string
+    {
+        return 1;
+    }
+    public function c(): int
+    {
+        return 1;
+    }
+    /**
+     * @return bool
+     */
+    public function d(): int|bool
+    {
+        return 1;
+    }
+    public function e(): int|false
+    {
+        return 1;
+    }
+    public function f(): int
+    {
+        return 1;
+    }
+    /**
+     * @return array
+     */
+    public function g(): int
+    {
+        return 1;
+    }
+    /**
+     * @return string|null
+     */
+    public function h(): int
+    {
+        return 1;
+    }
+    public function i(): string
+    {
+        return 1;
+    }
+    /**
+     * @return void
+     */
+    public function p(string $a, string $b, int|false $c, string $d, string|int $e)
+    {
+        echo 1;
+    }
+}"#;
+        let registry = Arc::new(Registry::new());
+        let returns = RemoveRedundantTags::with_registry(Arc::clone(&registry)).return_only();
+        let params = RemoveRedundantTags::with_registry(registry).param_only();
+        let actual = with_root(source, |arena, root| {
+            Rector::new(vec![Box::new(returns), Box::new(params)]).process(arena, root);
+            print(root)
+        });
+        assert_eq!(actual, expected);
     }
 
     #[test]
