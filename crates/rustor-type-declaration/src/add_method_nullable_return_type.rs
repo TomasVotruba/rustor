@@ -3,7 +3,8 @@
 //! expression, or an expression whose native type is proven, like a typed
 //! parameter, a local kept at one type, a native function call, a replacing
 //! call on a string or an array subject, or a local only ever written through
-//! `$local[...] = ...`, an array. On PHP 8.2+,
+//! `$local[...] = ...`, an array, or objects the flow pass proves of one class,
+//! `static` or `object`. On PHP 8.2+,
 //! `null` next to only `false` gives `?false`. Requires PHP 7.1+.
 //!
 //! A public or protected method is held back when its hierarchy cannot be
@@ -11,24 +12,28 @@
 
 use std::sync::Arc;
 
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
-use php_parser::ast::{Node, StmtReturn};
+use php_parser::ast::{Node, StmtClassMethod, StmtReturn};
 use php_parser::version::Version;
 use php_parser::visitor::walk::walk;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr;
+use rustor_base::rule::internal::classscope::has_final_modifier;
 use rustor_base::rule::internal::docclass::ClassHierarchy;
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::funccall::is_constant;
+use rustor_base::rule::internal::infer;
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nativetype::{self, Kind};
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_return_type_forbidden};
 use rustor_base::rule::internal::nodewalk::inspect;
 use rustor_base::rule::internal::replacecall::returned_replacement_types;
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::variablescope::{count_variable, has_hidden_access};
 
 use crate::add_closure_return_type::{proven_scalar, reads_var_tagged, var_tagged_variables};
@@ -99,6 +104,8 @@ impl Rule for AddMethodNullableReturnType {
                         (!type_name.contains('|')).then_some((address, type_name))
                     })
                     .collect();
+            let inferred = OnceCell::new();
+            let own_classes = own_classes(root);
             inspect(root, &mut |node| {
                 let Node::StmtClassMethod(method) = node else {
                     return true;
@@ -117,7 +124,7 @@ impl Rule for AddMethodNullableReturnType {
                 if returns.is_empty() || !methodreturn::always_returns(body) {
                     return true;
                 }
-                let resolved = resolve_nullable(&returns, false_type_allowed, &resolver, &|expr| {
+                let type_name = resolve_nullable(&returns, false_type_allowed, &resolver, &|expr| {
                     replacements
                         .get(&std::ptr::from_ref(expr).addr())
                         .copied()
@@ -127,8 +134,15 @@ impl Rule for AddMethodNullableReturnType {
                         })
                         .or_else(|| proven_scalar(expr, &flow, &var_tagged))
                         .or_else(|| short_ternary_scalar(expr, &flow, &var_tagged))
+                })
+                .or_else(|| nullable_array(&returns, &flow))
+                .or_else(|| {
+                    let inferred = inferred
+                        .get_or_init(|| infer::returned_members(root, context, Some(class_registry), signatures));
+                    let own_class = own_classes.get(&std::ptr::from_ref(&**method));
+                    nullable_object(&returns, inferred, own_class, self.php_version.as_ref())
                 });
-                if let Some(type_name) = resolved.or_else(|| nullable_array(&returns, &flow)) {
+                if let Some(type_name) = type_name {
                     types.insert(std::ptr::from_ref(node.attributes()) as usize, type_name);
                 }
                 true
@@ -241,6 +255,49 @@ fn short_ternary_scalar(expr: &Node<'_>, flow: &TypeMap, var_tagged: &HashSet<St
     ["string", "int", "float", "array"]
         .into_iter()
         .find(|scalar| scalar == member)
+}
+
+/// The name of the class around each method and whether it can be extended, by method address; a trait and an
+/// anonymous class have none.
+fn own_classes<'a>(root: &Node<'a>) -> HashMap<*const StmtClassMethod<'a>, (String, bool)> {
+    let mut classes = HashMap::new();
+    scope::walk(root, &mut |node, scope| {
+        if let Node::StmtClassMethod(method) = node
+            && let Some(Node::StmtClass(class)) = scope.class_like
+            && class.name.is_some()
+        {
+            let open = !has_final_modifier(class);
+            classes.insert(std::ptr::from_ref(&**method), (scope.class_name.clone(), open));
+        }
+    });
+    classes
+}
+
+/// `?T` for returns the flow pass proves hold null or objects of one class, `static` or `object`, as Rector maps
+/// the union of their native types. The class itself is left out: Rector writes it `self` or by name.
+fn nullable_object(
+    returns: &[&StmtReturn<'_>],
+    inferred: &HashMap<usize, infer::Members>,
+    own_class: Option<&(String, bool)>,
+    php_version: Option<&Version>,
+) -> Option<String> {
+    let mut members = infer::Members::new();
+    for return_node in returns {
+        let expr = return_node.expr.as_ref()?;
+        if is_constant(expr, "null") {
+            members.push("null".to_string());
+        } else {
+            members.extend(inferred.get(&std::ptr::from_ref(expr).addr())?.iter().cloned());
+        }
+    }
+    let type_name = infer::single_type(&members, php_version)?;
+    let single = type_name.strip_prefix('?')?;
+    let is_object = match single.strip_prefix('\\') {
+        Some(class_name) => own_class.is_none_or(|(own, _)| !class_name.eq_ignore_ascii_case(own)),
+        // `static` of an open class; Rector writes the one of a final class `self`
+        None => single == "object" || (single == "static" && own_class.is_some_and(|(_, open)| *open)),
+    };
+    is_object.then_some(type_name)
 }
 
 /// The type an expression's syntax fixes.
@@ -395,6 +452,69 @@ mod tests {
             ),
             None,
         );
+    }
+
+    #[test]
+    fn types_a_class_from_null_and_a_new() {
+        check(
+            &method(
+                "protected ",
+                "$value",
+                "",
+                "if ($value) { return null; }\n        return new \\DateTime();",
+            ),
+            &method(
+                "protected ",
+                "$value",
+                ": ?\\DateTime",
+                "if ($value) { return null; }\n        return new \\DateTime();",
+            ),
+            None,
+        );
+    }
+
+    #[test]
+    fn types_static_from_null_and_a_new_static() {
+        check(
+            &method(
+                "public static ",
+                "$value",
+                "",
+                "if ($value) { return null; }\n        return new static();",
+            ),
+            &method(
+                "public static ",
+                "$value",
+                ": ?static",
+                "if ($value) { return null; }\n        return new static();",
+            ),
+            None,
+        );
+    }
+
+    #[test]
+    fn types_a_class_from_a_ternary_with_null() {
+        check(
+            &method("private ", "$value", "", "return $value ? new \\DateTime() : null;"),
+            &method(
+                "private ",
+                "$value",
+                ": ?\\DateTime",
+                "return $value ? new \\DateTime() : null;",
+            ),
+            None,
+        );
+    }
+
+    #[test]
+    fn leaves_null_and_the_class_itself_or_two_classes() {
+        for body in [
+            "if ($value) { return null; }\n        return new self();",
+            "if ($value) { return null; }\n        if ($value > 1) { return new \\DateTime(); }\n        return new \\stdClass();",
+        ] {
+            let source = method("private ", "$value", "", body);
+            check(&source, &source, None);
+        }
     }
 
     #[test]
@@ -606,14 +726,13 @@ class SpecialRepository extends Repository
     }
 
     #[test]
-    fn leaves_an_object_variable_untouched() {
-        let source = method(
-            "public ",
-            "$value",
-            "",
-            "if ($value) {\n            return null;\n        }\n        $object = new \\stdClass();\n        return $object;",
+    fn types_a_class_from_null_and_an_object_variable() {
+        let body = "if ($value) {\n            return null;\n        }\n        $object = new \\stdClass();\n        return $object;";
+        check(
+            &method("public ", "$value", "", body),
+            &method("public ", "$value", ": ?\\stdClass", body),
+            None,
         );
-        check(&source, &source, None);
     }
 
     #[test]

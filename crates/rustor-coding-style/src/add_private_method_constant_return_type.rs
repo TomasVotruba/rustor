@@ -362,7 +362,11 @@ mod tests {
 
     #[test]
     fn leaves_null_mixed_with_another_constant() {
-        let source = run("const NAME = 'name';", "", "if ($x) { return null; } return self::NAME;");
+        let source = run(
+            "const NAME = 'name';",
+            "",
+            "if ($x) { return null; } return self::NAME;",
+        );
         assert_rule(&AddPrivateMethodConstantReturnType::new(), &source, &source);
     }
 
@@ -639,7 +643,11 @@ class SomeClass implements JsonSerializable
         return null;
     }
 }"#;
-        assert_rule(&AddPrivateMethodConstantReturnType::public_protected(None, None), source, source);
+        assert_rule(
+            &AddPrivateMethodConstantReturnType::public_protected(None, None),
+            source,
+            source,
+        );
     }
 
     #[test]
