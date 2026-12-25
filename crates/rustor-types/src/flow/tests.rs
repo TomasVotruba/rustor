@@ -780,3 +780,29 @@ fn narrows_a_callable_or_an_iterable_by_a_string_or_array_check() {
         ["string", "-", "array", "-", "int"]
     );
 }
+
+#[test]
+fn reads_an_item_of_an_array_literal_by_the_type_its_items_share() {
+    assert_eq!(
+        returned(
+            "function name($key) { return ['a' => 'first', 'b' => 'second',][$key]; }
+            function count($key) { return [1, 2, 3][$key]; }
+            function mixed($key) { return ['a' => 'first', 'b' => 2][$key]; }
+            function unknown($key, $value) { return ['a' => 'first', 'b' => $value][$key]; }
+            function spread($key, array $more) { return ['a', ...$more][$key]; }
+            function none($key) { return [][$key]; }"
+        ),
+        ["string", "int", "-", "-", "-", "-"]
+    );
+}
+
+#[test]
+fn narrows_what_names_an_existing_class_to_a_string() {
+    assert_eq!(
+        returned(
+            "function name($class) { if (class_exists($class)) { return $class; } return $class; }
+            function contract(?string $name) { return interface_exists($name) ? $name : $name; }"
+        ),
+        ["string", "-", "string|null"]
+    );
+}

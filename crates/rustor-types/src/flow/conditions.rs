@@ -311,6 +311,8 @@ impl<'a> Flow<'a, '_> {
                 // a list on success, any value still on failure
                 "is_array" | "array_is_list" => Atom::ARRAY.into(),
                 "is_null" => Atom::Null.into(),
+                // a class-string on success, any value still on failure
+                "class_exists" | "interface_exists" | "trait_exists" | "enum_exists" => Atom::String.into(),
                 _ => return None,
             })
         });
@@ -320,10 +322,12 @@ impl<'a> Flow<'a, '_> {
         let Some(place) = argument.expr.as_ref().and_then(subject) else {
             return both(env);
         };
-        let is_list_check = single_name_part(call.function.as_ref())
-            .is_some_and(|part| text(part.value).eq_ignore_ascii_case("array_is_list"));
+        let holds_only = single_name_part(call.function.as_ref()).is_some_and(|part| {
+            let name = text(part.value).to_ascii_lowercase();
+            name == "array_is_list" || name.ends_with("_exists")
+        });
         self.split(env, place, |known| {
-            if is_list_check {
+            if holds_only {
                 return (Some(checked.clone()), known.cloned());
             }
             let Some(known) = known else {
