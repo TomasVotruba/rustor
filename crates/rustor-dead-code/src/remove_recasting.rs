@@ -9,6 +9,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprFunctionCall, ExprPropertyFetch, Node};
@@ -75,10 +76,13 @@ impl RemoveRecasting {
         let before_php80 = self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)));
-        let resolver = Values::new(root, context);
         let project = match self.signatures.as_deref() {
             Some(signatures) if !before_php80 => Some(context.types(root, Some(signatures))),
             _ => None,
+        };
+        let resolver = match &project {
+            Some(project) => Values::of(root, Rc::clone(project)),
+            None => Values::new(root, context),
         };
         let file = if before_php80 {
             context.file_object_types_before_php80(root)

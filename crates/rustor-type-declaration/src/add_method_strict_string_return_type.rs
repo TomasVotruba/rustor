@@ -10,6 +10,7 @@
 //! proven; as in Rector, an override in a subclass holds nothing back.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use php_parser::ast::Node;
@@ -82,7 +83,7 @@ impl Rule for AddMethodStrictStringReturnType {
         }
         let parameter_types = method_parameter_types(root);
         let types = context.types(root, self.signatures.as_deref());
-        let (mut native_strings, array_concats) = native_strings(root, context, &types);
+        let (mut native_strings, array_concats) = native_strings(root, &types);
         native_strings.extend(
             returned_replacement_types(root, context, self.signatures.as_deref(), Some(&types))
                 .into_iter()
@@ -133,8 +134,8 @@ impl Rule for AddMethodStrictStringReturnType {
 /// PHPStan reads it with the PHP 8 signatures of native functions; and the
 /// returned concatenations of a value that may be an array, which PHPStan
 /// does not type as string.
-fn native_strings<'a>(root: &Node<'a>, context: &FileContext<'a>, types: &TypeMap) -> (HashSet<usize>, HashSet<usize>) {
-    let resolver = Values::new(root, context);
+fn native_strings(root: &Node<'_>, types: &Rc<TypeMap>) -> (HashSet<usize>, HashSet<usize>) {
+    let resolver = Values::of(root, Rc::clone(types));
     let mut strings = HashSet::new();
     let mut array_concats = HashSet::new();
     inspect(root, &mut |node| {

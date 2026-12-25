@@ -18,23 +18,38 @@ use crate::rector::FileContext;
 /// assigned it last.
 pub struct Values<'t, 'a> {
     root: &'t Node<'a>,
-    types: Rc<TypeMap>,
+    /// Asks the flow pass of the file
+    load: Box<dyn Fn() -> Rc<TypeMap> + 't>,
+    types: OnceCell<Rc<TypeMap>>,
     /// The assigned expressions by id, found on first use
     assigned: OnceCell<HashMap<usize, &'t Node<'a>>>,
 }
 
 impl<'t, 'a> Values<'t, 'a> {
-    pub fn new(root: &'t Node<'a>, context: &FileContext<'_>) -> Self {
+    /// Walks nothing until the first question.
+    pub fn new(root: &'t Node<'a>, context: &'t FileContext<'_>) -> Self {
         Values {
             root,
-            types: context.file_types_alone(root),
+            load: Box::new(move || context.file_types_alone(root)),
+            types: OnceCell::new(),
+            assigned: OnceCell::new(),
+        }
+    }
+
+    /// Like [`Self::new`], reading the flow pass the rule already has.
+    pub fn of(root: &'t Node<'a>, types: Rc<TypeMap>) -> Self {
+        Values {
+            root,
+            load: Box::new(move || Rc::clone(&types)),
+            types: OnceCell::new(),
             assigned: OnceCell::new(),
         }
     }
 
     /// The expression the variable holds at this read, None for another expression or a variable the pass lost.
     pub fn get(&self, expr: &Node<'_>) -> Option<&'t Node<'a>> {
-        let id = self.types.value_id(expr)?;
+        let types = self.types.get_or_init(|| (self.load)());
+        let id = types.value_id(expr)?;
         let assigned = self.assigned.get_or_init(|| {
             let mut assigned = HashMap::new();
             inspect(self.root, &mut |node| {

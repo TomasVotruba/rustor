@@ -474,14 +474,11 @@ impl<'a> Flow<'a, '_> {
         let bounds: Vec<_> = passed(arguments)
             .filter_map(|name| Some((name, self.env.as_ref()?.bound(name)?.clone())))
             .collect();
-        let held = self.env.clone();
+        let held = self.env.as_ref().map(Env::held);
         self.arguments(arguments, takes_reference);
         if let Some(env) = &mut self.env {
             if let Some(held) = held {
-                env.names = held.names;
-                env.documented = held.documented;
-                env.excluded = held.excluded;
-                env.values = held.values;
+                env.hold(held);
             }
             for (name, bound) in bounds {
                 env.set_bound(name, Some(bound));
@@ -517,7 +514,12 @@ impl<'a> Flow<'a, '_> {
                 Place::Variable(name) => self.env.as_ref().is_some_and(|env| env.variables.contains_key(name)),
                 Place::Property(..) => true,
             };
-            if !takes_reference(position, identifier_name(argument.name.as_ref())) {
+            // the lookup of the parameter costs more than the two checks
+            let is_held = match place {
+                Place::Variable(name) => self.env.as_ref().is_some_and(|env| env.holds(name)),
+                Place::Property(..) => false,
+            };
+            if !(is_known || is_held) || !takes_reference(position, identifier_name(argument.name.as_ref())) {
                 continue;
             }
             match place {

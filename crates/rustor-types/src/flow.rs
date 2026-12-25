@@ -141,6 +141,14 @@ struct Env<'a> {
     properties: HashMap<(&'a str, &'a str), Option<Type>>,
 }
 
+/// The names, the documented types, the excluded types and the values of the variables of an [`Env`].
+type Held<'a> = (
+    HashMap<&'a str, Vec<String>>,
+    HashMap<&'a str, Type>,
+    HashMap<&'a str, Vec<Atom>>,
+    HashMap<&'a str, usize>,
+);
+
 /// What a check or a write is about.
 #[derive(Clone, Copy)]
 enum Place<'a> {
@@ -405,6 +413,31 @@ impl<'a> Env<'a> {
                 self.properties.insert((object, property), value);
             }
         }
+    }
+
+    /// What the variables hold beyond their types.
+    fn held(&self) -> Held<'a> {
+        (
+            self.names.clone(),
+            self.documented.clone(),
+            self.excluded.clone(),
+            self.values.clone(),
+        )
+    }
+
+    fn hold(&mut self, (names, documented, excluded, values): Held<'a>) {
+        self.names = names;
+        self.documented = documented;
+        self.excluded = excluded;
+        self.values = values;
+    }
+
+    /// Whether the variable holds something beyond its type.
+    fn holds(&self, name: &str) -> bool {
+        self.values.contains_key(name)
+            || self.names.contains_key(name)
+            || self.documented.contains_key(name)
+            || self.excluded.contains_key(name)
     }
 
     /// Stops knowing what a variable held, once it is written.

@@ -986,7 +986,7 @@ struct NativeArm {
 }
 
 impl<'t, 'a> TypeResolver<'t, 'a> {
-    fn new(root: &'t Node<'a>, context: &FileContext<'a>) -> Self {
+    fn new(root: &'t Node<'a>, context: &'t FileContext<'a>) -> Self {
         let mut class_of = HashMap::new();
         let mut function_of = HashMap::new();
         inspect(root, &mut |node| {
