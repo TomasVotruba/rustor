@@ -139,6 +139,10 @@ impl Rule for AddArrowFunctionReturnType {
                             .expr
                             .as_ref()
                             .and_then(|expr| proven_members(expr, &flow, php)),
+                        object_cast: arrow_function
+                            .expr
+                            .as_ref()
+                            .and_then(|expr| object_cast_type(expr, &flow)),
                     },
                     self.collector.as_deref(),
                 ) && (type_name == "string" || !replacement_callbacks.contains(&address))
@@ -178,6 +182,8 @@ struct KnownVariables<'k> {
     is_array: bool,
     /// The type the flow pass proves for the expression.
     proven: Option<Members>,
+    /// The class an `(object)` cast returns, none inside where the flow pass knows none.
+    object_cast: Option<Option<String>>,
 }
 
 /// The native type the flow pass proves for an expression, None for one that never completes. A union is taken
@@ -271,8 +277,8 @@ fn arrow_function_type(
     {
         return Some(literal.to_string());
     }
-    if is_object_cast_array(expr) {
-        return Some("\\stdClass".to_string());
+    if let Some(object_cast) = &known.object_cast {
+        return object_cast.clone();
     }
     if !known.passed && replaces_in_mixed(expr, &resolver) {
         return render(&Members::from(["array".to_string(), "string".to_string()]), php);
@@ -290,12 +296,13 @@ fn arrow_function_type(
     render(&members, php)
 }
 
-/// Whether an expression casts an array literal to an object, a `stdClass` PHPStan reads by its shape.
-pub(crate) fn is_object_cast_array(expr: &Node<'_>) -> bool {
+/// The type of an expression casting to an object, as the flow pass reads it: the object cast, or a `stdClass`.
+/// None for another expression, none inside where the pass knows no type.
+pub(crate) fn object_cast_type(expr: &Node<'_>, flow: &TypeMap) -> Option<Option<String>> {
     match expr {
-        Node::ExprBrackets(node) => node.expr.as_ref().is_some_and(is_object_cast_array),
-        Node::ExprCastObject(cast) => matches!(cast.expr, Some(Node::ExprArray(_))),
-        _ => false,
+        Node::ExprBrackets(node) => object_cast_type(node.expr.as_ref()?, flow),
+        Node::ExprCastObject(_) => Some(flow.get(expr).map(|known| known.members().join("|"))),
+        _ => None,
     }
 }
 
@@ -2228,10 +2235,19 @@ class NodeBuilder implements NodeParentInterface
             ),
             // int cast
             ("fn ($value) => (int) $value", "fn ($value): int => (int) $value"),
-            // object cast
+            // object cast of what is no object, a stdClass
             (
                 "fn ($value) => (object) $value",
-                "fn ($value): object => (object) $value",
+                "fn ($value): \\stdClass => (object) $value",
+            ),
+            (
+                "fn (array $value) => (object) $value",
+                "fn (array $value): \\stdClass => (object) $value",
+            ),
+            // object cast of what may be an object
+            (
+                "fn (?Item $value) => (object) $value",
+                "fn (?Item $value) => (object) $value",
             ),
             // new of a plain class
             (

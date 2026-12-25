@@ -719,6 +719,21 @@ fn reads_an_item_of_preg_split_as_a_string_or_an_array() {
 }
 
 #[test]
+fn reads_an_object_cast_as_the_object_or_a_std_class() {
+    assert_eq!(
+        returned(
+            "class A {}
+            function run($value) { return (object) $value; }
+            function items(array $items) { return (object) $items; }
+            function kept(A $a) { return (object) $a; }
+            function either(?A $a) { return (object) $a; }
+            function called() { return (object) call(); }"
+        ),
+        ["\\stdClass", "\\stdClass", "\\A", "-", "-"]
+    );
+}
+
+#[test]
 fn bounds_a_type_check_call_by_bool() {
     with_root("<?php\nfunction run($value) { return is_int($value); }", |_, root| {
         let types = TypeMap::of(root, None);

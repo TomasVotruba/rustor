@@ -102,6 +102,11 @@ impl<'a> Flow<'a, '_> {
             Node::ExprCastInt(_) => self.children(expr, Atom::Int.into()),
             Node::ExprCastDouble(_) => self.children(expr, Atom::Float.into()),
             Node::ExprCastString(_) => self.children(expr, Atom::String.into()),
+            Node::ExprCastObject(cast) => {
+                let operand = cast.expr.as_ref()?;
+                let known = self.expression(operand);
+                object_cast(known, matches!(operand, Node::ExprVariable(_)))
+            }
             Node::ExprBinaryConcat(_) => self.concat_chain(expr),
             Node::ExprInstanceOf(check) => {
                 let value = self.children(expr, Type::bool());
@@ -767,6 +772,17 @@ fn concat(left: Option<&Type>, right: Option<&Type>) -> Option<Type> {
     let mut sides = left.into_iter().chain(right);
     let may_be_array = sides.any(|side| side.atoms().iter().any(Atom::is_array));
     (!may_be_array).then(|| Atom::String.into())
+}
+
+/// `(object)` keeps an object and makes a `stdClass` of anything else, an untyped variable included.
+fn object_cast(known: Option<Type>, is_variable: bool) -> Option<Type> {
+    let std_class = || Some(Atom::class("stdClass").into());
+    match known {
+        None => is_variable.then(std_class).flatten(),
+        Some(known) if known.atoms().iter().all(Atom::is_object) => Some(known),
+        Some(known) if !known.atoms().iter().any(Atom::is_object) => std_class(),
+        Some(_) => None,
+    }
 }
 
 /// An operand PHPStan reads as `mixed` when this pass does not know it: an untyped variable, property or call.
