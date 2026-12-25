@@ -46,6 +46,7 @@ use rustor_base::rule::internal::arrayvariable;
 use rustor_base::rule::internal::boolexpr;
 use rustor_base::rule::internal::byrefvariable::ByRefVariables;
 use rustor_base::rule::internal::callarg::is_first_class_callable;
+use rustor_base::rule::internal::flow::TypeMap;
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativefunction;
@@ -136,6 +137,7 @@ impl Rule for AddClosureReturnType {
         let mapped_items = array_map_items(root);
         let no_properties = PropertyTypes::new();
         let by_ref_variables = ByRefVariables::collect(root);
+        let var_tagged = var_tagged_variables(root);
         let mut changed = false;
 
         inspect_mut(root, &mut |node| {
@@ -249,6 +251,7 @@ impl Rule for AddClosureReturnType {
                     .resolve_returns(&returns)
                     .or_else(|| arrayvariable::resolve_return_type_in(&returns, statements))
                     .or_else(|| resolved_type(&returns, &resolver, php))
+                    .or_else(|| proven_type(&returns, &resolver, &flow, &var_tagged, php))
                     .or_else(|| {
                         self.allows(7, 1)
                             .then(|| classifier.resolve_nullable_returns(&returns))
@@ -1534,10 +1537,73 @@ fn closure_resolver<'c>(
 /// typed parameters, calls by the return types their methods declare, a
 /// ternary over typed branches or `null`, joined into one declaration.
 fn resolved_type(returns: &[&StmtReturn<'_>], resolver: &TypeResolver<'_>, php: Php) -> Option<String> {
+    joined_type(returns, php, &|expr| return_members(expr, resolver))
+}
+
+/// [`resolved_type`], a return the resolver cannot type taking the one scalar or array type the flow pass proves.
+/// Not where it reads a variable of var_tagged, which PHPStan types by the tag.
+fn proven_type(
+    returns: &[&StmtReturn<'_>],
+    resolver: &TypeResolver<'_>,
+    flow: &TypeMap,
+    var_tagged: &HashSet<String>,
+    php: Php,
+) -> Option<String> {
+    joined_type(returns, php, &|expr| {
+        return_members(expr, resolver).or_else(|| {
+            let known = flow.get_defined(expr)?.base().members();
+            let [member] = &known[..] else {
+                return None;
+            };
+            let mut tagged = false;
+            inspect(expr, &mut |node| {
+                tagged |= variable_name(Some(node)).is_some_and(|name| var_tagged.contains(name));
+                !tagged
+            });
+            (!tagged && matches!(member.as_str(), "string" | "int" | "float" | "bool" | "array"))
+                .then(|| Members::from([member.clone()]))
+        })
+    })
+}
+
+/// The variables of the statements under an inline `@var` tag, and the ones such a tag names.
+fn var_tagged_variables(root: &Node<'_>) -> HashSet<String> {
+    let mut tagged = HashSet::new();
+    inspect(root, &mut |node| {
+        if !matches!(node, Node::StmtExpression(_)) {
+            return true;
+        }
+        let comments = comment_text(node);
+        if !comments.contains("@var") {
+            return true;
+        }
+        let is_name = |character: char| character.is_alphanumeric() || character == '_' || character == '$';
+        tagged.extend(
+            comments
+                .split(|character| !is_name(character))
+                .filter_map(|word| word.strip_prefix('$'))
+                .map(str::to_string),
+        );
+        inspect(node, &mut |inner| {
+            if let Some(name) = variable_name(Some(inner)) {
+                tagged.insert(name.to_string());
+            }
+            true
+        });
+        true
+    });
+    tagged
+}
+
+fn joined_type(
+    returns: &[&StmtReturn<'_>],
+    php: Php,
+    members_of: &dyn Fn(&Node<'_>) -> Option<Members>,
+) -> Option<String> {
     // PHPStan joins the returned types in the order they appear, as Rector prints them
     let mut members = Members::default();
     for return_node in returns {
-        members.extend(return_members(return_node.expr.as_ref()?, resolver)?);
+        members.extend(members_of(return_node.expr.as_ref()?)?);
     }
     // `true` beside other types and `false` beside `bool` fold into `bool`, as
     // does a `false` only null joins before PHP 8.2
@@ -3326,6 +3392,18 @@ trait NestedElementQueryTrait
     }
 
     #[test]
+    fn types_a_return_only_the_flow_pass_proves() {
+        let body = "preg_match('/(a)/', $item, $matches);\n    return $matches[1] ?? '?';";
+        check(&closure("", body), &closure(": string", body));
+        let body =
+            "if (preg_match('/(a)/', $item, $matches)) {\n        return $matches[1];\n    }\n    return 'a' . $item;";
+        check(&closure("", body), &closure(": string", body));
+        // PHPStan reads the tag over the statement instead
+        let body = "/** @var Item $matches */\n    preg_match('/(a)/', $item, $matches);\n    return $matches[1];";
+        check(&closure("", body), &closure("", body));
+    }
+
+    #[test]
     fn leaves_a_captured_variable_of_unsure_type_untouched() {
         let source = r#"<?php
 namespace App;
@@ -3370,7 +3448,15 @@ class UsersController
         $g = function() use ($limit) { return $limit; };
     }
 }"#;
-        check(source, source);
+        // the flow pass proves what a call on a known object and a variable assigned once ahead return
+        let expected = source
+            .replace("use ($twice) {", "use ($twice): string {")
+            .replace("use ($nested) {", "use ($nested): string {")
+            .replace(
+                "$g = function() use ($limit) {",
+                "$g = function() use ($limit): string {",
+            );
+        check(source, &expected);
     }
 
     #[test]
@@ -3484,7 +3570,8 @@ class Asset
             .replace(
                 "$e = function($value, int $count) {",
                 "$e = function($value, int $count): float|int {",
-            );
+            )
+            .replace("$f = function(int $count) {", "$f = function(int $count): float {");
         check(source, &expected);
     }
 
