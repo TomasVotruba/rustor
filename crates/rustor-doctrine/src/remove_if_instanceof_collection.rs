@@ -117,7 +117,7 @@ impl Rule for RemoveIfInstanceofCollection {
             });
         }
         if ifs.values().any(|change| matches!(change, IfChange::Unwrap(_))) {
-            ifunwrap::rewrite(context.arena, root, &mut |if_node| match ifs
+            ifunwrap::rewrite(context, root, &mut |if_node| match ifs
                 .get(&(std::ptr::from_ref(&if_node.attributes) as usize))
             {
                 Some(IfChange::Unwrap(branch)) => *branch,

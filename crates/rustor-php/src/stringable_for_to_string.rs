@@ -10,7 +10,7 @@ use php_parser::ast::{
 };
 use php_parser::token::{Token, TokenId};
 use php_parser::version::Version;
-use php_parser::visitor::nsresolver::resolved_name;
+use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use rustor_base::classsignature::{Collector, Method};
 use rustor_base::rector::{FileContext, Rule};
@@ -119,8 +119,8 @@ impl Rule for StringableForToString {
                         ..Default::default()
                     };
                     // A parent may already implement Stringable, and only reflection could tell, so a class
-                    // that extends anything keeps its interface list.
-                    plan.add_interface = class.extends.is_none()
+                    // that extends anything but known classes without `__toString()` keeps its interface list.
+                    plan.add_interface = (class.extends.is_none() || has_no_stringable_ancestor(class, signatures))
                         && !implements_stringable(class)
                         && !inherits_stringable(class, signatures);
                     plans.insert(class_address(class), plan);
@@ -478,7 +478,15 @@ fn node_address(node: &Node<'_>) -> usize {
 
 /// Whether a value is known to be a string or null.
 fn is_nullable_string(expr: &Node<'_>, context: &Context<'_, '_, '_>) -> bool {
-    is_string(expr, context) || context.members.get(&node_address(expr)) == Some(&Member::NullableString)
+    is_string(expr, context)
+        || context.members.get(&node_address(expr)) == Some(&Member::NullableString)
+        || context.flow.documented(expr).is_some_and(|known| {
+            !known.is_never()
+                && known
+                    .atoms()
+                    .iter()
+                    .all(|atom| matches!(atom, Atom::String | Atom::Null))
+        })
 }
 
 /// Lowercased names of the class's methods that declare a plain `: string` return type.
@@ -600,6 +608,17 @@ fn implements_stringable(class: &StmtClass<'_>) -> bool {
         .iter()
         .flatten()
         .any(|implemented| last_name_part(implemented).eq_ignore_ascii_case("Stringable"))
+}
+
+/// Whether every class and interface above the class is known, none is Stringable and none declares `__toString()`,
+/// which makes a class Stringable for reflection.
+fn has_no_stringable_ancestor(class: &StmtClass<'_>, signatures: &Collector) -> bool {
+    attributes_resolved_name(&class.attributes).is_some_and(|class_fqn| {
+        signatures
+            .ancestry(class_fqn)
+            .is_some_and(|ancestry| !ancestry.contains("stringable"))
+            && signatures.ancestor_declares_method(class_fqn, "__toString") == Some(false)
+    })
 }
 
 /// Whether an implemented interface is known to extend Stringable.
@@ -1007,6 +1026,27 @@ mod tests {
         rustor_base::testing::with_root(source, |_, root| signatures.collect(root));
         let rule = StringableForToString::with_collector(None, Arc::new(signatures));
         assert_rule(&rule, source, expected);
+    }
+
+    #[test]
+    fn keeps_a_call_to_a_project_string_function_uncast() {
+        let source = "<?php\nnamespace App;\n\nfunction e($value): string\n{\n    return '';\n}\n\nfinal class Action implements \\Stringable\n{\n    public function __toString(): string\n    {\n        return rand() ? e(1) : (string) $this->render();\n    }\n}";
+        check_with_signatures(source, source);
+    }
+
+    #[test]
+    fn keeps_a_coalesce_of_a_documented_nullable_string_property_uncast() {
+        let source = "<?php\nclass A implements \\Stringable\n{\n    /**\n     * @var string\n     */\n    protected $string;\n\n    /**\n     * @var string|null\n     */\n    protected $translation;\n\n    public function __toString(): string\n    {\n        return $this->translation ?? $this->string;\n    }\n}";
+        check_with_signatures(source, source);
+    }
+
+    #[test]
+    fn adds_the_interface_below_known_parents_without_to_string() {
+        let source = "<?php\nnamespace App;\n\nclass Schema\n{\n}\n\nabstract class Type extends Schema\n{\n    public function __toString(): string\n    {\n        return 'type';\n    }\n}\n\nclass StringType extends Type\n{\n    public function __toString(): string\n    {\n        return 'string';\n    }\n}\n\nclass Unknown extends Missing\n{\n    public function __toString(): string\n    {\n        return 'unknown';\n    }\n}";
+        check_with_signatures(
+            source,
+            &source.replace("Type extends Schema\n", "Type extends Schema implements \\Stringable\n"),
+        );
     }
 
     #[test]

@@ -316,6 +316,32 @@ fn types_calls_by_their_declaration() {
 }
 
 #[test]
+fn types_a_project_function_call_by_its_native_return_type() {
+    assert_eq!(
+        returned(
+            "if (! function_exists('e')) { function e($value): string { return ''; } }
+            function &reference(): array { static $items = []; return $items; }
+            function documented() { return ''; }
+            function run() { return e(1); }
+            function items() { return reference(); }
+            function untyped() { return documented(); }"
+        ),
+        ["string", "-", "string", "string", "-", "-"]
+    );
+}
+
+#[test]
+fn splits_an_iterable_into_an_array_and_a_traversable() {
+    assert_eq!(
+        returned(
+            "function run(iterable $other) { if (is_array($other)) { return $other; } return $other; }
+            function mixed(iterable|string $other) { if (is_array($other)) { return 1; } return $other; }"
+        ),
+        ["array", "\\Traversable", "int", "-"]
+    );
+}
+
+#[test]
 fn leaves_out_a_repeated_nullable_call() {
     assert_eq!(
         returned(

@@ -457,6 +457,12 @@ impl Collector {
         self.unset_properties.contains(property_name)
     }
 
+    /// The name a class-like is declared with, a vendor one too; None when it is unknown or declared twice.
+    pub fn declared_name(&self, class_fqn: &str) -> Option<&str> {
+        let declared = self.class(&normalize(class_fqn))?;
+        (!declared.ambiguous).then_some(declared.name.as_str())
+    }
+
     /// The name a class is declared with and the file it was collected from; None when the class is not
     /// collected, declared twice or collected without a file.
     pub fn class_file(&self, class_fqn: &str) -> Option<(&str, &Path)> {

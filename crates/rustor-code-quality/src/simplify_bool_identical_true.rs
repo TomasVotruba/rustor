@@ -12,6 +12,7 @@ use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr::{is_bool, is_false, is_true, negate};
+use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nativetype::{self, Kind};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, leading_token, replace, set_leading_trivia};
@@ -72,7 +73,12 @@ impl Rule for SimplifyBoolIdenticalTrue {
             let tree: &Node<'a> = root;
             let mut resolver = None;
             let mut is_bool_expression = |expr: &Node<'_>| {
-                if is_bool(expr) {
+                // PHPStan types `@rename()` as `rename()`
+                let quiet = match expr {
+                    Node::ExprErrorSuppress(suppress) => suppress.expr.as_ref().unwrap_or(expr),
+                    _ => expr,
+                };
+                if is_bool(expr) || nativefunction::is_bool_call(quiet) {
                     return true;
                 }
                 if !matches!(expr, Node::ExprVariable(_)) {
@@ -189,6 +195,20 @@ mod tests {
 $match = in_array($value, $items, true) === true;",
                 "<?php
 $match = in_array($value, $items, true);",
+            ),
+            // drops === true after a native bool function call, error suppressed
+            (
+                "<?php
+$moved = @rename($from, $to) === true;",
+                "<?php
+$moved = @rename($from, $to);",
+            ),
+            // keeps a call that may return false or a string
+            (
+                "<?php
+$read = file_get_contents($path) !== false;",
+                "<?php
+$read = file_get_contents($path) !== false;",
             ),
             // drops !== false after a bool function call
             (

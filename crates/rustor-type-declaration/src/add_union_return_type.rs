@@ -968,6 +968,20 @@ mod tests {
     }
 
     #[test]
+    fn types_a_ternary_by_the_branch_that_holds_the_other() {
+        check(
+            &method(
+                "public function run(string $a, \\Countable|string $b)",
+                "return rand(0, 1) ? $a : $b;",
+            ),
+            &method(
+                "public function run(string $a, \\Countable|string $b): \\Countable|string",
+                "return rand(0, 1) ? $a : $b;",
+            ),
+        );
+    }
+
+    #[test]
     fn folds_a_class_next_to_an_anonymous_class_into_object() {
         check(
             &method(

@@ -1,6 +1,7 @@
 //! Applies AST refactoring rules to parsed PHP source.
 
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -11,6 +12,7 @@ use crate::classsignature::Collector;
 use crate::rule::internal::docclass::ClassHierarchy;
 use crate::rule::internal::flow::TypeMap;
 use crate::rule::internal::nativetype::{Facts, FactsKey, Narrowings};
+use crate::rule::internal::nodeutil::node_id;
 use crate::rule::internal::types::{FileTypes, TypeCache, Types};
 
 /// A single AST refactoring. Rules mutate the tree in place.
@@ -45,6 +47,11 @@ pub struct FileContext<'a> {
     native_facts: RefCell<Vec<(FactsKey, Rc<Facts>)>>,
     /// The narrowings of the native type resolvers of the tree as it is, by root address.
     native_narrowings: RefCell<Vec<(usize, Rc<Narrowings>)>>,
+    /// The type nodes Rector builds as a class name, by address: it reads no type there until the next run.
+    class_named_types: RefCell<HashSet<usize>>,
+    /// The statements put in place of another one, by node id: php-parser prints one as inserted, without the blank
+    /// lines ahead, once the statements after it go too.
+    replacements: RefCell<HashSet<usize>>,
 }
 
 /// The signatures the types of a file are read with.
@@ -72,7 +79,34 @@ impl<'a> FileContext<'a> {
             types: RefCell::default(),
             native_facts: RefCell::default(),
             native_narrowings: RefCell::default(),
+            class_named_types: RefCell::default(),
+            replacements: RefCell::default(),
         }
+    }
+
+    /// Notes a statement a rule put in place of another one.
+    pub fn mark_replacement(&self, statement: &Node<'_>) {
+        self.replacements.borrow_mut().insert(node_id(statement));
+    }
+
+    /// Whether a rule put the statement in place of another one in this run.
+    pub fn is_replacement(&self, statement: &Node<'_>) -> bool {
+        self.replacements.borrow().contains(&node_id(statement))
+    }
+
+    /// Notes a keyword type a rule added where Rector builds a class name of it, as `new Name('array')`.
+    pub fn mark_class_named_type(&self, type_node: &Node<'_>) {
+        if let Node::Identifier(identifier) = type_node {
+            self.class_named_types
+                .borrow_mut()
+                .insert(std::ptr::from_ref(&**identifier) as usize);
+        }
+    }
+
+    /// Whether the type was added in this run as a class name, which Rector's docblock rules read as `mixed`.
+    pub fn is_class_named_type(&self, type_node: &Node<'_>) -> bool {
+        matches!(type_node, Node::Identifier(identifier)
+            if self.class_named_types.borrow().contains(&(std::ptr::from_ref(&**identifier) as usize)))
     }
 
     /// A context for the root of the file at path.

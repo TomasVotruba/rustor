@@ -40,9 +40,11 @@ impl Rule for ForeachToArrayAny {
         {
             return false;
         }
+        let types = context.file_types_alone(root);
         foreachcallback::rewrite(
             context.arena,
             root,
+            &types,
             &Shape {
                 function: "array_any",
                 initial: "false",
@@ -63,6 +65,74 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         assert_rule(&ForeachToArrayAny::new(), source, expected);
+    }
+
+    #[test]
+    fn folds_a_loop_over_an_array_property_below_another_statement() {
+        check(
+            r"<?php
+final class MatchesEnum
+{
+    public function __construct(private array $values)
+    {
+    }
+
+    public function matches(mixed $value): bool
+    {
+        if (! is_array($value)) {
+            return in_array($value, array_filter($this->values, fn (mixed $allowed) => ! is_array($allowed)), true);
+        }
+
+        $value = array_values($value);
+
+        foreach ($this->values as $allowed) {
+            if (is_array($allowed) && array_values($allowed) === $value) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}",
+            r"<?php
+final class MatchesEnum
+{
+    public function __construct(private array $values)
+    {
+    }
+
+    public function matches(mixed $value): bool
+    {
+        if (! is_array($value)) {
+            return in_array($value, array_filter($this->values, fn (mixed $allowed) => ! is_array($allowed)), true);
+        }
+
+        $value = array_values($value);
+        return array_any($this->values, fn($allowed) => is_array($allowed) && array_values($allowed) === $value);
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_loop_over_a_property_that_may_hold_no_array() {
+        let source = r"<?php
+final class MatchesEnum
+{
+    private $values;
+
+    public function matches(mixed $value): bool
+    {
+        foreach ($this->values as $allowed) {
+            if ($allowed === $value) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}";
+        check(source, source);
     }
 
     #[test]

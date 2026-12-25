@@ -112,6 +112,9 @@ impl Rule for RemoveRedundantTags {
                 Node::StmtClassMethod(method) => {
                     let address = &**method as *const _ as usize;
                     let mut signature = Signature::read(method.params.as_deref(), method.return_type.as_ref());
+                    if pruner.rector {
+                        signature.forget_class_named_types(method.params.as_deref(), context);
+                    }
                     signature.self_class = method_classes.get(&address).map(|name| pruner.imports.resolve(name));
                     signature.in_final_class = final_class_methods.contains(&address);
                     if let Some(class) = &signature.self_class
@@ -261,6 +264,28 @@ impl Signature {
         }
         signature
     }
+
+    /// Leaves out the parameter types Rector reads as `mixed`: their tags stay.
+    fn forget_class_named_types(&mut self, params: Option<&[Node<'_>]>, context: &FileContext<'_>) {
+        let mut index = 0;
+        for param in params.unwrap_or_default() {
+            let Node::Parameter(parameter) = param else {
+                continue;
+            };
+            let Some(param_type) = &parameter.r#type else {
+                continue;
+            };
+            if !context.is_class_named_type(param_type) {
+                index += 1;
+                continue;
+            }
+            self.native_types.remove(index);
+            if let Some(name) = variable_name(parameter.var.as_ref()) {
+                self.declared_types.remove(name);
+                self.native_spellings.remove(name);
+            }
+        }
+    }
 }
 
 struct Pruner<'r> {
@@ -295,9 +320,10 @@ impl Pruner<'_> {
 
         if self.returns
             && let Some(native_return) = &signature.native_return
-            && !ancestor_documents_another_return(&new_value, native_return, signature)
+            && !ancestor_documents_another_return(&new_value, signature)
             && let Some(pruned) = prune_return_lines(&new_value, native_return, &self.imports, &|doc| {
                 !says_static_over_another(doc, native_return) && self.same_type(native_return, doc, signature)
+                    || self.rector && replaces_scalar(native_return, doc, false)
             })
         {
             new_value = pruned;
@@ -433,6 +459,7 @@ impl Pruner<'_> {
                 .unwrap_or_default();
             if *declared_type != canonical_type(&param.r#type) {
                 if self.same_type(native_spelling, &param.r#type, signature)
+                    || self.rector && replaces_scalar(native_spelling, &param.r#type, true)
                     || self
                         .imports
                         .collapses_to_class(&param.r#type, native_spelling, self.class_registry)
@@ -465,39 +492,69 @@ fn removed_lines(original: &str, pruned: &str) -> HashSet<usize> {
     removed
 }
 
-/// Removes a `@return` line that tells nothing past the declared return type.
-/// A tag with a description stays.
 /// Whether an ancestor documents a return type other than the method's own
 /// tag, as a narrower `array<string, Foo>` over a child's `array`: dropping the
-/// child's tag would hand the method the ancestor's type. An ancestor type that
-/// does not fit the native one, as `false` over a native `string`, hands nothing.
-fn ancestor_documents_another_return(comment: &str, native_return: &str, signature: &Signature) -> bool {
+/// child's tag would hand the method the ancestor's type. As Rector compares
+/// PHPStan's type with its own, an ancestor tag naming a class, `self`, `static`
+/// or `$this` is always another type, and a `mixed` one documents nothing.
+fn ancestor_documents_another_return(comment: &str, signature: &Signature) -> bool {
     let Some(return_tag) = parse(comment).return_tag else {
         return false;
     };
     let own = scalar_canonical_type(&return_tag.r#type);
-    signature
-        .inherited_returns
-        .iter()
-        .any(|inherited| scalar_canonical_type(inherited) != own && may_narrow_native(inherited, native_return))
+    signature.inherited_returns.iter().any(|inherited| {
+        let inherited = scalar_canonical_type(inherited);
+        inherited != "mixed" && (inherited != own || names_an_object(&inherited))
+    })
 }
 
-/// Whether a documented type may narrow the native one: any generic, shape or
-/// class member may, a keyword member only when the native type holds it.
-fn may_narrow_native(docblock_type: &str, native_return: &str) -> bool {
-    if docblock_type.contains(['<', '>', '(', ')', '{', '}', '[', ']']) {
-        return true;
-    }
-    let native = scalar_canonical_type(native_return);
-    let native_members: Vec<&str> = native.split('|').collect();
-    scalar_canonical_type(docblock_type).split('|').all(|member| {
-        if !is_reserved_type_name(member) {
-            return true;
-        }
-        native_members.contains(&member)
-            || native_members.contains(&"mixed")
-            || (matches!(member, "true" | "false") && native_members.contains(&"bool"))
+/// Whether a member of the type is a class name, `self`, `static`, `parent` or `$this`.
+fn names_an_object(canonical: &str) -> bool {
+    canonical.split(['|', '&']).any(|member| {
+        let member = member.trim_start_matches('?').trim_end_matches("[]");
+        matches!(member, "self" | "static" | "parent") || !is_reserved_type_name(member)
     })
+}
+
+/// Whether a tag documents scalars the native scalar type replaced, as `@return bool` over `int|false`: Rector takes
+/// two scalar types of another kind for equal, once `true` and `false` read as `bool`. A tag narrowing the native
+/// type stays, and so do two different unions and a `@return` union holding `true` or `false`.
+fn replaces_scalar(native_spelling: &str, docblock_spelling: &str, is_param: bool) -> bool {
+    let native = scalar_canonical_type(native_spelling);
+    let docblock = scalar_canonical_type(docblock_spelling);
+    let native: Vec<&str> = native.split('|').collect();
+    let docblock: Vec<&str> = docblock.split('|').collect();
+    let is_scalar = |member: &&str| matches!(*member, "int" | "float" | "string" | "bool" | "true" | "false");
+    let is_bool_value = |member: &&str| matches!(*member, "true" | "false");
+    if !native.iter().all(is_scalar) || !docblock.iter().all(is_scalar) {
+        return false;
+    }
+    if !is_param && docblock.len() > 1 && docblock.iter().any(is_bool_value) {
+        return false;
+    }
+    let narrows = docblock
+        .iter()
+        .all(|member| native.contains(member) || is_bool_value(member) && native.contains(&"bool"));
+    if narrows {
+        return false;
+    }
+    fn kinds<'m>(members: &[&'m str]) -> Vec<&'m str> {
+        let mut kinds: Vec<&str> = members
+            .iter()
+            .map(|member| {
+                if matches!(*member, "true" | "false") {
+                    "bool"
+                } else {
+                    member
+                }
+            })
+            .collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        kinds
+    }
+    let (native, docblock) = (kinds(&native), kinds(&docblock));
+    native == docblock || native.len() == 1 || docblock.len() == 1
 }
 
 /// [`canonical_type`] with keyword members lowercased and the `boolean`,
@@ -517,6 +574,8 @@ fn scalar_canonical_type(type_text: &str) -> String {
     members.join("|")
 }
 
+/// Removes a `@return` line that tells nothing past the declared return type.
+/// A tag with a description stays.
 fn prune_return_lines(
     comment: &str,
     native_return: &str,
@@ -976,8 +1035,12 @@ fn concat_parts(part_lists: &[&[Node<'_>]]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::RemoveRedundantTags;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::classresolver::Registry;
+    use rustor_base::rector::Rector;
+    use rustor_base::testing::{assert_rule, print, with_root};
 
     #[test]
     fn keeps_the_method_indentation_when_a_misindented_docblock_goes() {
@@ -1168,10 +1231,8 @@ class Child extends Base
     }
 
     #[test]
-    fn removes_a_return_tag_over_a_parent_tag_the_native_type_does_not_fit() {
-        assert_rule(
-            &RemoveRedundantTags::new().return_only(),
-            r#"<?php
+    fn keeps_a_return_tag_over_another_parent_tag_the_native_type_does_not_fit() {
+        let source = r#"<?php
 namespace App;
 
 abstract class Secure_Controller
@@ -1182,6 +1243,13 @@ abstract class Secure_Controller
     public function getIndex()
     {
         return false;
+    }
+
+    /**
+     * @return bool|null
+     */
+    public function handle()
+    {
     }
 }
 
@@ -1194,29 +1262,325 @@ class Office extends Secure_Controller
     {
         return view('home/office');
     }
+
+    /**
+     * @return void
+     */
+    public function handle(): void
+    {
+    }
+}"#;
+        assert_rule(&RemoveRedundantTags::new().return_only(), source, source);
+    }
+
+    #[test]
+    fn keeps_a_return_tag_over_an_ancestor_tag_naming_an_object() {
+        let source = r#"<?php
+namespace App;
+
+interface Factory
+{
+    /**
+     * @return \App\Cookie
+     */
+    public function make();
+
+    /**
+     * @return static
+     */
+    public function forUser();
+
+    /**
+     * @return Cookie|null
+     */
+    public function find();
+}
+
+class CookieJar implements Factory
+{
+    /**
+     * @return \App\Cookie
+     */
+    public function make(): \App\Cookie
+    {
+        return new Cookie();
+    }
+
+    /**
+     * @return static
+     */
+    public function forUser(): static
+    {
+        return new static();
+    }
+
+    /**
+     * @return Cookie|null
+     */
+    public function find(): ?Cookie
+    {
+        return null;
+    }
+}"#;
+        assert_rule(&RemoveRedundantTags::new().return_only(), source, source);
+    }
+
+    #[test]
+    fn keeps_a_return_tag_over_another_tag_of_a_trait_of_a_parent() {
+        let source = r#"<?php
+namespace App;
+
+trait HasParameters
+{
+    /**
+     * @return array<string, int>
+     */
+    protected function getOptions()
+    {
+        return [];
+    }
+}
+
+class Command
+{
+    use HasParameters;
+}
+
+class RollbackCommand extends Command
+{
+    /**
+     * @return array
+     */
+    protected function getOptions(): array
+    {
+        return [];
+    }
+}"#;
+        assert_rule(&RemoveRedundantTags::new().return_only(), source, source);
+    }
+
+    #[test]
+    fn removes_a_return_tag_over_a_mixed_or_equal_keyword_ancestor_tag() {
+        assert_rule(
+            &RemoveRedundantTags::new().return_only(),
+            r#"<?php
+namespace App;
+
+interface Reader
+{
+    /**
+     * @return mixed
+     */
+    public function read();
+
+    /**
+     * @return string|int
+     */
+    public function key();
+}
+
+class FileReader implements Reader
+{
+    /**
+     * @return string
+     */
+    public function read(): string
+    {
+        return '';
+    }
+
+    /**
+     * @return int|string
+     */
+    public function key(): int|string
+    {
+        return 1;
+    }
 }"#,
             r#"<?php
 namespace App;
 
-abstract class Secure_Controller
+interface Reader
 {
     /**
-     * @return false
+     * @return mixed
      */
-    public function getIndex()
-    {
-        return false;
-    }
+    public function read();
+
+    /**
+     * @return string|int
+     */
+    public function key();
 }
 
-class Office extends Secure_Controller
+class FileReader implements Reader
 {
-    public function getIndex(): string
+    public function read(): string
     {
-        return view('home/office');
+        return '';
+    }
+
+    public function key(): int|string
+    {
+        return 1;
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn rector_removes_tags_of_scalars_the_native_scalar_type_replaced() {
+        let source = r#"<?php
+namespace App;
+
+class V {
+    /**
+     * @return int|string
+     */
+    public function a(): int|float
+    {
+        return 1;
+    }
+    /**
+     * @return int|false
+     */
+    public function b(): string
+    {
+        return 1;
+    }
+    /**
+     * @return true
+     */
+    public function c(): int
+    {
+        return 1;
+    }
+    /**
+     * @return bool
+     */
+    public function d(): int|bool
+    {
+        return 1;
+    }
+    /**
+     * @return int|bool
+     */
+    public function e(): int|false
+    {
+        return 1;
+    }
+    /**
+     * @return float
+     */
+    public function f(): int
+    {
+        return 1;
+    }
+    /**
+     * @return array
+     */
+    public function g(): int
+    {
+        return 1;
+    }
+    /**
+     * @return string|null
+     */
+    public function h(): int
+    {
+        return 1;
+    }
+    /**
+     * @return string|null
+     */
+    public function i(): string
+    {
+        return 1;
+    }
+    /**
+     * @param int $a
+     * @param int|string $b
+     * @param bool $c
+     * @param int|false $d
+     * @param float $e
+     * @return void
+     */
+    public function p(string $a, string $b, int|false $c, string $d, string|int $e)
+    {
+        echo 1;
+    }
+}"#;
+        let expected = r#"<?php
+namespace App;
+
+class V {
+    /**
+     * @return int|string
+     */
+    public function a(): int|float
+    {
+        return 1;
+    }
+    /**
+     * @return int|false
+     */
+    public function b(): string
+    {
+        return 1;
+    }
+    public function c(): int
+    {
+        return 1;
+    }
+    /**
+     * @return bool
+     */
+    public function d(): int|bool
+    {
+        return 1;
+    }
+    public function e(): int|false
+    {
+        return 1;
+    }
+    public function f(): int
+    {
+        return 1;
+    }
+    /**
+     * @return array
+     */
+    public function g(): int
+    {
+        return 1;
+    }
+    /**
+     * @return string|null
+     */
+    public function h(): int
+    {
+        return 1;
+    }
+    public function i(): string
+    {
+        return 1;
+    }
+    /**
+     * @return void
+     */
+    public function p(string $a, string $b, int|false $c, string $d, string|int $e)
+    {
+        echo 1;
+    }
+}"#;
+        let registry = Arc::new(Registry::new());
+        let returns = RemoveRedundantTags::with_registry(Arc::clone(&registry)).return_only();
+        let params = RemoveRedundantTags::with_registry(registry).param_only();
+        let actual = with_root(source, |arena, root| {
+            Rector::new(vec![Box::new(returns), Box::new(params)]).process(arena, root);
+            print(root)
+        });
+        assert_eq!(actual, expected);
     }
 
     #[test]

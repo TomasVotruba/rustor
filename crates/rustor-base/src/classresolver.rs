@@ -226,6 +226,7 @@ impl Registry {
                 })
                 .collect(),
             traits: trait_fqns(stmts),
+            doc_returns: doc_returns(stmts),
             properties: declared_properties(stmts).into_iter().map(|(name, _)| name).collect(),
             written_properties: propertywrite::collect(trait_node).counts.into_keys().collect(),
             typed_abstract_methods: stmts
@@ -700,7 +701,7 @@ impl Registry {
         parents
     }
 
-    /// The `@return` types the ancestors of the class - parents and interfaces,
+    /// The `@return` types the ancestors of the class - parents, interfaces and traits,
     /// through any number of collected declarations - document for the method.
     /// Unknown or ambiguous ancestors are skipped.
     pub fn ancestor_doc_returns(&self, class_fqn: &str, method_name: &str) -> Vec<&str> {
@@ -768,9 +769,12 @@ impl Registry {
         self.unambiguous(class_fqn).is_some()
     }
 
-    /// The name of a class declared exactly once, spelled as declared.
+    /// The name of a class declared exactly once, spelled as declared; a vendor class is read from its file.
     pub fn declared_name(&self, class_fqn: &str) -> Option<&str> {
-        self.unambiguous(class_fqn).map(|data| data.name.as_str())
+        if let Some(data) = self.classes.get(&key(class_fqn)) {
+            return (!data.ambiguous).then_some(data.name.as_str());
+        }
+        self.signatures.as_ref()?.declared_name(class_fqn)
     }
 
     /// Whether the class is the target of a `new` anywhere in the collected
@@ -786,7 +790,7 @@ fn key(fqn: &str) -> String {
 }
 
 fn ancestors_of(data: &ClassData) -> Vec<&str> {
-    let mut ancestors: Vec<&str> = data.interfaces.iter().map(String::as_str).collect();
+    let mut ancestors: Vec<&str> = data.interfaces.iter().chain(&data.traits).map(String::as_str).collect();
     if !data.parent.is_empty() {
         ancestors.push(&data.parent);
     }

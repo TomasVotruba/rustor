@@ -102,6 +102,12 @@ impl Rule for AddMagicMethodParamType {
                         method.params.as_mut().and_then(|params| params.get_mut(*index))
                     {
                         add_type(context.arena, parameter, type_name);
+                        // Rector adds `array` as `new Name('array')`
+                        if *type_name == "array"
+                            && let Some(type_node) = &parameter.r#type
+                        {
+                            context.mark_class_named_type(type_node);
+                        }
                     }
                 }
                 if decision.mixed_return {

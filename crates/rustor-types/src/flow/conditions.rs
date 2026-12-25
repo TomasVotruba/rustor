@@ -321,6 +321,10 @@ impl<'a> Flow<'a, '_> {
             let Some(known) = known else {
                 return (Some(checked.clone()), None);
             };
+            // an iterable is an array or a Traversable
+            if checked.atoms() == [Atom::ARRAY] && known.atoms() == [Atom::ITERABLE] {
+                return (Some(checked.clone()), Some(Atom::class("Traversable").into()));
+            }
             // an iterable or a callable may be an array or a string too
             if known
                 .atoms()

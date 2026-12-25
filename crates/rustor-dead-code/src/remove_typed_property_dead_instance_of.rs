@@ -116,7 +116,7 @@ impl Rule for RemoveTypedPropertyDeadInstanceOf {
         if dead.is_empty() {
             return false;
         }
-        ifunwrap::rewrite(context.arena, root, &mut |if_node| {
+        ifunwrap::rewrite(context, root, &mut |if_node| {
             dead.get(&address(if_node)).copied().unwrap_or_default()
         });
         true

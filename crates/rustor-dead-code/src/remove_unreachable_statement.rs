@@ -10,6 +10,7 @@ use php_parser::ast::{Node, StmtIf, StmtSwitch, StmtTry, Vec};
 use php_parser::visitor::walk_mut::walk_mut;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::blankline::collapse_before;
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect};
 
 /// Removes the statements that follow an unconditional exit from a block.
@@ -20,11 +21,19 @@ impl Rule for RemoveUnreachableStatement {
         "remove-unreachable-statement"
     }
 
-    fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
+    fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut changed = false;
         walk_mut(root, &mut |node| {
-            if let Some(Some(statements)) = statements_mut(node) {
-                changed |= trim(statements);
+            if let Some(Some(statements)) = statements_mut(node)
+                && trim(statements)
+            {
+                changed = true;
+                // one statement for two, as an unwrapped `if` and the tail it ends: php-parser inserts it
+                if let Some(last) = statements.last_mut()
+                    && context.is_replacement(last)
+                {
+                    collapse_before(context.arena, last);
+                }
             }
         });
         changed
