@@ -2,20 +2,22 @@
 //! becomes `const string NAME = 'x';`.
 //!
 //! A constant a subclass can redeclare is left alone, since the type would bind the redeclaration too. So only a
-//! private constant, a `final` one, or one of a final class qualifies, and outside a private constant the class may
-//! not extend, implement or use anything that could declare the same name. The type is read from syntax, following
+//! private constant, a `final` one, or one of a final class qualifies, and no class, interface or trait above may
+//! declare the same name: given the project's class signatures, as Rector checks, else outside a private constant
+//! the class may not extend, implement or use anything. The type is read from syntax, following
 //! a fetch of another constant (`B::NAME`, `self::NAME`) to its value when the class that declares it sits in the
 //! same file or, given the project's constants, holds a literal elsewhere, and reading a PHP core constant like
 //! `PHP_INT_MAX` by its fixed type. Rector's treatClassesAsFinal() option makes every class that is not abstract
 //! count as final.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{ExprClassConstFetch, Node, StmtClass, StmtClassConstList, StmtConstant};
 use php_parser::token::TokenId;
 use php_parser::version::Version;
 use php_parser::visitor::leading::leading_token_mut;
-use php_parser::visitor::nsresolver::resolved_name;
+use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock;
@@ -23,6 +25,7 @@ use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier, identif
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia, token_text};
 use rustor_base::rule::internal::tokens;
 
+use rustor_base::classsignature::Collector;
 pub use rustor_base::classsignature::ConstantLookup;
 
 /// Types class constants from their literal values.
@@ -31,6 +34,7 @@ pub struct AddTypeToConst {
     php_version: Option<Version>,
     treat_classes_as_final: bool,
     project_constants: Option<ConstantLookup>,
+    signatures: Option<Arc<Collector>>,
 }
 
 impl AddTypeToConst {
@@ -44,6 +48,12 @@ impl AddTypeToConst {
     /// Lets a fetch of a constant declared in another file be typed from that constant's value.
     pub fn with_project_constants(mut self, lookup: ConstantLookup) -> Self {
         self.project_constants = Some(lookup);
+        self
+    }
+
+    /// Knows the classes and interfaces above a class, so a constant none of them declares can be typed.
+    pub fn with_signatures(mut self, signatures: Arc<Collector>) -> Self {
+        self.signatures = Some(signatures);
         self
     }
 
@@ -72,6 +82,7 @@ impl Rule for AddTypeToConst {
                 classes: collect_classes(root).unwrap_or_default(),
                 visiting: HashSet::new(),
                 project_constants: self.project_constants.as_ref(),
+                signatures: self.signatures.as_deref(),
             };
             inspect(root, &mut |node| {
                 if let Node::StmtClass(class) = node
@@ -148,6 +159,7 @@ struct ConstantResolver<'t, 'a, 'l> {
     classes: HashMap<String, &'t StmtClass<'a>>,
     visiting: HashSet<usize>,
     project_constants: Option<&'l ConstantLookup>,
+    signatures: Option<&'l Collector>,
 }
 
 impl<'t, 'a> ConstantResolver<'t, 'a, '_> {
@@ -159,20 +171,34 @@ impl<'t, 'a> ConstantResolver<'t, 'a, '_> {
     ) {
         let statements = class.stmts.as_deref().unwrap_or_default();
         // a trait constant must stay compatible with the class one, type included
-        if statements
+        let uses_trait = statements
             .iter()
-            .any(|statement| matches!(statement, Node::StmtTraitUse(_)))
-        {
+            .any(|statement| matches!(statement, Node::StmtTraitUse(_)));
+        if uses_trait && self.signatures.is_none() {
             return;
         }
 
         let class_final = treated_as_final || has_modifier_in(class.modifiers.as_deref(), "final");
         let class_abstract = has_modifier_in(class.modifiers.as_deref(), "abstract");
-        let inherits = class.extends.is_some()
+        let inherits = uses_trait
+            || class.extends.is_some()
             || class
                 .implements
                 .as_ref()
                 .is_some_and(|implements| !implements.is_empty());
+        let class_name = attributes_resolved_name(&class.attributes);
+        // as in Rector, a constant no class or interface above declares; without the signatures only a private one
+        let signatures = self.signatures;
+        let guarded_by_ancestor = |list: &StmtClassConstList<'_>| match (signatures, class_name) {
+            (Some(signatures), Some(class_name)) => list.consts.iter().flatten().any(|constant| {
+                let Node::StmtConstant(constant) = constant else {
+                    return true;
+                };
+                identifier_name(constant.name.as_ref())
+                    .is_none_or(|name| signatures.ancestor_declares_constant(class_name, name) != Some(false))
+            }),
+            _ => !has_modifier_in(list.modifiers.as_deref(), "private"),
+        };
 
         for statement in statements {
             let Node::StmtClassConstList(list) = statement else {
@@ -181,13 +207,13 @@ impl<'t, 'a> ConstantResolver<'t, 'a, '_> {
             if list.r#type.is_some() {
                 continue;
             }
-            if !has_modifier_in(list.modifiers.as_deref(), "private") {
-                if inherits || class_abstract {
-                    continue;
-                }
-                if !class_final && !has_modifier_in(list.modifiers.as_deref(), "final") {
-                    continue;
-                }
+            if !has_modifier_in(list.modifiers.as_deref(), "private")
+                && (class_abstract || (!class_final && !has_modifier_in(list.modifiers.as_deref(), "final")))
+            {
+                continue;
+            }
+            if inherits && guarded_by_ancestor(list) {
+                continue;
             }
             if let Some(type_name) = self.list_type(list, class) {
                 decisions.insert(node_id(statement), type_name);
@@ -467,6 +493,56 @@ mod tests {
     fn leaves_a_final_class_with_a_parent_untouched() {
         let source = "<?php final class A extends B { public const A = 'a'; }";
         assert_rule(&AddTypeToConst::default(), source, source);
+    }
+
+    #[test]
+    fn types_a_constant_no_ancestor_declares() {
+        let source = |name: &str, scale: &str| {
+            format!(
+                r#"<?php
+
+namespace App;
+
+interface Named
+{{
+    public const LABEL = 'named';
+}}
+
+class Base
+{{
+    public const KIND = 'base';
+}}
+
+trait Sized
+{{
+    public const SIZE = 2;
+}}
+
+final class Point extends Base implements Named
+{{
+    use Sized;
+
+    public const {name} = 'point';
+
+    public const KIND = 'point';
+
+    public const LABEL = 'point';
+
+    public const SIZE = 2;
+
+    private const {scale} = 2;
+}}
+"#
+            )
+        };
+        let before = source("NAME", "SCALE");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(&before, |_, root| collector.collect(root));
+        assert_rule(
+            &AddTypeToConst::new(None).with_signatures(Arc::new(collector)),
+            &before,
+            &source("string NAME", "int SCALE"),
+        );
     }
 
     #[test]

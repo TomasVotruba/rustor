@@ -1485,6 +1485,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             data,
             add_type_to_const::AddTypeToConst::new(data.php_version)
                 .with_project_constants(Arc::clone(&project_constants))
+                .with_signatures(signatures())
         )),
         Box::new(
             add_union_return_type::AddUnionReturnType::with_registry(data.php_version, Some(registry()))
