@@ -572,7 +572,9 @@ fn array_kinds(expr: &Node<'_>, flow: &TypeMap, kinds: &mut ArrayKinds) {
         }
         Node::ExprArray(array) => match array.items.as_deref() {
             None | Some([]) => kinds.empty_literal = true,
-            Some(items) if items.iter().all(is_plain_item) => kinds.filled_literal = true,
+            Some(items) if items.iter().enumerate().all(|(index, item)| is_plain_item(item, index + 1 == items.len())) => {
+                kinds.filled_literal = true;
+            }
             Some(_) => kinds.unknown = true,
         },
         Node::ExprFunctionCall(_) | Node::ExprMethodCall(_) | Node::ExprStaticCall(_) => kinds.open = true,
@@ -599,13 +601,14 @@ fn is_narrowed_by_is_array(cond: Option<&Node<'_>>, branch: &Node<'_>, flow: &Ty
 }
 
 /// Whether the array item has a value of its own and no key, or a literal one.
-fn is_plain_item(item: &Node<'_>) -> bool {
+fn is_plain_item(item: &Node<'_>, is_last: bool) -> bool {
     let Node::ExprArrayItem(item) = item else {
         return false;
     };
+    // a trailing comma parses as a last item without a value
     item.ampersand_tkn.is_none()
         && item.ellipsis_tkn.is_none()
-        && item.val.is_some()
+        && (item.val.is_some() || (is_last && item.key.is_none()))
         && matches!(item.key, None | Some(Node::ScalarString(_) | Node::ScalarLnumber(_)))
 }
 
@@ -893,7 +896,7 @@ mod tests {
         let bodies = [
             "if (is_null($value)) {\n            return [];\n        }\n        return is_array($value) ? $value : [$value];",
             "if ($value === '') {\n            return [];\n        }\n        $value = json_decode($value);\n        return is_array($value) ? $value : [];",
-            "if ($value) {\n            return [$value, 1];\n        }\n        return explode('@', $value, 2);",
+            "if ($value) {\n            return [\n                $value,\n                1,\n            ];\n        }\n        return explode('@', $value, 2);",
         ];
         for body in bodies {
             check(
