@@ -884,3 +884,27 @@ fn bounds_the_operand_no_path_reaches() {
         },
     );
 }
+
+#[test]
+fn leaves_out_a_call_php_80_changed_before_it() {
+    let source =
+        "<?php\nfunction cut($text) { return substr($text, 1); } function size($text) { return strlen($text); }";
+    with_root(source, |_, root| {
+        let returned = |types: &TypeMap| {
+            let mut found = Vec::new();
+            inspect(root, &mut |node| {
+                if let Node::StmtReturn(statement) = node
+                    && let Some(expr) = &statement.expr
+                {
+                    found.push(types.get(expr).map(|known| known.members().join("|")));
+                }
+                true
+            });
+            found
+        };
+        let string = Some("string".to_string());
+        let int = Some("int".to_string());
+        assert_eq!(returned(&TypeMap::for_php(root, None, false)), [string, int.clone()]);
+        assert_eq!(returned(&TypeMap::for_php(root, None, true)), [None, int]);
+    });
+}

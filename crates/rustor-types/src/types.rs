@@ -27,14 +27,14 @@ pub struct TypeCache {
 
 /// A tree whose types are walked on first use; erases the lifetime of its nodes.
 trait Tree {
-    fn flow(&self, signatures: Option<&Collector>) -> TypeMap;
+    fn flow(&self, signatures: Option<&Collector>, before_php80: bool) -> TypeMap;
     fn signatures(&self) -> Collector;
     fn declarations(&self) -> Declarations;
 }
 
 impl Tree for Node<'_> {
-    fn flow(&self, signatures: Option<&Collector>) -> TypeMap {
-        TypeMap::of(self, signatures)
+    fn flow(&self, signatures: Option<&Collector>, before_php80: bool) -> TypeMap {
+        TypeMap::for_php(self, signatures, before_php80)
     }
 
     fn signatures(&self) -> Collector {
@@ -62,6 +62,7 @@ pub struct FileTypes<'r> {
     cache: TypeCache,
     tree: &'r dyn Tree,
     signatures: Signatures<'r>,
+    before_php80: bool,
 }
 
 impl<'r> FileTypes<'r> {
@@ -70,6 +71,7 @@ impl<'r> FileTypes<'r> {
             cache: TypeCache::default(),
             tree: root,
             signatures: Signatures::Given(signatures),
+            before_php80: false,
         }
     }
 
@@ -79,7 +81,13 @@ impl<'r> FileTypes<'r> {
             cache: TypeCache::default(),
             tree: root,
             signatures: Signatures::Alone,
+            before_php80: false,
         }
+    }
+
+    /// The same types as code before PHP 8.0 has them, see [`TypeMap::for_php`].
+    pub fn before_php80(self, before_php80: bool) -> Self {
+        FileTypes { before_php80, ..self }
     }
 
     /// The same types, walked into and read from cache.
@@ -95,8 +103,8 @@ impl<'r> FileTypes<'r> {
     pub fn flow(&self) -> &Rc<TypeMap> {
         self.cache.flow.get_or_init(|| {
             Rc::new(match self.signatures {
-                Signatures::Given(signatures) => self.tree.flow(signatures),
-                Signatures::Alone => self.tree.flow(Some(&self.tree.signatures())),
+                Signatures::Given(signatures) => self.tree.flow(signatures, self.before_php80),
+                Signatures::Alone => self.tree.flow(Some(&self.tree.signatures()), self.before_php80),
             })
         })
     }

@@ -56,6 +56,9 @@ impl<'a> Flow<'a, '_> {
         if is_first_class_callable(arguments.unwrap_or_default()) {
             return Some(Atom::class("Closure").into());
         }
+        if self.before_php80 && nativefunction::return_changed_in_php80(name) {
+            return None;
+        }
         if self.names_class_of_object(name, arguments) {
             return Some(Atom::String.into());
         }
