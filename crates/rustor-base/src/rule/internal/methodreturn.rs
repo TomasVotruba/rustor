@@ -813,6 +813,8 @@ struct MethodOwner {
     is_abstract: bool,
     parent_fqn: Option<String>,
     has_extends: bool,
+    /// The interfaces of the class, its own and the inherited ones.
+    interfaces: Vec<String>,
 }
 
 /// The method gate of a rule typing public and protected class methods.
@@ -865,6 +867,16 @@ where
         let Node::StmtClass(class) = node else {
             return true;
         };
+        let mut interfaces: Vec<String> = class
+            .implements
+            .iter()
+            .flatten()
+            .filter_map(php_parser::visitor::nsresolver::resolved_name)
+            .map(str::to_string)
+            .collect();
+        if let Some(class_fqn) = attributes_resolved_name(&class.attributes) {
+            interfaces.extend(class_registry.interfaces_of(class_fqn));
+        }
         for statement in class.stmts.iter().flatten() {
             if let Node::StmtClassMethod(method) = statement {
                 let owner = MethodOwner {
@@ -876,6 +888,7 @@ where
                         .and_then(php_parser::visitor::nsresolver::resolved_name)
                         .map(str::to_string),
                     has_extends: class.extends.is_some(),
+                    interfaces: interfaces.clone(),
                 };
                 owners.insert(std::ptr::from_ref(&**method), owner);
             }
@@ -900,6 +913,14 @@ where
             return true;
         }
         if owner.is_abstract {
+            return false;
+        }
+        // a native interface declares it, so its return type comes from there
+        if owner
+            .interfaces
+            .iter()
+            .any(|interface| super::nativefunction::method_return_type(interface, method_name).is_some())
+        {
             return false;
         }
         match ancestry(owner, method_name, class_registry) {

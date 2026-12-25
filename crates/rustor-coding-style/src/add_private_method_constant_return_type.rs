@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use php_parser::ast::{Node, StmtClass, StmtReturn, StmtTrait};
+use php_parser::ast::{ExprConstFetch, Node, StmtClass, StmtReturn, StmtTrait};
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
@@ -54,6 +54,19 @@ impl AddPrivateMethodConstantReturnType {
     }
 }
 
+impl AddPrivateMethodConstantReturnType {
+    /// `null` for a `null` constant, a type of its own since PHP 8.2.
+    fn null_type(&self, expr: Option<&Node<'_>>) -> Option<String> {
+        let Some(Node::ExprConstFetch(fetch)) = expr else {
+            return None;
+        };
+        let standalone = !self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(8, 2)));
+        (standalone && is_null_constant(fetch)).then(|| "null".to_string())
+    }
+}
+
 impl Rule for AddPrivateMethodConstantReturnType {
     fn name(&self) -> &'static str {
         if self.public_protected {
@@ -91,7 +104,8 @@ impl Rule for AddPrivateMethodConstantReturnType {
             for return_node in returns {
                 let expr = return_node.expr.as_ref();
                 let resolved = constant_fetch_type(expr, constant_types, signatures, class_fqn.as_deref(), &types)
-                    .or_else(|| global_constant_fetch_type(expr, &global_constant_types))?;
+                    .or_else(|| global_constant_fetch_type(expr, &global_constant_types))
+                    .or_else(|| self.null_type(expr))?;
                 if type_name.as_ref().is_some_and(|type_name| *type_name != resolved) {
                     return None;
                 }
@@ -285,6 +299,13 @@ fn numeric_type(value: Option<&Node<'_>>) -> &'static str {
     }
 }
 
+fn is_null_constant(fetch: &ExprConstFetch<'_>) -> bool {
+    let Some(Node::Name(name)) = &fetch.r#const else {
+        return false;
+    };
+    matches!(name.parts.as_deref(), Some([Node::NamePart(part)]) if text(part.value).eq_ignore_ascii_case("null"))
+}
+
 fn is_self(node: Option<&Node<'_>>) -> bool {
     let Some(Node::Name(name)) = node else {
         return false;
@@ -318,6 +339,31 @@ mod tests {
             &run("public const NAME = 'name';", "", "return self::NAME;"),
             &run("public const NAME = 'name';", ": string", "return self::NAME;"),
         );
+    }
+
+    #[test]
+    fn types_null_from_a_null_constant() {
+        assert_rule(
+            &AddPrivateMethodConstantReturnType::new(),
+            &run("", "", "return null;"),
+            &run("", ": null", "return null;"),
+        );
+    }
+
+    #[test]
+    fn leaves_a_null_constant_before_php_82() {
+        let source = run("", "", "return null;");
+        assert_rule(
+            &AddPrivateMethodConstantReturnType::with_version(Version::new(8, 1)),
+            &source,
+            &source,
+        );
+    }
+
+    #[test]
+    fn leaves_null_mixed_with_another_constant() {
+        let source = run("const NAME = 'name';", "", "if ($x) { return null; } return self::NAME;");
+        assert_rule(&AddPrivateMethodConstantReturnType::new(), &source, &source);
     }
 
     #[test]
@@ -578,6 +624,42 @@ class SomeClass
     public function run(): string
     {
         return self::NAME;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn public_protected_leaves_a_method_a_native_interface_declares() {
+        let source = r#"<?php
+class SomeClass implements JsonSerializable
+{
+    public function jsonSerialize()
+    {
+        return null;
+    }
+}"#;
+        assert_rule(&AddPrivateMethodConstantReturnType::public_protected(None, None), source, source);
+    }
+
+    #[test]
+    fn public_protected_types_null() {
+        assert_rule(
+            &AddPrivateMethodConstantReturnType::public_protected(None, None),
+            r#"<?php
+class SomeClass
+{
+    public function run()
+    {
+        return null;
+    }
+}"#,
+            r#"<?php
+class SomeClass
+{
+    public function run(): null
+    {
+        return null;
     }
 }"#,
         );
