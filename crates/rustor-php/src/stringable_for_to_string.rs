@@ -478,7 +478,15 @@ fn node_address(node: &Node<'_>) -> usize {
 
 /// Whether a value is known to be a string or null.
 fn is_nullable_string(expr: &Node<'_>, context: &Context<'_, '_, '_>) -> bool {
-    is_string(expr, context) || context.members.get(&node_address(expr)) == Some(&Member::NullableString)
+    is_string(expr, context)
+        || context.members.get(&node_address(expr)) == Some(&Member::NullableString)
+        || context.flow.documented(expr).is_some_and(|known| {
+            !known.is_never()
+                && known
+                    .atoms()
+                    .iter()
+                    .all(|atom| matches!(atom, Atom::String | Atom::Null))
+        })
 }
 
 /// Lowercased names of the class's methods that declare a plain `: string` return type.
@@ -1007,6 +1015,18 @@ mod tests {
         rustor_base::testing::with_root(source, |_, root| signatures.collect(root));
         let rule = StringableForToString::with_collector(None, Arc::new(signatures));
         assert_rule(&rule, source, expected);
+    }
+
+    #[test]
+    fn keeps_a_call_to_a_project_string_function_uncast() {
+        let source = "<?php\nnamespace App;\n\nfunction e($value): string\n{\n    return '';\n}\n\nfinal class Action implements \\Stringable\n{\n    public function __toString(): string\n    {\n        return rand() ? e(1) : (string) $this->render();\n    }\n}";
+        check_with_signatures(source, source);
+    }
+
+    #[test]
+    fn keeps_a_coalesce_of_a_documented_nullable_string_property_uncast() {
+        let source = "<?php\nclass A implements \\Stringable\n{\n    /**\n     * @var string\n     */\n    protected $string;\n\n    /**\n     * @var string|null\n     */\n    protected $translation;\n\n    public function __toString(): string\n    {\n        return $this->translation ?? $this->string;\n    }\n}";
+        check_with_signatures(source, source);
     }
 
     #[test]
