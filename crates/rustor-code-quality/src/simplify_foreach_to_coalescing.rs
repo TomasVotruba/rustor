@@ -24,11 +24,12 @@ use php_parser::ast::{
 use php_parser::token::TokenId;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::{self, Kind};
+use rustor_base::rule::internal::flow::Atom;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{
     clone, comment_text, inspect, rewrite_statements, set_leading_trivia, token_comments, token_text,
 };
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::{classscope, methodreturn, precedence, samefile, sideeffect, tokens};
 
 /// Replaces a key-searching foreach with a `??` lookup.
@@ -88,7 +89,7 @@ impl Rule for SimplifyForeachToCoalescing {
 
 /// The foreach loops, by address, whose iterated expression natively holds an array.
 fn collect_native_arrays<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usize> {
-    let resolver = nativetype::LazyResolver::cached(root, context);
+    let types = context.file_object_types(root);
     let mut native_arrays = HashSet::new();
     classscope::walk(root, &mut |node, scope| {
         if let Node::StmtForeach(foreach) = node {
@@ -98,7 +99,7 @@ fn collect_native_arrays<'a>(root: &Node<'a>, context: &FileContext<'a>) -> Hash
             if foreach
                 .expr
                 .as_ref()
-                .is_some_and(|expr| is_native_array(expr, &resolver, class))
+                .is_some_and(|expr| is_native_array(expr, &types, class))
             {
                 native_arrays.insert(address(foreach));
             }
@@ -311,9 +312,9 @@ fn needle_of<'t, 'a>(condition: &'t ExprBinaryIdentical<'a>, foreach: &StmtForea
 
 /// Whether the iterated variable natively holds an array, or is `$this->property` of a property typed `array` in
 /// the enclosing class.
-fn is_native_array(expr: &Node<'_>, resolver: &nativetype::Resolver<'_, '_>, class: Option<&StmtClass<'_>>) -> bool {
+fn is_native_array(expr: &Node<'_>, types: &Types<'_>, class: Option<&StmtClass<'_>>) -> bool {
     match expr {
-        Node::ExprVariable(_) => resolver.kind(expr) == Kind::Array,
+        Node::ExprVariable(_) => types.bound(expr).is_some_and(|known| known.is(&Atom::ARRAY)),
         Node::ExprPropertyFetch(fetch) => {
             let Some(class) = class else {
                 return false;

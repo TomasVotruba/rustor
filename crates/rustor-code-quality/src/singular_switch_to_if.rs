@@ -14,8 +14,9 @@ use php_parser::ast::{
 use php_parser::token::TokenId;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
+use rustor_base::rule::internal::flow::Type;
 use rustor_base::rule::internal::nodeutil::{node_id, text};
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::{nodewalk, sideeffect, tokens};
 
 /// Turns a single-case switch into an if.
@@ -56,10 +57,10 @@ impl Rule for SingularSwitchToIf {
 /// The switches to rewrite, by address, each with whether its case compares
 /// strictly; a lone default compares nothing.
 fn plan<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize, bool> {
-    let resolver = LazyResolver::cached(root, context);
+    let types = context.file_object_types(root);
     let mut plans = HashMap::new();
     nodewalk::inspect(root, &mut |node| {
-        if let Some(strict) = decide(&resolver, node) {
+        if let Some(strict) = decide(&types, node) {
             plans.insert(node_id(node), strict);
         }
         true
@@ -67,7 +68,7 @@ fn plan<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize, bool> 
     plans
 }
 
-fn decide(resolver: &Resolver<'_, '_>, node: &Node<'_>) -> Option<bool> {
+fn decide(types: &Types<'_>, node: &Node<'_>) -> Option<bool> {
     let Node::StmtSwitch(switch) = node else {
         return None;
     };
@@ -108,7 +109,7 @@ fn decide(resolver: &Resolver<'_, '_>, node: &Node<'_>) -> Option<bool> {
     if body.is_empty() {
         return None;
     }
-    Some(compares_ints(resolver, switch.cond.as_ref()?, case_cond))
+    Some(compares_ints(types, switch.cond.as_ref()?, case_cond))
 }
 
 /// The statements the switch is replaced with.
@@ -237,12 +238,12 @@ fn build_if<'a>(
 
 /// Whether `==` and `===` agree on the two operands: one is an int literal and
 /// the other provably an int.
-fn compares_ints(resolver: &Resolver<'_, '_>, left: &Node<'_>, right: &Node<'_>) -> bool {
+fn compares_ints(types: &Types<'_>, left: &Node<'_>, right: &Node<'_>) -> bool {
     if is_small_int_literal(right) {
-        return resolver.kind(left) == Kind::Int;
+        return types.bound(left).is_some_and(Type::is_int);
     }
     if is_small_int_literal(left) {
-        return resolver.kind(right) == Kind::Int;
+        return types.bound(right).is_some_and(Type::is_int);
     }
     false
 }
@@ -494,10 +495,10 @@ function run($value)
     }
 
     #[test]
-    fn keeps_loose_an_int_parameter_passed_by_reference() {
+    fn compares_strictly_an_int_parameter_passed_by_reference() {
         assert(
             "<?php\nfunction run(int &$value) {\n    switch ($value) {\n        case 100:\n            return 1;\n    }\n}",
-            "<?php\nfunction run(int &$value) {\n    if ($value == 100) {\n        return 1;\n    }\n}",
+            "<?php\nfunction run(int &$value) {\n    if ($value === 100) {\n        return 1;\n    }\n}",
         );
     }
 

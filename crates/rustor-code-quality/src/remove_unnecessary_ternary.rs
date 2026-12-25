@@ -1,6 +1,6 @@
 //! Replaces a ternary that only maps its condition to true/false with the
 //! condition itself: `$a === $b ? true : false` becomes `$a === $b` and
-//! `... ? false : true` its negation. A condition nativetype cannot prove bool
+//! `... ? false : true` its negation. A condition the flow pass cannot prove bool
 //! is cast with `(bool)`. A negated ordering comparison flips its operator only
 //! when both operands are proven int; anything else gains a `!` instead.
 //! Brackets around the ternary go when the result is a `!`, cast or call.
@@ -14,14 +14,15 @@ use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::downgrade::is_binary_operation;
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
+use rustor_base::rule::internal::flow::Type;
 use rustor_base::rule::internal::nodeutil::node_id;
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::{boolexpr, nodewalk, tokens};
 
 /// Removes a ternary whose branches are the true and false literals.
 pub struct RemoveUnnecessaryTernary;
 
-/// What replaces a ternary, decided while the resolver reads the tree.
+/// What replaces a ternary, decided while the types reads the tree.
 #[derive(Clone, Copy)]
 enum Plan {
     /// The condition, proven bool
@@ -44,9 +45,9 @@ impl Rule for RemoveUnnecessaryTernary {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
-            let resolver = LazyResolver::cached(root, context);
+            let types = context.file_object_types(root);
             nodewalk::inspect(root, &mut |node| {
-                if let Some(plan) = plan(&resolver, node) {
+                if let Some(plan) = plan(&types, node) {
                     plans.insert(node_id(node), plan);
                 }
                 true
@@ -127,7 +128,7 @@ fn unwrappable_brackets(root: &Node<'_>, plans: &HashMap<usize, Plan>) -> HashSe
     unwrappable
 }
 
-fn plan(resolver: &Resolver<'_, '_>, node: &Node<'_>) -> Option<Plan> {
+fn plan(types: &Types<'_>, node: &Node<'_>) -> Option<Plan> {
     let Node::ExprTernary(ternary) = node else {
         return None;
     };
@@ -145,7 +146,7 @@ fn plan(resolver: &Resolver<'_, '_>, node: &Node<'_>) -> Option<Plan> {
     }
 
     if boolexpr::is_true(if_true) && boolexpr::is_false(if_false) {
-        if resolver.kind(condition) == Kind::Bool {
+        if types.bound(condition).is_some_and(Type::is_bool) {
             return Some(Plan::Keep);
         }
         return Some(Plan::Cast);
@@ -160,7 +161,7 @@ fn plan(resolver: &Resolver<'_, '_>, node: &Node<'_>) -> Option<Plan> {
         };
         // NaN makes the inverse of an ordering wrong unless both sides are ints, so Rector leaves it
         if let Some((Some(left), Some(right))) = ordering {
-            return (resolver.kind(left) == Kind::Int && resolver.kind(right) == Kind::Int)
+            return (types.bound(left).is_some_and(Type::is_int) && types.bound(right).is_some_and(Type::is_int))
                 .then_some(Plan::InvertOrdering);
         }
         if matches!(
@@ -180,7 +181,7 @@ fn plan(resolver: &Resolver<'_, '_>, node: &Node<'_>) -> Option<Plan> {
             && boolean_not
                 .expr
                 .as_ref()
-                .is_some_and(|inner| resolver.kind(inner) == Kind::Bool)
+                .is_some_and(|inner| types.bound(inner).is_some_and(Type::is_bool))
         {
             return Some(Plan::DropNot);
         }

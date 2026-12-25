@@ -13,12 +13,13 @@ use php_parser::ast::{
 use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::Type;
 use rustor_base::rule::internal::funccall::is_constant;
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
 use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{self, comment_text, leading_token, set_leading_trivia, token_comments};
 use rustor_base::rule::internal::precedence;
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 /// Simplifies negated and true/false-compared equality checks.
 pub struct SimplifyConditions;
@@ -58,15 +59,15 @@ impl Rule for SimplifyConditions {
 
 /// The negations, by address, of a bracketed ordering check between two provable ints.
 fn int_orderings<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usize> {
-    let resolver = LazyResolver::cached(root, context);
+    let types = context.file_object_types(root);
     let mut found = HashSet::new();
     nodewalk::inspect(root, &mut |node| {
         if let Node::ExprBooleanNot(not) = node
             && let Some(ordering) = bracketed(not.expr.as_ref())
             && is_ordering(ordering)
             && let (Some(left), Some(right)) = operands(ordering)
-            && is_int(&resolver, left)
-            && is_int(&resolver, right)
+            && is_int(&types, left)
+            && is_int(&types, right)
         {
             found.insert(node_id(node));
         }
@@ -163,20 +164,17 @@ fn is_ordering(node: &Node<'_>) -> bool {
 }
 
 /// Whether an expression is provably an int, a ternary choosing between two ints included.
-fn is_int(resolver: &Resolver<'_, '_>, expr: &Node<'_>) -> bool {
+fn is_int(types: &Types<'_>, expr: &Node<'_>) -> bool {
     match expr {
-        Node::ExprBrackets(brackets) => brackets.expr.as_ref().is_some_and(|inner| is_int(resolver, inner)),
+        Node::ExprBrackets(brackets) => brackets.expr.as_ref().is_some_and(|inner| is_int(types, inner)),
         Node::ExprTernary(ternary) => {
-            ternary
-                .if_true
-                .as_ref()
-                .is_some_and(|if_true| is_int(resolver, if_true))
+            ternary.if_true.as_ref().is_some_and(|if_true| is_int(types, if_true))
                 && ternary
                     .if_false
                     .as_ref()
-                    .is_some_and(|if_false| is_int(resolver, if_false))
+                    .is_some_and(|if_false| is_int(types, if_false))
         }
-        _ => resolver.kind(expr) == Kind::Int,
+        _ => types.bound(expr).is_some_and(Type::is_int),
     }
 }
 

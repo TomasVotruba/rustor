@@ -1,7 +1,7 @@
 //! Turns `!empty($items) ? $items[0] : $default` into `$items[0] ?? $default`
 //! (requires PHP 7.0+). `$items` must provably hold an array: a `$this->name`
 //! read of a property its class declares typed `array`, outside closures and in
-//! a class without `__get`/`__isset`, or a variable the native type resolver
+//! a class without `__get`/`__isset`, or a variable the native type types
 //! proves an array. The fetched expression must be free of side effects.
 
 use std::collections::HashSet;
@@ -11,7 +11,7 @@ use php_parser::token::TokenId;
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
+use rustor_base::rule::internal::flow::Atom;
 use rustor_base::rule::internal::nodeutil::{identifier_name, node_id, text};
 use rustor_base::rule::internal::{nodewalk, sideeffect, tokens};
 
@@ -76,11 +76,11 @@ impl Rule for TernaryEmptyArrayDimFetchToCoalesce {
 
 /// The ternaries, by address, that collapse to `??`.
 fn coalescible_ternaries<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usize> {
-    let resolver = LazyResolver::cached(root, context);
+    let types = context.file_object_types(root);
     let array_fetches = collect_array_property_fetches(root);
     let is_array = |expr: &Node<'_>| match expr {
         Node::ExprPropertyFetch(_) => array_fetches.contains(&node_id(expr)),
-        _ => resolver.kind(expr) == Kind::Array,
+        _ => types.bound(expr).is_some_and(|known| known.is(&Atom::ARRAY)),
     };
     let mut found = HashSet::new();
     nodewalk::inspect(root, &mut |node| {

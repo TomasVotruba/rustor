@@ -193,6 +193,11 @@ impl Type {
         !self.is_never() && self.0.iter().all(|atom| atom.base() == Atom::String)
     }
 
+    /// Whether the type is known and only objects.
+    pub fn is_object(&self) -> bool {
+        !self.is_never() && self.0.iter().all(Atom::is_object)
+    }
+
     /// Whether the type is the atom alone, docblock details aside: a typed array is an array.
     pub fn is(&self, atom: &Atom) -> bool {
         matches!(self.0.as_slice(), [only] if only.base() == *atom || only == atom)

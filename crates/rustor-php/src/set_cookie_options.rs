@@ -12,13 +12,14 @@ use php_parser::token::TokenId;
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::Type;
 use rustor_base::rule::internal::funccall::{named, single_name_part};
-use rustor_base::rule::internal::nativetype::{self, Kind};
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, inspect_mut, leading_token, set_leading_trivia, token_comments,
 };
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 /// The option keys of the positional arguments from the third on.
 const OPTION_NAMES: [&str; 5] = ["expires", "path", "domain", "secure", "httponly"];
@@ -58,10 +59,10 @@ impl Rule for SetCookieOptions {
         let mut foldable = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let resolver = nativetype::LazyResolver::cached(tree, context);
+            let types = context.file_object_types(tree);
             inspect(tree, &mut |node| {
                 if let Some(call) = cookie_call(node)
-                    && can_fold(call, &resolver)
+                    && can_fold(call, &types)
                 {
                     foldable.insert(address(call));
                 }
@@ -110,7 +111,7 @@ fn argument_expr<'t, 'a>(argument: &'t Node<'a>) -> Option<&'t Node<'a>> {
 
 /// Whether the third argument is surely not an options array and no comment
 /// sits among the folded arguments.
-fn can_fold(call: &ExprFunctionCall<'_>, resolver: &nativetype::Resolver<'_, '_>) -> bool {
+fn can_fold(call: &ExprFunctionCall<'_>, types: &Types<'_>) -> bool {
     let arguments = call.args.as_deref().unwrap_or_default();
     let Some(third) = arguments.get(2).and_then(argument_expr) else {
         return false;
@@ -118,7 +119,7 @@ fn can_fold(call: &ExprFunctionCall<'_>, resolver: &nativetype::Resolver<'_, '_>
     if matches!(third, Node::ExprArray(_)) {
         return false;
     }
-    if arguments.len() == 3 && !is_integer_expression(third) && resolver.kind(third) != Kind::Int {
+    if arguments.len() == 3 && !is_integer_expression(third) && !types.bound(third).is_some_and(Type::is_int) {
         return false;
     }
     if arguments[2..].iter().any(|argument| !comment_text(argument).is_empty()) {

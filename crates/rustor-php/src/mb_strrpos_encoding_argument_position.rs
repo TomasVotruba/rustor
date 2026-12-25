@@ -10,11 +10,12 @@ use php_parser::token::TokenId;
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::Type;
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::nativetype::{self, Kind};
 use rustor_base::rule::internal::nodeutil::{node_id, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token};
 use rustor_base::rule::internal::tokens::{self, Trivia};
+use rustor_base::rule::internal::types::Types;
 
 /// Moves the encoding of an `mb_strrpos()` call from the third argument to
 /// the fourth, inserting the offset the old form implied.
@@ -47,9 +48,9 @@ impl Rule for MbStrrposEncodingArgumentPosition {
         }
         let mut picked = HashSet::new();
         {
-            let resolver = nativetype::LazyResolver::cached(root, context);
+            let types = context.file_object_types(root);
             inspect(root, &mut |node| {
-                if carries_encoding_third(node, &resolver) {
+                if carries_encoding_third(node, &types) {
                     picked.insert(node_id(node));
                 }
                 true
@@ -72,7 +73,7 @@ impl Rule for MbStrrposEncodingArgumentPosition {
 }
 
 /// Whether a node is an `mb_strrpos()` call carrying its encoding third.
-fn carries_encoding_third(node: &Node<'_>, resolver: &nativetype::Resolver<'_, '_>) -> bool {
+fn carries_encoding_third(node: &Node<'_>, types: &Types<'_>) -> bool {
     let Some(call) = funccall::named(node, "mb_strrpos", 3) else {
         return false;
     };
@@ -85,7 +86,7 @@ fn carries_encoding_third(node: &Node<'_>, resolver: &nativetype::Resolver<'_, '
     let Some(expr) = &argument.expr else {
         return false;
     };
-    is_encoding_name(expr) || (matches!(expr, Node::ExprVariable(_)) && resolver.kind(expr) == Kind::String)
+    is_encoding_name(expr) || (matches!(expr, Node::ExprVariable(_)) && types.bound(expr).is_some_and(Type::is_string))
 }
 
 /// Inserts a `0` offset before the third argument. The first two arguments

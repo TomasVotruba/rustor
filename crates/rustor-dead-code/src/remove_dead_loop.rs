@@ -13,8 +13,8 @@ use php_parser::token::TokenId;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arrayvariable;
+use rustor_base::rule::internal::flow::Atom;
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
 use rustor_base::rule::internal::nodeutil::{identifier_name, node_id, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, inspect_mut, leading_token, set_leading_trivia, token_text,
@@ -104,7 +104,7 @@ fn mark<'a>(root: &Node<'a>, context: &FileContext<'a>) -> Marks {
         true
     });
     let array_reads = arrayvariable::defined_reads(root);
-    let resolver = LazyResolver::cached(root, context);
+    let types = context.file_object_types(root);
     inspect(root, &mut |node| {
         if let Node::StmtForeach(foreach) = node
             && let Some(subject) = &foreach.expr
@@ -112,7 +112,8 @@ fn mark<'a>(root: &Node<'a>, context: &FileContext<'a>) -> Marks {
             let is_array = match subject {
                 Node::ExprArray(_) => sideeffect::pure(Some(subject)),
                 Node::ExprVariable(_) => {
-                    array_reads.contains(&node_id(subject)) || resolver.kind(subject) == Kind::Array
+                    array_reads.contains(&node_id(subject))
+                        || types.bound(subject).is_some_and(|known| known.is(&Atom::ARRAY))
                 }
                 _ => false,
             };

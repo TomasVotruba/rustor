@@ -8,8 +8,9 @@ use std::collections::HashMap;
 use php_parser::ast::{ExprTernary, Node};
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
+use rustor_base::rule::internal::flow::Atom;
 use rustor_base::rule::internal::nodeutil::node_id;
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::{funccall, nodewalk};
 
 /// Replaces `$a !== $b ? $a : $b` with `$a`.
@@ -48,11 +49,11 @@ impl Rule for SimplifyTautologyTernary {
 
 /// The ternaries to simplify, by address, each with whether its if branch is kept.
 fn decide<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize, bool> {
-    let resolver = LazyResolver::cached(root, context);
+    let types = context.file_object_types(root);
     let mut decisions = HashMap::new();
     nodewalk::inspect(root, &mut |node| {
         if let Node::ExprTernary(ternary) = node
-            && let Some(keep_if_true) = simplify(node, ternary, &resolver)
+            && let Some(keep_if_true) = simplify(node, ternary, &types)
         {
             decisions.insert(node_id(node), keep_if_true);
         }
@@ -61,7 +62,7 @@ fn decide<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize, bool
     decisions
 }
 
-fn simplify(node: &Node<'_>, ternary: &ExprTernary<'_>, resolver: &Resolver<'_, '_>) -> Option<bool> {
+fn simplify(node: &Node<'_>, ternary: &ExprTernary<'_>, types: &Types<'_>) -> Option<bool> {
     let if_true = ternary.if_true.as_ref()?;
     let if_false = ternary.if_false.as_ref()?;
     let mut condition = ternary.cond.as_ref()?;
@@ -76,7 +77,7 @@ fn simplify(node: &Node<'_>, ternary: &ExprTernary<'_>, resolver: &Resolver<'_, 
     if !matches_branches(left, right, if_true, if_false) {
         return None;
     }
-    if may_hold_float(left, resolver) && may_hold_float(right, resolver) {
+    if may_hold_float(left, types) && may_hold_float(right, types) {
         return None;
     }
     // a comment anywhere but before the ternary would be dropped
@@ -95,33 +96,34 @@ fn matches_branches(left: &Node<'_>, right: &Node<'_>, if_true: &Node<'_>, if_fa
 
 /// Whether an expression is not proven to hold no float; an array counts when
 /// any of its items may hold one.
-fn may_hold_float(expr: &Node<'_>, resolver: &Resolver<'_, '_>) -> bool {
+fn may_hold_float(expr: &Node<'_>, types: &Types<'_>) -> bool {
     if let Node::ExprBrackets(brackets) = expr {
-        return brackets
-            .expr
-            .as_ref()
-            .is_none_or(|inner| may_hold_float(inner, resolver));
+        return brackets.expr.as_ref().is_none_or(|inner| may_hold_float(inner, types));
     }
     if funccall::is_constant(expr, "null") {
         return false;
     }
-    match resolver.kind(expr) {
-        Kind::Int | Kind::String | Kind::Bool | Kind::Object => false,
-        Kind::Array => {
-            let Node::ExprArray(array) = expr else {
-                return true;
+    let Some(known) = types.bound(expr) else {
+        return true;
+    };
+    if known.is(&Atom::ARRAY) {
+        let Node::ExprArray(array) = expr else {
+            return true;
+        };
+        array.items.iter().flatten().any(|item| {
+            let Node::ExprArrayItem(item) = item else {
+                return false;
             };
-            array.items.iter().flatten().any(|item| {
-                let Node::ExprArrayItem(item) = item else {
-                    return false;
-                };
-                let Some(value) = item.val.as_ref() else {
-                    return false;
-                };
-                item.ellipsis_tkn.is_some() || may_hold_float(value, resolver)
+            let Some(value) = item.val.as_ref() else {
+                return false;
+            };
+            item.ellipsis_tkn.is_some() || may_hold_float(value, types)
+        })
+    } else {
+        known.is_never()
+            || known.atoms().iter().any(|atom| {
+                !atom.is_object() && !matches!(atom.base(), Atom::Int | Atom::String | Atom::True | Atom::False)
             })
-        }
-        _ => true,
     }
 }
 
