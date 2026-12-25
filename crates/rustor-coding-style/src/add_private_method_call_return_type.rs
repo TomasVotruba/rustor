@@ -178,7 +178,10 @@ impl Rule for AddPrivateMethodCallReturnType {
                     Node::StmtTrait(declaration) => (declaration.stmts.as_deref().unwrap_or_default(), true),
                     _ => return true,
                 };
-                let class_info = ClassInfo::collect(statements);
+                let mut class_info = ClassInfo::collect(statements);
+                if !in_trait {
+                    class_info.fqn = resolved_name(node).map(str::to_string);
+                }
                 for statement in statements {
                     if let Node::StmtClassMethod(method) = statement
                         && method.return_type.is_none()
@@ -235,6 +238,11 @@ impl AddPrivateMethodCallReturnType {
                 if class.declared_methods.contains(&method_name.to_lowercase()) {
                     return None;
                 }
+                if let Some(type_name) = self.inherited_static_type(class, method_name) {
+                    type_names.push(type_name);
+                    delegates = true;
+                    continue;
+                }
             }
             let delegated = declarations
                 .external_call_type(expr)
@@ -262,6 +270,24 @@ impl AddPrivateMethodCallReturnType {
         }
         let merged = merge_normalized(&type_names, self.php_version.as_ref())?;
         always_returns(body).then_some(merged)
+    }
+
+    /// The class declaring an inherited method that returns `static` or `self`: Rector reads the type where the
+    /// method is declared, not on the class calling it.
+    fn inherited_static_type(&self, class: &ClassInfo, method_name: &str) -> Option<String> {
+        if self.below(8) {
+            return None;
+        }
+        let (owner, declared) = self
+            .signatures
+            .as_ref()?
+            .inherited_method(class.fqn.as_deref()?, method_name)?;
+        let returned = &declared.return_type.source;
+        (!declared.by_reference_return
+            && ["static", "self"]
+                .iter()
+                .any(|name| returned.eq_ignore_ascii_case(name)))
+        .then(|| format!("\\{}", owner.trim_start_matches('\\')))
     }
 
     /// Types every untyped function whose returns all delegate to a call of a
@@ -642,6 +668,8 @@ fn is_builtin_type(type_name: &str) -> bool {
 /// One class declaration with the native return type of each of its methods,
 /// keyed by method name, and the literal type of each of its constants.
 struct ClassInfo {
+    /// The fully qualified name of a named class, none for a trait.
+    fqn: Option<String>,
     method_return_types: HashMap<String, String>,
     /// Every method the class declares, lowercased.
     declared_methods: HashSet<String>,
@@ -653,6 +681,7 @@ struct ClassInfo {
 impl ClassInfo {
     fn collect(statements: &[Node<'_>]) -> Self {
         let mut info = ClassInfo {
+            fqn: None,
             method_return_types: HashMap::new(),
             declared_methods: HashSet::new(),
             constant_types: HashMap::new(),
@@ -1351,6 +1380,19 @@ class Caller
         with_root(&source(""), |_, root| signatures.collect(root));
         let rule = AddPrivateMethodCallReturnType::with_collector(Some(Version::new(8, 2)), Arc::new(signatures));
         assert_rule(&rule, &source(""), &source(": array"));
+    }
+
+    #[test]
+    fn types_an_inherited_call_returning_static_by_the_declaring_class() {
+        let source = |fluent: &str, own: &str| {
+            format!(
+                "<?php\nnamespace App;\n\nclass Response\n{{\n    public function setStatus($status): static\n    {{\n        return $this;\n    }}\n}}\n\nfinal class JsonResponse extends Response\n{{\n    private function withStatus($status){fluent}\n    {{\n        return $this->setStatus($status);\n    }}\n\n    private function withOwn(){own}\n    {{\n        return $this->own();\n    }}\n\n    public function own(): static\n    {{\n        return $this;\n    }}\n}}"
+            )
+        };
+        let mut signatures = Collector::new();
+        with_root(&source("", ""), |_, root| signatures.collect(root));
+        let rule = AddPrivateMethodCallReturnType::with_collector(Some(Version::new(8, 2)), Arc::new(signatures));
+        assert_rule(&rule, &source("", ""), &source(": \\App\\Response", ": static"));
     }
 
     #[test]

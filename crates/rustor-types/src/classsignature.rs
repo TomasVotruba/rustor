@@ -614,6 +614,40 @@ impl Collector {
         None
     }
 
+    /// The parent class declaring the method a call inside the class reaches, by its name as declared, with the
+    /// method. None when the class or a trait of it declares the method, or one on the way is unknown.
+    pub fn inherited_method(&self, class_fqn: &str, method_name: &str) -> Option<(&str, &Method)> {
+        let current = self.class(&normalize(class_fqn))?;
+        let method_key = method_name.to_lowercase();
+        if current.ambiguous || current.is_interface || current.methods.contains_key(&method_key) {
+            return None;
+        }
+        if current.uses_traits && current.traits.is_empty() {
+            return None;
+        }
+        for trait_name in &current.traits {
+            if self.trait_methods.get(trait_name)?.as_ref()?.contains_key(&method_key) {
+                return None;
+            }
+        }
+        let mut seen = HashSet::new();
+        let mut name = current.parent.as_str();
+        while !name.is_empty() && seen.insert(name) {
+            let declaration = self.class(name)?;
+            if declaration.ambiguous || declaration.is_interface {
+                return None;
+            }
+            if let Some(method) = declaration.methods.get(&method_key) {
+                return Some((&declaration.name, method));
+            }
+            if declaration.uses_traits {
+                return None;
+            }
+            name = &declaration.parent;
+        }
+        None
+    }
+
     /// Whether the class or a parent of it declares the method. None when one is unknown or uses a trait, which may
     /// bring the method in.
     pub fn declares_or_inherits_method(&self, class_fqn: &str, method_name: &str) -> Option<bool> {
