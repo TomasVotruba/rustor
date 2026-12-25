@@ -1615,9 +1615,9 @@ fn is_assigned_in_constructor(class: &StmtClass<'_>, name: &str) -> bool {
 }
 
 /// Sets the default Rector gives a property typed from its setter and getter:
-/// a non-nullable int or float without one starts at zero, a null default
-/// becomes an empty string for a string and goes away otherwise, and a
-/// nullable type gets an explicit `= null`.
+/// a non-nullable int or float without one starts at zero and a string as an
+/// empty string, a null default becomes an empty string for a string and goes
+/// away otherwise, and a nullable type gets an explicit `= null`.
 fn decorate_setter_getter_default<'a>(arena: &'a Arena, property: &mut StmtProperty<'a>, type_name: &str) {
     if type_name.starts_with('?') {
         add_missing_null_default(arena, property);
@@ -1645,24 +1645,14 @@ fn decorate_setter_getter_default<'a>(arena: &'a Arena, property: &mut StmtPrope
                     }
                     .node(arena)
                 }
+                "string" => empty_string(arena),
                 _ => return,
             };
             set_default(arena, property, value);
         }
         Some(expr) if is_null(expr) => {
             if type_name == "string" {
-                let token = tokens::with_trivia(
-                    arena,
-                    tokens::token(arena, TokenId::T_CONSTANT_ENCAPSED_STRING, "''"),
-                    space(),
-                );
-                let value = ScalarString {
-                    string_tkn: Some(token),
-                    value: token.value,
-                    ..Default::default()
-                }
-                .node(arena);
-                set_default(arena, property, value);
+                set_default(arena, property, empty_string(arena));
                 return;
             }
             property.equal_tkn = None;
@@ -1670,6 +1660,20 @@ fn decorate_setter_getter_default<'a>(arena: &'a Arena, property: &mut StmtPrope
         }
         Some(_) => {}
     }
+}
+
+fn empty_string(arena: &Arena) -> Node<'_> {
+    let token = tokens::with_trivia(
+        arena,
+        tokens::token(arena, TokenId::T_CONSTANT_ENCAPSED_STRING, "''"),
+        tokens::whitespace(arena, " "),
+    );
+    ScalarString {
+        string_tkn: Some(token),
+        value: token.value,
+        ..Default::default()
+    }
+    .node(arena)
 }
 
 fn set_default<'a>(arena: &'a Arena, property: &mut StmtProperty<'a>, value: Node<'a>) {
@@ -1986,6 +1990,42 @@ final class Counter
     public function setCount(int $count): void
     {
         $this->count = $count;
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn types_a_string_property_from_its_strict_setter_and_getter_starting_empty() {
+        check(
+            r#"<?php
+final class ViewMeta
+{
+    private $title;
+
+    public function getTitle(): string
+    {
+        return $this->title;
+    }
+
+    public function setTitle(string $title): void
+    {
+        $this->title = $title;
+    }
+}"#,
+            r#"<?php
+final class ViewMeta
+{
+    private string $title = '';
+
+    public function getTitle(): string
+    {
+        return $this->title;
+    }
+
+    public function setTitle(string $title): void
+    {
+        $this->title = $title;
     }
 }"#,
         );
