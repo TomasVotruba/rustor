@@ -1,5 +1,6 @@
 //! Adds a `static` or `self` return type to a method whose every return yields
-//! `$this` or `new static()` - or a variable assigned once from one up front -
+//! `$this` or `new static()` - or a variable assigned once from one up front, or what the flow pass proves
+//! `static`, like `clone $this` -
 //! and `self` to one whose every return yields `new self()`. `$this` and
 //! `new static()` are typed `self` in a final or anonymous class, an enum, and
 //! below PHP 8.0, which lacks `static`. Requires PHP 7.0+.
@@ -7,16 +8,18 @@
 //! A public or protected method is held back when its hierarchy cannot be
 //! proven; as in Rector, an override in a subclass holds nothing back.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use php_parser::ast::{ExprNew, Node, StmtReturn};
 use php_parser::version::Version;
-use php_parser::visitor::nsresolver::resolved_name;
+use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope::has_final_modifier;
+use rustor_base::rule::internal::docclass::ClassHierarchy;
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::methodreturn::{
     body_write_count, contains_yield, file_registry, type_overridable_methods,
 };
@@ -78,6 +81,8 @@ impl Rule for AddMethodFluentReturnType {
             }
         };
         let closed_bodies = collect_closed_bodies(root, class_registry);
+        let own_classes = own_classes(root);
+        let types = context.types(root, class_registry.signatures());
         let mut changed = false;
         type_overridable_methods(context.arena, root, class_registry, &mut |returns, method_body| {
             if contains_yield(method_body) {
@@ -85,7 +90,9 @@ impl Rule for AddMethodFluentReturnType {
             }
             let mut kind = None;
             for return_node in returns {
-                let return_kind = classify(return_node, method_body)?;
+                let own_class = own_classes.get(&(std::ptr::from_ref(method_body) as usize));
+                let return_kind = classify(return_node, method_body)
+                    .or_else(|| proven_kind(return_node.expr.as_ref()?, &types, own_class?))?;
                 if kind.is_some_and(|kind| kind != return_kind) {
                     return None;
                 }
@@ -117,6 +124,42 @@ fn classify(return_node: &StmtReturn<'_>, method_body: &Node<'_>) -> Option<Kind
         expr @ Node::ExprNew(_) => classify_new(expr),
         _ => None,
     }
+}
+
+/// What the flow pass proves a return yields: the current object, a clone of it or the `static` a method of it
+/// declares, or an object of the class itself.
+fn proven_kind(expr: &Node<'_>, types: &TypeMap, own_class: &str) -> Option<Kind> {
+    let atoms = types.get_defined(expr)?.atoms();
+    let is_own = |atom: &Atom| matches!(atom, Atom::Class(name) if name.eq_ignore_ascii_case(own_class));
+    if atoms.is_empty() || !atoms.iter().all(|atom| *atom == Atom::Static || is_own(atom)) {
+        return None;
+    }
+    Some(if atoms.iter().any(is_own) {
+        Kind::SelfType
+    } else {
+        Kind::This
+    })
+}
+
+/// The name of the named class around each method body, by address.
+fn own_classes(root: &Node<'_>) -> HashMap<usize, String> {
+    let mut classes = HashMap::new();
+    inspect(root, &mut |node| {
+        if let Node::StmtClass(class) = node
+            && class.name.is_some()
+            && let Some(class_fqn) = attributes_resolved_name(&class.attributes)
+        {
+            for statement in class.stmts.iter().flatten() {
+                if let Node::StmtClassMethod(method) = statement
+                    && let Some(body) = &method.stmt
+                {
+                    classes.insert(std::ptr::from_ref(body) as usize, class_fqn.to_string());
+                }
+            }
+        }
+        true
+    });
+    classes
 }
 
 fn classify_new(expr: &Node<'_>) -> Option<Kind> {
@@ -240,6 +283,31 @@ mod tests {
             (
                 method("class", "public ", "", "return $this;"),
                 method("class", "public ", ": static", "return $this;"),
+            ),
+            // types static from a clone of $this
+            (
+                method("class", "public ", "", "return clone $this;"),
+                method("class", "public ", ": static", "return clone $this;"),
+            ),
+            // types static from a variable holding a clone of $this
+            (
+                method(
+                    "class",
+                    "public ",
+                    "",
+                    "$copy = clone $this;\n        $copy->ready = true;\n        return $copy;",
+                ),
+                method(
+                    "class",
+                    "public ",
+                    ": static",
+                    "$copy = clone $this;\n        $copy->ready = true;\n        return $copy;",
+                ),
+            ),
+            // types self from a clone of $this in a final class
+            (
+                method("final class", "public ", "", "return clone $this;"),
+                method("final class", "public ", ": self", "return clone $this;"),
             ),
             // types static when only a nested closure yields
             (

@@ -993,6 +993,28 @@ class SomeClass implements SomeInterface
     }
 
     #[test]
+    fn types_a_protected_method_beside_an_interface_which_declares_public_ones_only() {
+        check(
+            r"<?php
+class SomeClass implements SomeInterface
+{
+    protected function go($item)
+    {
+        return $item['name'];
+    }
+}",
+            r"<?php
+class SomeClass implements SomeInterface
+{
+    protected function go(array $item)
+    {
+        return $item['name'];
+    }
+}",
+        );
+    }
+
+    #[test]
     fn types_every_method_of_a_trait() {
         check(
             r"<?php

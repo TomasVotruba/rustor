@@ -48,6 +48,7 @@ use rustor_base::rule::internal::byrefvariable::ByRefVariables;
 use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::flow::TypeMap;
 use rustor_base::rule::internal::funccall;
+use rustor_base::rule::internal::infer;
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, has_return_annotation, identifier_name, text};
@@ -133,6 +134,11 @@ impl Rule for AddClosureReturnType {
         };
         let captured = captured_types(root, php, self.collector.as_deref());
         let flow = context.types(root, self.collector.as_deref());
+        let inferred = if has_untyped_closure(root) {
+            infer::returned_members(root, context, self.class_registry.as_deref(), self.collector.as_deref())
+        } else {
+            HashMap::new()
+        };
         let match_callbacks = match_callbacks(root);
         let mapped_items = array_map_items(root);
         let no_properties = PropertyTypes::new();
@@ -265,7 +271,8 @@ impl Rule for AddClosureReturnType {
                                 .is_some_and(|expr| methodreturn::is_proven_array(expr, &flow))
                         };
                         returns.iter().all(is_array).then(|| "array".to_string())
-                    }),
+                    })
+                    .or_else(|| proven_new_locals(statements, &returns, &inferred, php)),
             };
             let Some(mut type_name) = type_name else {
                 return true;
@@ -283,6 +290,56 @@ impl Rule for AddClosureReturnType {
         });
         changed
     }
+}
+
+fn has_untyped_closure(root: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(root, &mut |node| {
+        found |= matches!(node, Node::ExprClosure(closure) if closure.return_type.is_none());
+        !found
+    });
+    found
+}
+
+/// The class, or the union of classes, of returned locals the body assigns a `new` once, as the flow pass proves
+/// them at the return: one passed on to a method taking it by value stays that class.
+fn proven_new_locals(
+    statements: &[Node<'_>],
+    returns: &[&StmtReturn<'_>],
+    inferred: &HashMap<usize, infer::Members>,
+    php: Php,
+) -> Option<String> {
+    let mut members = infer::Members::new();
+    for return_node in returns {
+        let expr = return_node.expr.as_ref()?;
+        let name = match expr {
+            Node::ExprVariable(variable) => identifier_name(variable.name.as_ref())?,
+            _ => return None,
+        };
+        if !is_assigned_new_once(statements, name) {
+            return None;
+        }
+        members.extend(inferred.get(&std::ptr::from_ref(expr).addr())?.iter().cloned());
+    }
+    if !members.iter().all(|member| member.starts_with('\\')) {
+        return None;
+    }
+    let type_name = infer::type_text(&members)?;
+    (php.php80 || !type_name.contains('|')).then_some(type_name)
+}
+
+/// Whether the only write of a local is a top-level `$name = new ...;` statement.
+fn is_assigned_new_once(statements: &[Node<'_>], name: &str) -> bool {
+    let writes: usize = statements
+        .iter()
+        .map(|statement| methodreturn::body_write_count(statement, name))
+        .sum();
+    writes == 1
+        && statements.iter().any(|statement| {
+            matches!(statement, Node::StmtExpression(expression)
+                if matches!(&expression.expr, Some(Node::ExprAssign(assign))
+                    if is_variable_named(assign.var.as_ref(), name) && matches!(assign.expr, Some(Node::ExprNew(_)))))
+        })
 }
 
 /// A rendered type without its null: `T` for `?T`, `A|B` for `A|B|null`.
@@ -2517,6 +2574,14 @@ class Tree
         check(
             "<?php\nnamespace App;\n\nI18n::setTranslator('default', function () use ($messages) {\n    $package = new Package('default');\n    $package->setMessages($messages);\n\n    return $package;\n});",
             "<?php\nnamespace App;\n\nI18n::setTranslator('default', function () use ($messages): \\App\\Package {\n    $package = new Package('default');\n    $package->setMessages($messages);\n\n    return $package;\n});",
+        );
+    }
+
+    #[test]
+    fn types_a_returned_local_passed_to_a_method_taking_it_by_value() {
+        check(
+            "<?php\nnamespace App;\n\n$a = function () use ($app) {\n    $package = new Package();\n    $app->refresh('package', $package);\n\n    return $package;\n};",
+            "<?php\nnamespace App;\n\n$a = function () use ($app): \\App\\Package {\n    $package = new Package();\n    $app->refresh('package', $package);\n\n    return $package;\n};",
         );
     }
 

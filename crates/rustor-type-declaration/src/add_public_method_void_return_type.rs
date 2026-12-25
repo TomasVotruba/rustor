@@ -19,7 +19,7 @@ use rustor_base::rule::internal::methodvoid::{
     is_overridable_hook, is_public, override_keeps_void, type_methods, unresolved_trait_may_declare,
 };
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name};
-use rustor_base::rule::internal::nodewalk::inspect;
+use rustor_base::rule::internal::nodewalk::{inspect, token_comments};
 
 /// Types public methods returning no value `void`.
 #[derive(Default)]
@@ -162,8 +162,10 @@ fn override_safe(
         })
 }
 
+/// A body holding a comment is not empty, as Rector reads it.
 fn is_empty_body(method: &StmtClassMethod<'_>) -> bool {
-    matches!(&method.stmt, Some(Node::StmtStmtList(body)) if body.stmts.as_ref().is_none_or(|stmts| stmts.is_empty()))
+    matches!(&method.stmt, Some(Node::StmtStmtList(body)) if body.stmts.as_ref().is_none_or(|stmts| stmts.is_empty())
+        && token_comments(body.close_curly_bracket_tkn).is_empty())
 }
 
 #[cfg(test)]
@@ -903,6 +905,25 @@ trait LoggerTrait
 
     public function flush()
     {
+    }
+}"#,
+            ),
+            // types a trait method holding only a comment
+            (
+                r#"<?php
+trait LoggerTrait
+{
+    public function flush()
+    {
+        //
+    }
+}"#,
+                r#"<?php
+trait LoggerTrait
+{
+    public function flush(): void
+    {
+        //
     }
 }"#,
             ),
