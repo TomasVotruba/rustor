@@ -1378,7 +1378,15 @@ const ANNOTATION_TO_ATTRIBUTE_RULES: [&str; 2] = ["annotation-to-attribute", "ne
 
 /// Rules that change what another one leaves, with that rule: they run after it whatever the given order, as Rector
 /// runs the rules again on a file they changed.
-const RUN_AFTER: [(&str, &str); 8] = [
+const RUN_AFTER: [(&str, &str); 10] = [
+    (
+        "add-private-method-param-return-type",
+        "add-private-method-dim-fetch-array-param-type",
+    ),
+    (
+        "add-public-protected-method-param-return-type",
+        "add-private-method-dim-fetch-array-param-type",
+    ),
     ("add-return-type-declaration", "rename-class"),
     (
         "assert-false-strpos-to-contains",
@@ -1497,6 +1505,29 @@ mod tests {
         assert_eq!(
             printed,
             "<?php\n\nfinal class Money\n{\n    public function copy(): self\n    {\n        return new self();\n    }\n}\n"
+        );
+    }
+
+    #[test]
+    fn returns_the_param_type_the_dim_fetch_rule_adds() {
+        let source = "<?php\n\nfinal class Sorter\n{\n    private function move($items, $from)\n    {\n        unset($items[$from + 1]);\n\n        return $items;\n    }\n}\n";
+        let mut collector = ProjectCollector::default();
+        crate::testing::with_root(source, |_, root| {
+            collector.collect(std::path::Path::new("test.php"), root)
+        });
+        let data = collector.finish();
+        let rule_names = [
+            "add-private-method-param-return-type".to_string(),
+            "add-private-method-dim-fetch-array-param-type".to_string(),
+        ];
+        let picked = rules(&[], &rule_names, Vec::new(), &data).expect("known rules");
+        let printed = crate::testing::with_root(source, |arena, root| {
+            crate::rector::Rector::new(picked).process(arena, root);
+            crate::testing::print(root)
+        });
+        assert_eq!(
+            printed,
+            "<?php\n\nfinal class Sorter\n{\n    private function move(array $items, $from): array\n    {\n        unset($items[$from + 1]);\n\n        return $items;\n    }\n}\n"
         );
     }
 
