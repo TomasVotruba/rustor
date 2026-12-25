@@ -425,3 +425,33 @@ fn types_a_method_by_the_bool_comparison_it_returns_before_simplifying_it() {
         method(": bool", "@rename($from, $to)")
     );
 }
+
+#[test]
+fn prints_an_unwrapped_if_as_inserted_once_the_statements_after_it_go() {
+    let function = |body: &str| format!("<?php\n\nfunction toArray(\\Traversable $other)\n{{\n    echo 1;\n{body}}}\n");
+    let root = project(
+        "unwrapped-if-tail",
+        &[
+            (
+                "rector.php",
+                "<?php\nreturn \\Rector\\Config\\RectorConfig::configure()\n    ->withPaths([__DIR__ . '/src'])\n    \
+                 ->withRules([\n        \
+                 \\Rector\\DeadCode\\Rector\\If_\\RemoveAlwaysTrueIfConditionRector::class,\n        \
+                 \\Rector\\DeadCode\\Rector\\Stmt\\RemoveUnreachableStatementRector::class,\n    ]);\n",
+            ),
+            (
+                "src/functions.php",
+                &function(
+                    "\n    if ($other instanceof \\Traversable) {\n        return iterator_to_array($other);\n    }\n\n    \
+                     return (array) $other;\n",
+                ),
+            ),
+        ],
+    );
+
+    assert!(rustor(&root, &[]).status.success());
+    assert_eq!(
+        fs::read_to_string(root.join("src/functions.php")).expect("read file"),
+        function("    return iterator_to_array($other);\n")
+    );
+}

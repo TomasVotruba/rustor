@@ -73,7 +73,7 @@ impl Rule for RemoveUselessIsEmptyAssign {
         if removed.is_empty() {
             return false;
         }
-        ifunwrap::rewrite(context.arena, root, &mut |if_node| {
+        ifunwrap::rewrite(context, root, &mut |if_node| {
             if removed.contains(&(std::ptr::from_ref(&if_node.attributes) as usize)) {
                 Branch::Else
             } else {

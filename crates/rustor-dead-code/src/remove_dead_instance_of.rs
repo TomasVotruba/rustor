@@ -299,7 +299,7 @@ impl Rule for RemoveDeadInstanceOf {
         if dead.branches.is_empty() {
             return changed;
         }
-        ifunwrap::rewrite(arena, root, &mut |if_node| {
+        ifunwrap::rewrite(context, root, &mut |if_node| {
             dead.branches.get(&address(if_node)).copied().unwrap_or_default()
         });
         true

@@ -18,6 +18,7 @@ use super::nodewalk::{
     comment_text, indentation, leading_token, reindent, remove_statements, rewrite_statements, token_comments,
 };
 use super::tokens;
+use crate::rector::FileContext;
 
 /// The part of an `if` that survives.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -34,18 +35,19 @@ pub enum Branch {
 
 /// Hands every `if` statement of the tree to decide and replaces it by the
 /// surviving branch, then descends into what it kept.
-pub fn rewrite<'a>(arena: &'a Arena, root: &mut Node<'a>, decide: &mut dyn FnMut(&StmtIf<'a>) -> Branch) {
+pub fn rewrite<'a>(context: &FileContext<'a>, root: &mut Node<'a>, decide: &mut dyn FnMut(&StmtIf<'a>) -> Branch) {
     rewrite_statements(root, &mut |statements| {
-        let all = std::mem::replace(statements, Vec::new_in(arena));
-        *statements = rewrite_list(arena, all, decide);
+        let all = std::mem::replace(statements, Vec::new_in(context.arena));
+        *statements = rewrite_list(context, all, decide);
     });
 }
 
 fn rewrite_list<'a>(
-    arena: &'a Arena,
+    context: &FileContext<'a>,
     statements: Vec<'a, Node<'a>>,
     decide: &mut dyn FnMut(&StmtIf<'a>) -> Branch,
 ) -> Vec<'a, Node<'a>> {
+    let arena = context.arena;
     let count = statements.len();
     let mut kept = Vec::new_in(arena);
     let mut removed = HashSet::new();
@@ -76,10 +78,13 @@ fn rewrite_list<'a>(
                 collapse_next = true;
             }
         }
+        if let [only] = replacement.as_slice() {
+            context.mark_replacement(only);
+        }
         // the moved statements may hold an `if` to rewrite in turn
         let mut moved = Vec::new_in(arena);
         moved.extend(replacement);
-        kept.extend(rewrite_list(arena, moved, decide));
+        kept.extend(rewrite_list(context, moved, decide));
     }
     if !removed.is_empty() {
         remove_statements(arena, &mut kept, &mut |statement| removed.contains(&node_id(statement)));
@@ -296,7 +301,7 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         let actual = with_root(source, |arena, root: &mut Node<'_>| {
-            rewrite(arena, root, &mut decide_by_constant);
+            rewrite(&FileContext::new(arena, root), root, &mut decide_by_constant);
             print(root)
         });
         assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");

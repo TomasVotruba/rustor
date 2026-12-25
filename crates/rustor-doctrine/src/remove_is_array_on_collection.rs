@@ -106,7 +106,7 @@ impl Rule for RemoveIsArrayOnCollection {
         }
 
         if !branches.is_empty() {
-            ifunwrap::rewrite(context.arena, root, &mut |if_node| {
+            ifunwrap::rewrite(context, root, &mut |if_node| {
                 let address = std::ptr::from_ref(&if_node.attributes) as usize;
                 branches.get(&address).copied().unwrap_or_default()
             });

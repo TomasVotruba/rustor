@@ -105,7 +105,7 @@ impl Rule for RemoveAlwaysTrueIfCondition {
         if unwrapped.is_empty() {
             return changed;
         }
-        ifunwrap::rewrite(arena, root, &mut |if_node| {
+        ifunwrap::rewrite(context, root, &mut |if_node| {
             if unwrapped.contains(&address(if_node)) {
                 Branch::Body
             } else {

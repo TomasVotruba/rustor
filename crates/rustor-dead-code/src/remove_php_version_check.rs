@@ -40,7 +40,7 @@ impl Rule for RemovePhpVersionCheck {
             return false;
         };
         let mut changed = false;
-        ifunwrap::rewrite(context.arena, root, &mut |if_node| {
+        ifunwrap::rewrite(context, root, &mut |if_node| {
             let Some((outcome, true)) = if_node.cond.as_ref().map(|cond| evaluate(cond, minimum)) else {
                 return Branch::Keep;
             };
