@@ -15,7 +15,7 @@ use php_parser::version::Version;
 use php_parser::{Config, parse};
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::{LazyResolver, Resolver};
+use rustor_base::rule::internal::localvalue::Values;
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{
     self, indentation, inspect, inspect_mut, leading_token, set_leading_trivia,
@@ -93,7 +93,7 @@ impl Rule for PregReplaceEModifierToCallback {
         let mut conversions = HashMap::new();
         {
             let root: &Node<'a> = root;
-            let resolver = LazyResolver::cached(root, context);
+            let resolver = Values::new(root, context);
             self.walk(arena, root, "", &resolver, &mut conversions);
         }
         if conversions.is_empty() {
@@ -163,7 +163,7 @@ impl PregReplaceEModifierToCallback {
         arena: &'a Arena,
         node: &'t Node<'a>,
         indent: &str,
-        resolver: &Resolver<'t, 'a>,
+        resolver: &Values<'t, 'a>,
         conversions: &mut HashMap<usize, Conversion<'a>>,
     ) {
         inspect(node, &mut |child| {
@@ -189,7 +189,7 @@ impl PregReplaceEModifierToCallback {
         arena: &'a Arena,
         call: &ExprFunctionCall<'a>,
         indent: &str,
-        resolver: &Resolver<'_, 'a>,
+        resolver: &Values<'_, 'a>,
     ) -> Option<Conversion<'a>> {
         let part = funccall::single_name_part(call.function.as_ref())?;
         let arguments = call.args.as_deref()?;
@@ -565,7 +565,7 @@ fn contains_backreference(text: &[u8]) -> bool {
 /// The PHP source replacement code given as an expression other than a plain
 /// string literal evaluates to, as Rector's `InlineCodeParser::stringify()`
 /// renders it.
-fn stringify(resolver: &Resolver<'_, '_>, expr: &Node<'_>) -> Option<Vec<u8>> {
+fn stringify(resolver: &Values<'_, '_>, expr: &Node<'_>) -> Option<Vec<u8>> {
     match expr {
         Node::ScalarString(literal) => {
             let (value, _) = phpstring::decode_allowing_dollar(literal.value.unwrap_or_default())?;
@@ -690,7 +690,7 @@ fn unquoted_backslash_backreference(value: &[u8], index: usize) -> Option<usize>
 
 /// Joins the values of an interpolated string's parts, a variable read as the
 /// constant string it holds.
-fn encapsed_value(resolver: &Resolver<'_, '_>, encapsed: &ScalarEncapsed<'_>, node: &Node<'_>) -> Option<Vec<u8>> {
+fn encapsed_value(resolver: &Values<'_, '_>, encapsed: &ScalarEncapsed<'_>, node: &Node<'_>) -> Option<Vec<u8>> {
     let mut value = Vec::new();
     let mut require_print = false;
     for part in encapsed.parts.iter().flatten() {
@@ -701,7 +701,7 @@ fn encapsed_value(resolver: &Resolver<'_, '_>, encapsed: &ScalarEncapsed<'_>, no
                 part_value = phpstring::decode_allowing_dollar(&quoted)?.0;
             }
             Node::ExprVariable(_) => {
-                if let Some(Node::ScalarString(literal)) = resolver.value(part) {
+                if let Some(Node::ScalarString(literal)) = resolver.get(part) {
                     part_value = phpstring::decode_allowing_dollar(literal.value.unwrap_or_default())?.0;
                 }
             }

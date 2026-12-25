@@ -36,6 +36,8 @@ pub struct TypeMap {
     bounds: HashMap<usize, Type>,
     /// The type of each property fetch whose `@var` PHPStan reads.
     documented: HashMap<usize, Type>,
+    /// The expression each variable read was assigned, by id.
+    values: HashMap<usize, usize>,
 }
 
 impl TypeMap {
@@ -53,6 +55,7 @@ impl TypeMap {
             maybe_undefined: HashSet::new(),
             bounds: HashMap::new(),
             documented: HashMap::new(),
+            values: HashMap::new(),
             aside: false,
             last: None,
             class: ClassScope::default(),
@@ -69,6 +72,15 @@ impl TypeMap {
             maybe_undefined: flow.maybe_undefined,
             bounds: flow.bounds,
             documented: flow.documented,
+            values: flow.values,
+        }
+    }
+
+    /// The id of the expression a variable read was assigned, when every path here assigned it that one.
+    pub fn value_id(&self, expr: &Node<'_>) -> Option<usize> {
+        match expr {
+            Node::ExprBrackets(brackets) => self.value_id(brackets.expr.as_ref()?),
+            _ => self.values.get(&node_id(expr)).copied(),
         }
     }
 
@@ -122,6 +134,8 @@ struct Env<'a> {
     documented: HashMap<&'a str, Type>,
     /// What a check proved a variable of unknown type does not hold.
     excluded: HashMap<&'a str, Vec<Atom>>,
+    /// The expression a variable was assigned, by id.
+    values: HashMap<&'a str, usize>,
     /// The properties written or checked, by variable and name: `$this->name`. One that is missing is as declared,
     /// one without a type may hold anything.
     properties: HashMap<(&'a str, &'a str), Option<Type>>,
@@ -184,6 +198,7 @@ struct Flow<'a, 's> {
     maybe_undefined: HashSet<usize>,
     bounds: HashMap<usize, Type>,
     documented: HashMap<usize, Type>,
+    values: HashMap<usize, usize>,
     /// Whether the walk is in code no path reaches, which only gets bounds.
     aside: bool,
     /// Where the last path ended.
@@ -362,6 +377,7 @@ impl<'a> Env<'a> {
         self.names.retain(|name, _| facts.tracks(name));
         self.documented.retain(|name, _| facts.tracks(name));
         self.excluded.retain(|name, _| facts.tracks(name));
+        self.values.retain(|name, _| facts.tracks(name));
     }
 
     /// The type of a variable, the never type included, or its bound.
@@ -396,6 +412,7 @@ impl<'a> Env<'a> {
         self.names.remove(name);
         self.documented.remove(name);
         self.excluded.remove(name);
+        self.values.remove(name);
     }
 
     fn forget_properties(&mut self, object: &str) {
@@ -457,6 +474,12 @@ fn join<'a>(left: Option<Env<'a>>, right: Option<Env<'a>>) -> Option<Env<'a>> {
             .iter()
             .filter(|(name, item)| right.documented.get(*name) == Some(item))
             .map(|(name, item)| (*name, item.clone()))
+            .collect(),
+        values: left
+            .values
+            .iter()
+            .filter(|(name, value)| right.values.get(*name) == Some(value))
+            .map(|(name, value)| (*name, *value))
             .collect(),
         excluded: left
             .excluded

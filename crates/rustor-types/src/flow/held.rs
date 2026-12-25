@@ -27,6 +27,7 @@ impl<'a> Flow<'a, '_> {
             .documented_value(value)
             .filter(|documented| self.types.get(&node_id(value)) != Some(documented));
         if let Some(env) = &mut self.env {
+            env.values.insert(name, node_id(value));
             if let Some(names) = names {
                 env.names.insert(name, names);
             }

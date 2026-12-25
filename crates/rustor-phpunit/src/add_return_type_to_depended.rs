@@ -21,12 +21,11 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::may_be_overridden;
 use rustor_base::rule::internal::docblock::{doc_comment, method_leading_token, parse_tag_line};
 use rustor_base::rule::internal::flow::Kind;
-use rustor_base::rule::internal::localvalue::assigned_values;
+use rustor_base::rule::internal::localvalue::{Values, assigned_values};
 use rustor_base::rule::internal::methodreturn::{
     add_type, always_returns, collect_returns, contains_yield, expression_type, parameter_class,
 };
 use rustor_base::rule::internal::nativefunction;
-use rustor_base::rule::internal::nativetype;
 use rustor_base::rule::internal::nodeutil::{has_attribute, has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::phpunit::TestClasses;
@@ -138,7 +137,7 @@ fn return_types<'a>(
             let Some(expr) = &only.expr else {
                 continue;
             };
-            let resolver = resolver.get_or_insert_with(|| nativetype::Resolver::cached(root, context));
+            let resolver = resolver.get_or_insert_with(|| Values::new(root, context));
             let returned = Returned {
                 method,
                 body,
@@ -164,7 +163,7 @@ fn return_types<'a>(
 struct Returned<'r, 't, 'a> {
     method: &'r StmtClassMethod<'a>,
     body: &'r Node<'a>,
-    resolver: &'r nativetype::Resolver<'t, 'a>,
+    resolver: &'r Values<'t, 'a>,
     kinds: &'r Types<'t>,
     signatures: Option<&'r Collector>,
 }
@@ -191,7 +190,7 @@ impl Returned<'_, '_, '_> {
                 if let Some(class) = parameter_class(self.method, expr) {
                     return Some(format!("\\{}", class.strip_prefix('\\').unwrap_or(class)));
                 }
-                if let Some(value) = self.resolver.value(expr) {
+                if let Some(value) = self.resolver.get(expr) {
                     return self.type_of(value, false);
                 }
                 match self.kinds.kind(expr) {
@@ -730,7 +729,21 @@ final class SkipStaticTest extends TestCase
     {
         return Unknown::createParameters();
     }
+}",
+            r"",
+        );
+    }
 
+    #[test]
+    fn types_a_local_by_its_last_assignment() {
+        check_with_signatures(
+            r"<?php
+
+use App\Dsa;
+use PHPUnit\Framework\TestCase;
+
+final class ReassignedTest extends TestCase
+{
     public function testMixed()
     {
         $dsa = Dsa::createParameters();
@@ -739,7 +752,21 @@ final class SkipStaticTest extends TestCase
         return $dsa;
     }
 }",
-            r"",
+            r"<?php
+
+use App\Dsa;
+use PHPUnit\Framework\TestCase;
+
+final class ReassignedTest extends TestCase
+{
+    public function testMixed(): \App\Other
+    {
+        $dsa = Dsa::createParameters();
+        $dsa = new \App\Other();
+
+        return $dsa;
+    }
+}",
         );
     }
 }

@@ -1,12 +1,55 @@
 //! The values a local variable is written: its only definition, or every assignment of it.
 
+use std::cell::OnceCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use php_parser::ast::Node;
 use php_parser::visitor::walk::for_each_child;
 
+use super::flow::TypeMap;
 use super::nodeutil::{identifier_name, node_id};
 use super::nodewalk::inspect;
 use super::scope::Scope;
 use super::variablescope::has_hidden_access;
+use crate::rector::FileContext;
+
+/// The expression a variable read was assigned, as the flow pass follows it: the one every path to the read
+/// assigned it last.
+pub struct Values<'t, 'a> {
+    root: &'t Node<'a>,
+    types: Rc<TypeMap>,
+    /// The assigned expressions by id, found on first use
+    assigned: OnceCell<HashMap<usize, &'t Node<'a>>>,
+}
+
+impl<'t, 'a> Values<'t, 'a> {
+    pub fn new(root: &'t Node<'a>, context: &FileContext<'_>) -> Self {
+        Values {
+            root,
+            types: context.file_types_alone(root),
+            assigned: OnceCell::new(),
+        }
+    }
+
+    /// The expression the variable holds at this read, None for another expression or a variable the pass lost.
+    pub fn get(&self, expr: &Node<'_>) -> Option<&'t Node<'a>> {
+        let id = self.types.value_id(expr)?;
+        let assigned = self.assigned.get_or_init(|| {
+            let mut assigned = HashMap::new();
+            inspect(self.root, &mut |node| {
+                if let Node::ExprAssign(assign) = node
+                    && let Some(value) = &assign.expr
+                {
+                    assigned.insert(node_id(value), value);
+                }
+                true
+            });
+            assigned
+        });
+        assigned.get(&id).copied()
+    }
+}
 
 /// The definition a local variable gets: the value of its one plain assignment, or the parameter declaring it
 /// when it is never assigned.

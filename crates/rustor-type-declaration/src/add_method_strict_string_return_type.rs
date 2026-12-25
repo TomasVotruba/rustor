@@ -19,11 +19,11 @@ use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::{Atom, Kind as NativeKind, TypeMap};
+use rustor_base::rule::internal::localvalue::Values;
 use rustor_base::rule::internal::methodreturn::{
     contains_yield, file_registry, is_written, method_parameter_types, type_overridable_methods,
 };
 use rustor_base::rule::internal::nativefunction;
-use rustor_base::rule::internal::nativetype::Resolver;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect;
 use rustor_base::rule::internal::replacecall::returned_replacement_types;
@@ -134,7 +134,7 @@ impl Rule for AddMethodStrictStringReturnType {
 /// returned concatenations of a value that may be an array, which PHPStan
 /// does not type as string.
 fn native_strings<'a>(root: &Node<'a>, context: &FileContext<'a>, types: &TypeMap) -> (HashSet<usize>, HashSet<usize>) {
-    let resolver = Resolver::cached(root, context);
+    let resolver = Values::new(root, context);
     let mut strings = HashSet::new();
     let mut array_concats = HashSet::new();
     inspect(root, &mut |node| {
@@ -161,7 +161,7 @@ fn native_strings<'a>(root: &Node<'a>, context: &FileContext<'a>, types: &TypeMa
 /// itself, a call of a native function that may return one, or a local
 /// holding either. Only its own two operands count, PHPStan reads a nested
 /// concatenation of an array as mixed, which joins into a string.
-fn concats_array(expr: &Node<'_>, resolver: &Resolver<'_, '_>, types: &TypeMap) -> bool {
+fn concats_array(expr: &Node<'_>, resolver: &Values<'_, '_>, types: &TypeMap) -> bool {
     match expr {
         Node::ExprBrackets(node) => node
             .expr
@@ -177,7 +177,7 @@ fn concats_array(expr: &Node<'_>, resolver: &Resolver<'_, '_>, types: &TypeMap) 
     }
 }
 
-fn may_be_array(expr: &Node<'_>, resolver: &Resolver<'_, '_>, types: &TypeMap, depth: usize) -> bool {
+fn may_be_array(expr: &Node<'_>, resolver: &Values<'_, '_>, types: &TypeMap, depth: usize) -> bool {
     if depth > 8 {
         return false;
     }
@@ -192,7 +192,7 @@ fn may_be_array(expr: &Node<'_>, resolver: &Resolver<'_, '_>, types: &TypeMap, d
         Node::ExprVariable(_) => {
             types.kind(expr) == NativeKind::Array
                 || resolver
-                    .last_value(expr)
+                    .get(expr)
                     .is_some_and(|value| may_be_array(value, resolver, types, depth + 1))
         }
         _ => false,

@@ -56,6 +56,15 @@ impl<'a> Flow<'a, '_> {
         }
         if let Node::ExprVariable(variable) = expr
             && let Some(name) = identifier_name(variable.name.as_ref())
+        {
+            // an earlier round of a loop may have known one
+            match self.env.as_ref().and_then(|env| env.values.get(name)) {
+                Some(value) => self.values.insert(node_id(expr), *value),
+                None => self.values.remove(&node_id(expr)),
+            };
+        }
+        if let Node::ExprVariable(variable) = expr
+            && let Some(name) = identifier_name(variable.name.as_ref())
             && self.env.as_ref().is_some_and(|env| env.maybe_undefined.contains(name))
         {
             self.maybe_undefined.insert(node_id(expr));

@@ -30,6 +30,7 @@ impl<'a> Flow<'a, '_> {
         };
         let name = text(part.value);
         let kept = self.kept_array(name, arguments);
+        let pointed = self.pointed_value(name, arguments);
         if let Some(parameters) = nativefunction::parameters(name) {
             self.arguments(arguments, |position, named| {
                 by_reference(
@@ -55,6 +56,9 @@ impl<'a> Flow<'a, '_> {
         self.document(expr, documented);
         if let Some(kept) = kept {
             self.write(kept, Some(Atom::ARRAY.into()));
+        }
+        if let (Some((variable, value)), Some(env)) = (pointed, &mut self.env) {
+            env.values.insert(variable, value);
         }
         if let Some(matches) = preg_matches(call) {
             self.write(matches, Type::parse("array<string>"));
@@ -421,6 +425,23 @@ impl<'a> Flow<'a, '_> {
         }
     }
 
+    /// The variable a native function moves the pointer of, with the expression it was assigned: it takes the array
+    /// by reference and leaves its items as they are.
+    fn pointed_value(&self, name: &str, arguments: Option<&[Node<'a>]>) -> Option<(&'a str, usize)> {
+        let name = name.trim_start_matches('\\').to_ascii_lowercase();
+        if !["end", "reset", "next", "prev", "current", "key"].contains(&name.as_str()) {
+            return None;
+        }
+        let [Node::Argument(argument)] = arguments? else {
+            return None;
+        };
+        let Some(Node::ExprVariable(variable)) = &argument.expr else {
+            return None;
+        };
+        let variable = identifier_name(variable.name.as_ref())?;
+        Some((variable, *self.env.as_ref()?.values.get(variable)?))
+    }
+
     /// The array variable a native function sorts, fills or steps through by reference, which stays an array.
     fn kept_array(&self, name: &str, arguments: Option<&[Node<'a>]>) -> Option<&'a str> {
         let name = name.trim_start_matches('\\').to_ascii_lowercase();
@@ -460,6 +481,7 @@ impl<'a> Flow<'a, '_> {
                 env.names = held.names;
                 env.documented = held.documented;
                 env.excluded = held.excluded;
+                env.values = held.values;
             }
             for (name, bound) in bounds {
                 env.set_bound(name, Some(bound));
@@ -495,11 +517,18 @@ impl<'a> Flow<'a, '_> {
                 Place::Variable(name) => self.env.as_ref().is_some_and(|env| env.variables.contains_key(name)),
                 Place::Property(..) => true,
             };
-            if is_known && takes_reference(position, identifier_name(argument.name.as_ref())) {
-                match place {
-                    Place::Variable(name) => self.write(name, None),
-                    Place::Property(object, property) => self.forget_property(object, property),
+            if !takes_reference(position, identifier_name(argument.name.as_ref())) {
+                continue;
+            }
+            match place {
+                Place::Variable(name) if is_known => self.write(name, None),
+                // of unknown type still, but no longer what it was assigned
+                Place::Variable(name) => {
+                    if let Some(env) = &mut self.env {
+                        env.forget_held(name);
+                    }
                 }
+                Place::Property(object, property) => self.forget_property(object, property),
             }
         }
     }

@@ -20,10 +20,10 @@ use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr;
 use rustor_base::rule::internal::callarg::string_value;
+use rustor_base::rule::internal::flow::Kind;
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::localvalue::sole_definition;
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::localvalue::{Values, sole_definition};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::phpunit::{TestClasses, call_name, call_positional_arguments, rename_call};
@@ -62,13 +62,12 @@ impl ConstantCollector {
             }
             true
         });
-        let resolver = Resolver::default();
         for (key, value) in class_constants(root) {
             let constant = match value {
                 Node::StmtEnumCase(_) => ProjectConstant::EnumCase,
-                Node::ScalarString(_) | Node::ScalarLnumber(_) | Node::ScalarDnumber(_) => {
-                    ProjectConstant::Literal(resolver.kind(value))
-                }
+                Node::ScalarString(_) => ProjectConstant::Literal(Kind::String),
+                Node::ScalarLnumber(_) => ProjectConstant::Literal(Kind::Int),
+                Node::ScalarDnumber(_) => ProjectConstant::Literal(Kind::Float),
                 _ => continue,
             };
             self.constants.insert(key, constant);
@@ -192,19 +191,16 @@ impl AssertEqualsToSame {
             let (Some(expected), Some(actual)) = (&arguments[0].expr, &arguments[1].expr) else {
                 return;
             };
-            let types = types.get_or_insert_with(|| {
-                let by_value_calls = test_classes.by_value_assert_calls(root);
-                Checker {
-                    resolver: Resolver::with_by_value_calls(root, &|call| by_value_calls.contains(call)),
-                    constants: class_constants(root),
-                    flow,
-                    project_constants: self.constants.as_deref(),
-                    calls: self.signatures.as_deref().map(|signatures| CallTypes {
-                        root,
-                        objects: context.object_types(root, Some(signatures)),
-                        signatures,
-                    }),
-                }
+            let types = types.get_or_insert_with(|| Checker {
+                resolver: Values::new(root, context),
+                constants: class_constants(root),
+                flow,
+                project_constants: self.constants.as_deref(),
+                calls: self.signatures.as_deref().map(|signatures| CallTypes {
+                    root,
+                    objects: context.object_types(root, Some(signatures)),
+                    signatures,
+                }),
             });
             if types.is_strict_safe(expected, actual, scope) {
                 renames.insert(call_key(node), new_name);
@@ -338,7 +334,7 @@ fn is_call(expr: &Node<'_>) -> bool {
 }
 
 struct Checker<'t, 'a, 'r> {
-    resolver: Resolver<'t, 'a>,
+    resolver: Values<'t, 'a>,
     flow: &'r TypeMap,
     constants: HashMap<String, &'t Node<'a>>,
     project_constants: Option<&'t ConstantCollector>,
@@ -406,13 +402,13 @@ impl<'t, 'a> Checker<'t, 'a, '_> {
     }
 
     fn is_constant_bool_or_null(&self, expr: &'t Node<'a>) -> bool {
-        let expr = self.resolver.value(expr).unwrap_or(expr);
+        let expr = self.resolver.get(expr).unwrap_or(expr);
         boolexpr::is_true(expr) || boolexpr::is_false(expr) || funccall::is_constant(expr, "null")
     }
 
     /// The array literal an expression is, or a local holds.
     fn literal_array(&self, expr: &'t Node<'a>) -> Option<&'t ExprArray<'a>> {
-        match self.resolver.value(expr) {
+        match self.resolver.get(expr) {
             Some(Node::ExprArray(array)) => Some(array),
             Some(_) => None,
             None => match expr {
