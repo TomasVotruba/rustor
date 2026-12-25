@@ -112,6 +112,9 @@ impl Rule for RemoveRedundantTags {
                 Node::StmtClassMethod(method) => {
                     let address = &**method as *const _ as usize;
                     let mut signature = Signature::read(method.params.as_deref(), method.return_type.as_ref());
+                    if pruner.rector {
+                        signature.forget_class_named_types(method.params.as_deref(), context);
+                    }
                     signature.self_class = method_classes.get(&address).map(|name| pruner.imports.resolve(name));
                     signature.in_final_class = final_class_methods.contains(&address);
                     if let Some(class) = &signature.self_class
@@ -260,6 +263,28 @@ impl Signature {
             signature.native_spellings.insert(name.to_string(), native_type);
         }
         signature
+    }
+
+    /// Leaves out the parameter types Rector reads as `mixed`: their tags stay.
+    fn forget_class_named_types(&mut self, params: Option<&[Node<'_>]>, context: &FileContext<'_>) {
+        let mut index = 0;
+        for param in params.unwrap_or_default() {
+            let Node::Parameter(parameter) = param else {
+                continue;
+            };
+            let Some(param_type) = &parameter.r#type else {
+                continue;
+            };
+            if !context.is_class_named_type(param_type) {
+                index += 1;
+                continue;
+            }
+            self.native_types.remove(index);
+            if let Some(name) = variable_name(parameter.var.as_ref()) {
+                self.declared_types.remove(name);
+                self.native_spellings.remove(name);
+            }
+        }
     }
 }
 

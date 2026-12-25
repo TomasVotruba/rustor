@@ -363,3 +363,35 @@ fn skips_a_config_of_only_rules_bound_to_missing_package_versions() {
     assert_eq!(fs::read_to_string(root.join("src/A.php")).expect("read file"), SOURCE);
     fs::remove_dir_all(&root).expect("remove directory");
 }
+
+#[test]
+fn keeps_the_tag_of_the_array_a_magic_method_was_typed_with_in_the_same_run() {
+    let root = project(
+        "magic-array-tag",
+        &[
+            (
+                "rector.php",
+                "<?php\nreturn \\Rector\\Config\\RectorConfig::configure()\n    ->withPaths([__DIR__ . '/src'])\n    \
+                 ->withRules([\n        \
+                 \\Rector\\TypeDeclaration\\Rector\\ClassMethod\\KnownMagicClassMethodTypeRector::class,\n        \
+                 \\Rector\\DeadCode\\Rector\\ClassMethod\\RemoveUselessParamTagRector::class,\n    ]);\n",
+            ),
+            (
+                "src/Proxy.php",
+                "<?php\n\nclass Proxy\n{\n    /**\n     * @param  string  $method\n     * @param  array  $parameters\n     \
+                 * @return mixed\n     */\n    public function __call($method, $parameters)\n    {\n    }\n}\n",
+            ),
+        ],
+    );
+    let read = || fs::read_to_string(root.join("src/Proxy.php")).expect("read file");
+    let typed = "<?php\n\nclass Proxy\n{\n    /**\n     * @param  array  $parameters\n     * @return mixed\n     */\n    \
+                 public function __call(string $method, array $parameters)\n    {\n    }\n}\n";
+
+    // Rector builds the added `array` as a class name, which its tag rule reads as mixed
+    assert!(rustor(&root, &[]).status.success());
+    assert_eq!(read(), typed);
+
+    // the next run reads the declared array
+    assert!(rustor(&root, &[]).status.success());
+    assert_eq!(read(), typed.replace("     * @param  array  $parameters\n", ""));
+}
