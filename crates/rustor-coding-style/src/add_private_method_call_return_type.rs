@@ -178,7 +178,10 @@ impl Rule for AddPrivateMethodCallReturnType {
                     Node::StmtTrait(declaration) => (declaration.stmts.as_deref().unwrap_or_default(), true),
                     _ => return true,
                 };
-                let class_info = ClassInfo::collect(statements);
+                let mut class_info = ClassInfo::collect(statements);
+                if !in_trait {
+                    class_info.fqn = resolved_name(node).map(str::to_string);
+                }
                 for statement in statements {
                     if let Node::StmtClassMethod(method) = statement
                         && method.return_type.is_none()
@@ -235,6 +238,11 @@ impl AddPrivateMethodCallReturnType {
                 if class.declared_methods.contains(&method_name.to_lowercase()) {
                     return None;
                 }
+                if let Some(type_name) = self.inherited_static_type(class, method_name) {
+                    type_names.push(type_name);
+                    delegates = true;
+                    continue;
+                }
             }
             let delegated = declarations
                 .external_call_type(expr)
@@ -253,15 +261,74 @@ impl AddPrivateMethodCallReturnType {
                 delegates = true;
                 continue;
             }
-            returns_bool_literal |= is_bool_literal(expr);
-            type_names.push(class.literal_type(expr)?);
+            match bool_literal(expr) {
+                Some(literal) => {
+                    returns_bool_literal = true;
+                    type_names.push(literal);
+                }
+                None => type_names.push(class.literal_type(expr)?),
+            }
         }
         // Rector's rule takes no `true` or `false`; with a receiver typed natively the bool rule types it
         if !delegates || (documented && returns_bool_literal) {
             return None;
         }
+        if returns_bool_literal {
+            type_names = self.fold_bool_literals(type_names);
+        }
         let merged = merge_normalized(&type_names, self.php_version.as_ref())?;
         always_returns(body).then_some(merged)
+    }
+
+    /// One of `true` and `false` stays itself next to another type, as Rector's union rule types it; both join
+    /// into `bool` where the last of them stood, as PHPStan joins them.
+    fn fold_bool_literals(&self, type_names: Vec<String>) -> Vec<String> {
+        let is_literal = |part: &str| part == "true" || part == "false";
+        let parts: Vec<String> = type_names
+            .iter()
+            .flat_map(|type_name| type_name.split('|'))
+            .map(str::to_string)
+            .collect();
+        let has = |name: &str| parts.iter().any(|part| part == name);
+        let other = parts.iter().any(|part| !is_literal(part) && part != "bool");
+        let true_allowed = !self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(8, 2)));
+        if !other || has("bool") || (has("true") && !has("false") && !true_allowed) {
+            let widen = |name: String| if is_literal(&name) { "bool".to_string() } else { name };
+            return type_names.into_iter().map(widen).collect();
+        }
+        if !(has("true") && has("false")) {
+            return type_names;
+        }
+        let last = parts.iter().rposition(|part| is_literal(part));
+        let mut folded = Vec::new();
+        for (position, part) in parts.into_iter().enumerate() {
+            if Some(position) == last {
+                folded.push("bool".to_string());
+            } else if !is_literal(&part) {
+                folded.push(part);
+            }
+        }
+        folded
+    }
+
+    /// The class declaring an inherited method that returns `static` or `self`: Rector reads the type where the
+    /// method is declared, not on the class calling it.
+    fn inherited_static_type(&self, class: &ClassInfo, method_name: &str) -> Option<String> {
+        if self.below(8) {
+            return None;
+        }
+        let (owner, declared) = self
+            .signatures
+            .as_ref()?
+            .inherited_method(class.fqn.as_deref()?, method_name)?;
+        let returned = &declared.return_type.source;
+        (!declared.by_reference_return
+            && ["static", "self"]
+                .iter()
+                .any(|name| returned.eq_ignore_ascii_case(name)))
+        .then(|| format!("\\{}", owner.trim_start_matches('\\')))
     }
 
     /// Types every untyped function whose returns all delegate to a call of a
@@ -527,13 +594,13 @@ fn abs_of_number_parameter(expr: &Node<'_>, method: Option<&StmtClassMethod<'_>>
     (type_name == "int" || type_name == "float").then_some(type_name)
 }
 
-/// Whether the expression is `true` or `false`.
-fn is_bool_literal(expr: &Node<'_>) -> bool {
+/// `true` or `false`, lowercased, when the expression is one of them.
+fn bool_literal(expr: &Node<'_>) -> Option<String> {
     let Node::ExprConstFetch(fetch) = expr else {
-        return false;
+        return None;
     };
-    single_name_part(fetch.r#const.as_ref())
-        .is_some_and(|part| ["true", "false"].contains(&text(part.value).to_ascii_lowercase().as_str()))
+    let name = text(single_name_part(fetch.r#const.as_ref())?.value).to_ascii_lowercase();
+    ["true", "false"].contains(&name.as_str()).then_some(name)
 }
 
 fn is_parent(node: &Node<'_>) -> bool {
@@ -642,6 +709,8 @@ fn is_builtin_type(type_name: &str) -> bool {
 /// One class declaration with the native return type of each of its methods,
 /// keyed by method name, and the literal type of each of its constants.
 struct ClassInfo {
+    /// The fully qualified name of a named class, none for a trait.
+    fqn: Option<String>,
     method_return_types: HashMap<String, String>,
     /// Every method the class declares, lowercased.
     declared_methods: HashSet<String>,
@@ -653,6 +722,7 @@ struct ClassInfo {
 impl ClassInfo {
     fn collect(statements: &[Node<'_>]) -> Self {
         let mut info = ClassInfo {
+            fqn: None,
             method_return_types: HashMap::new(),
             declared_methods: HashSet::new(),
             constant_types: HashMap::new(),
@@ -863,6 +933,32 @@ mod tests {
         check(
             &handle("return self::build($x);", ": array"),
             &handle_typed("return self::build($x);", ": array", ": array"),
+        );
+    }
+
+    #[test]
+    fn keeps_false_next_to_a_call_type() {
+        let body = "if ($x) { return false; }\n        return $this->build($x);";
+        check(
+            &handle(body, ": string"),
+            &handle_typed(body, ": string", ": false|string"),
+        );
+        let body = "if ($x) { return false; }\n        return $this->build($x);";
+        check(&handle(body, ": bool"), &handle_typed(body, ": bool", ": bool"));
+        let body =
+            "if ($x) { return false; }\n        if ($x === 1) { return true; }\n        return $this->build($x);";
+        check(
+            &handle(body, ": string"),
+            &handle_typed(body, ": string", ": bool|string"),
+        );
+    }
+
+    #[test]
+    fn joins_true_and_false_into_bool_where_the_last_stood() {
+        let body = "if ($x) { return true; }\n        return $this->build($x);";
+        check(
+            &handle(body, ": int|false"),
+            &handle_typed(body, ": int|false", ": int|bool"),
         );
     }
 
@@ -1351,6 +1447,19 @@ class Caller
         with_root(&source(""), |_, root| signatures.collect(root));
         let rule = AddPrivateMethodCallReturnType::with_collector(Some(Version::new(8, 2)), Arc::new(signatures));
         assert_rule(&rule, &source(""), &source(": array"));
+    }
+
+    #[test]
+    fn types_an_inherited_call_returning_static_by_the_declaring_class() {
+        let source = |fluent: &str, own: &str| {
+            format!(
+                "<?php\nnamespace App;\n\nclass Response\n{{\n    public function setStatus($status): static\n    {{\n        return $this;\n    }}\n}}\n\nfinal class JsonResponse extends Response\n{{\n    private function withStatus($status){fluent}\n    {{\n        return $this->setStatus($status);\n    }}\n\n    private function withOwn(){own}\n    {{\n        return $this->own();\n    }}\n\n    public function own(): static\n    {{\n        return $this;\n    }}\n}}"
+            )
+        };
+        let mut signatures = Collector::new();
+        with_root(&source("", ""), |_, root| signatures.collect(root));
+        let rule = AddPrivateMethodCallReturnType::with_collector(Some(Version::new(8, 2)), Arc::new(signatures));
+        assert_rule(&rule, &source("", ""), &source(": \\App\\Response", ": static"));
     }
 
     #[test]

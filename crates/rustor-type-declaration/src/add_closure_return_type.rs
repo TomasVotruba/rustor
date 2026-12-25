@@ -59,8 +59,8 @@ use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 use crate::add_arrow_function_return_type::{
     Members, Php, Scope, TypeResolver, array_map_items, arrow_function_scopes, declared_members, function_call_type,
-    is_json_encode_throwing_branch, is_never_null, is_object_cast_array, object_parameter_types, parameter_types,
-    render, untyped_parameters,
+    is_json_encode_throwing_branch, is_never_null, object_cast_type, object_parameter_types, parameter_types, render,
+    untyped_parameters,
 };
 
 /// Types closures returning one syntax-fixed type.
@@ -246,13 +246,19 @@ impl Rule for AddClosureReturnType {
                 && returns
                     .iter()
                     .all(|node| node.expr.as_ref().is_some_and(boolexpr::is_true));
-            let object_casts = returns
+            // every return an `(object)` cast: the one class the flow pass reads, or none
+            let object_casts: Option<Vec<Option<String>>> = returns
                 .iter()
-                .all(|node| node.expr.as_ref().is_some_and(is_object_cast_array));
+                .map(|node| object_cast_type(node.expr.as_ref()?, &flow))
+                .collect();
             let type_name = match narrowed {
                 Some(narrowed) => narrowed,
                 None if only_true => Some("true".to_string()),
-                None if object_casts => Some("\\stdClass".to_string()),
+                None if object_casts.is_some() => object_casts
+                    .unwrap_or_default()
+                    .into_iter()
+                    .reduce(|known, other| known.filter(|known| Some(known) == other.as_ref()))
+                    .flatten(),
                 None => classifier
                     .resolve_returns(&returns)
                     .or_else(|| arrayvariable::resolve_return_type_in(&returns, statements))
@@ -2408,6 +2414,16 @@ class Child extends Factory {}
     }
 
     #[test]
+    fn leaves_a_string_joined_to_a_call_that_may_return_an_array() {
+        let source = "<?php\n$a = function ($value) { return 'a' . str_replace('a', 'b', $value); };";
+        check(source, source);
+        check(
+            "<?php\n$a = function ($value) { return 'a' . $value; };",
+            "<?php\n$a = function ($value): string { return 'a' . $value; };",
+        );
+    }
+
+    #[test]
     fn types_a_static_call_by_the_declared_return_type() {
         check(
             &format!(
@@ -3794,9 +3810,14 @@ class ElementQuery
     }
 
     #[test]
-    fn skips_object_below_php72() {
-        let source = closure("", "return (object) $item;");
-        check_on(Some(Version::new(7, 1)), &source, &source);
+    fn types_an_object_cast_of_no_object_as_std_class() {
+        check_on(
+            Some(Version::new(7, 1)),
+            &closure("", "return (object) $item;"),
+            &closure(": \\stdClass", "return (object) $item;"),
+        );
+        let source = "<?php\n$callback = function (?Item $item) {\n    return (object) $item;\n};";
+        check(source, source);
     }
 
     #[test]

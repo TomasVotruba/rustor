@@ -653,6 +653,16 @@ mod tests {
     }
 
     #[test]
+    fn types_a_value_checked_as_an_instance_of_static_as_static() {
+        let source = |return_type: &str| {
+            format!(
+                "<?php\nclass SomeClass\n{{\n    private static function wrap($value){return_type}\n    {{\n        return $value instanceof static ? $value : new static();\n    }}\n}}"
+            )
+        };
+        check(&source(""), &source(": static"));
+    }
+
+    #[test]
     fn public_protected_types_a_public_method_of_a_final_class() {
         check_public_protected(
             "<?php\nfinal class SomeClass\n{\n    public function getValue($number)\n    {\n        return $number ? 100.1 : 500.1;\n    }\n}",

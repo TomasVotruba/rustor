@@ -1353,7 +1353,9 @@ pub fn rules(
     // stable, so the other rules keep their order
     rules.sort_by_key(|rule| {
         (
-            rule.name() != "finalize-test-case-class" && !ANNOTATION_TO_ATTRIBUTE_RULES.contains(&rule.name()),
+            rule.name() != "finalize-test-case-class"
+                && !ANNOTATION_TO_ATTRIBUTE_RULES.contains(&rule.name())
+                && rule.name() != OWN_CLASS_NAME_RULE,
             USELESS_TAG_RULES.contains(&rule.name()),
             CALL_REWRITE_RULES.contains(&rule.name()),
             rule.name() == DOCBLOCK_PARAM_TYPE_RULE,
@@ -1368,12 +1370,23 @@ pub fn rules(
 /// Runs after the rules narrowing the `@param` docblock it reads, as Rector's next pass over the changed file does.
 const DOCBLOCK_PARAM_TYPE_RULE: &str = "doctrine-collection-setter-param-native-type";
 
+/// Runs first, so the return type rules read the `new self` it leaves, as Rector visits a class before its methods.
+const OWN_CLASS_NAME_RULE: &str = "own-class-name-to-self";
+
 /// Run first, so the other rules read the attributes they add, as Rector visits a node before its attributes.
 const ANNOTATION_TO_ATTRIBUTE_RULES: [&str; 2] = ["annotation-to-attribute", "nested-annotation-to-attribute"];
 
 /// Rules that change what another one leaves, with that rule: they run after it whatever the given order, as Rector
 /// runs the rules again on a file they changed.
-const RUN_AFTER: [(&str, &str); 8] = [
+const RUN_AFTER: [(&str, &str); 10] = [
+    (
+        "add-private-method-param-return-type",
+        "add-private-method-dim-fetch-array-param-type",
+    ),
+    (
+        "add-public-protected-method-param-return-type",
+        "add-private-method-dim-fetch-array-param-type",
+    ),
     ("add-return-type-declaration", "rename-class"),
     (
         "assert-false-strpos-to-contains",
@@ -1469,6 +1482,53 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn names_the_own_class_self_before_typing_the_return() {
+        let source =
+            "<?php\n\nfinal class Money\n{\n    public function copy()\n    {\n        return new Money();\n    }\n}\n";
+        let mut collector = ProjectCollector::default();
+        crate::testing::with_root(source, |_, root| {
+            collector.collect(std::path::Path::new("test.php"), root)
+        });
+        let data = collector.finish();
+        let rule_names = [
+            "add-public-protected-method-exact-class-return-type".to_string(),
+            "own-class-name-to-self".to_string(),
+        ];
+        let picked = rules(&[], &rule_names, Vec::new(), &data).expect("known rules");
+        let printed = crate::testing::with_root(source, |arena, root| {
+            crate::rector::Rector::new(picked).process(arena, root);
+            crate::testing::print(root)
+        });
+        assert_eq!(
+            printed,
+            "<?php\n\nfinal class Money\n{\n    public function copy(): self\n    {\n        return new self();\n    }\n}\n"
+        );
+    }
+
+    #[test]
+    fn returns_the_param_type_the_dim_fetch_rule_adds() {
+        let source = "<?php\n\nfinal class Sorter\n{\n    private function move($items, $from)\n    {\n        unset($items[$from + 1]);\n\n        return $items;\n    }\n}\n";
+        let mut collector = ProjectCollector::default();
+        crate::testing::with_root(source, |_, root| {
+            collector.collect(std::path::Path::new("test.php"), root)
+        });
+        let data = collector.finish();
+        let rule_names = [
+            "add-private-method-param-return-type".to_string(),
+            "add-private-method-dim-fetch-array-param-type".to_string(),
+        ];
+        let picked = rules(&[], &rule_names, Vec::new(), &data).expect("known rules");
+        let printed = crate::testing::with_root(source, |arena, root| {
+            crate::rector::Rector::new(picked).process(arena, root);
+            crate::testing::print(root)
+        });
+        assert_eq!(
+            printed,
+            "<?php\n\nfinal class Sorter\n{\n    private function move(array $items, $from): array\n    {\n        unset($items[$from + 1]);\n\n        return $items;\n    }\n}\n"
+        );
     }
 
     #[test]

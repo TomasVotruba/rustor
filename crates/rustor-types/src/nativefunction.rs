@@ -309,6 +309,37 @@ fn str_word_count_type(args: &[Node<'_>]) -> Option<&'static str> {
     }
 }
 
+/// Native functions, lowercased, whose PHP 8 return type holds both string and array.
+const STRING_OR_ARRAY_FUNCTIONS: &[&str] = &[
+    "mb_convert_encoding",
+    "parse_url",
+    "preg_replace",
+    "preg_replace_callback",
+    "preg_replace_callback_array",
+    "str_ireplace",
+    "str_replace",
+    "substr_replace",
+];
+
+/// Whether the node calls a native function PHPStan reads natively as a string or an array, whatever its arguments:
+/// joined to a string, it is no string.
+pub fn returns_string_or_array(expr: &Node<'_>) -> bool {
+    let Node::ExprFunctionCall(call) = expr else {
+        return false;
+    };
+    single_name_part(call.function.as_ref()).is_some_and(|part| {
+        let name = text(part.value).to_ascii_lowercase();
+        STRING_OR_ARRAY_FUNCTIONS.contains(&name.as_str()) || (name == "pathinfo" && return_type(expr).is_none())
+    })
+}
+
+/// Whether the node calls `preg_split()`, whose items PHPStan reads natively as a string or the pair of
+/// `PREG_SPLIT_OFFSET_CAPTURE`, whatever the flags.
+pub fn returns_split_list(expr: &Node<'_>) -> bool {
+    matches!(expr, Node::ExprFunctionCall(call)
+        if single_name_part(call.function.as_ref()).is_some_and(|part| text(part.value).eq_ignore_ascii_case("preg_split")))
+}
+
 /// Whether the node calls a native function returning a list of strings, whose every item is a string:
 /// `explode()`, `str_split()` and `mb_str_split()`.
 pub fn returns_string_list(expr: &Node<'_>) -> bool {

@@ -95,6 +95,7 @@ impl Rule for AddUnionReturnType {
                         | Node::ExprBinaryCoalesce(_)
                         | Node::ExprMethodCall(_)
                         | Node::ExprStaticCall(_)
+                        | Node::ExprFunctionCall(_)
                         | Node::ExprVariable(_)
                         | Node::ExprPropertyFetch(_)
                         | Node::ExprBinaryPlus(_)
@@ -507,17 +508,16 @@ impl AddUnionReturnType {
         if !to_bool {
             return members;
         }
+        // bool stands where the last of them stood, as PHPStan joins them
+        let is_boolean = |member: &Member| ["true", "false", "bool"].contains(&member.key.as_str());
+        let last = members.iter().rposition(is_boolean);
         let mut folded = Vec::new();
-        let mut added = false;
-        for current in members {
-            if ["true", "false", "bool"].contains(&current.key.as_str()) {
-                if !added {
-                    folded.push(builtin("bool"));
-                    added = true;
-                }
-                continue;
+        for (position, current) in members.into_iter().enumerate() {
+            if Some(position) == last {
+                folded.push(builtin("bool"));
+            } else if !is_boolean(&current) {
+                folded.push(current);
             }
-            folded.push(current);
         }
         folded
     }
@@ -1268,6 +1268,34 @@ function run($value): int|string
             &method(
                 "public function run($value): bool|string",
                 "if ($value) {\n            return true;\n        }\n        if (rand(0, 1)) {\n            return false;\n        }\n        return 'no';",
+            ),
+        );
+    }
+
+    #[test]
+    fn php82_puts_bool_where_the_last_of_true_and_false_stood() {
+        check_php82(
+            &method(
+                "public function run($value)",
+                "if ($value) {\n            return true;\n        }\n        if (rand(0, 1)) {\n            return 'no';\n        }\n        return false;",
+            ),
+            &method(
+                "public function run($value): string|bool",
+                "if ($value) {\n            return true;\n        }\n        if (rand(0, 1)) {\n            return 'no';\n        }\n        return false;",
+            ),
+        );
+    }
+
+    #[test]
+    fn php82_joins_true_and_a_native_call_returning_false() {
+        check_php82(
+            &method(
+                "public function run($value)",
+                "if ($value === null) {\n            return true;\n        }\n        return preg_match('/a/', $value);",
+            ),
+            &method(
+                "public function run($value): int|bool",
+                "if ($value === null) {\n            return true;\n        }\n        return preg_match('/a/', $value);",
             ),
         );
     }

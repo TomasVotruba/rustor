@@ -12,6 +12,7 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 use super::classscope::has_abstract_modifier;
 use super::flow::{Atom, TypeMap};
 use super::nativeclass;
+use super::nativefunction;
 use super::nodeutil::{has_modifier, identifier_name, is_boolean_constant, text};
 use super::nodewalk::{for_each_token, inspect};
 use super::tokens;
@@ -21,11 +22,15 @@ use super::tokens;
 /// of a plainly named class.
 pub fn expression_type<'a>(expr: &Node<'a>) -> Option<&'a str> {
     match expr {
-        Node::ScalarString(_)
-        | Node::ScalarEncapsed(_)
-        | Node::ScalarHeredoc(_)
-        | Node::ExprBinaryConcat(_)
-        | Node::ExprCastString(_) => Some("string"),
+        Node::ScalarString(_) | Node::ScalarEncapsed(_) | Node::ScalarHeredoc(_) | Node::ExprCastString(_) => {
+            Some("string")
+        }
+        // joined to a call that may return an array, PHPStan reads no string
+        Node::ExprBinaryConcat(concat) => (![&concat.left, &concat.right]
+            .into_iter()
+            .flatten()
+            .any(may_return_array))
+        .then_some("string"),
         Node::ScalarLnumber(_) | Node::ExprCastInt(_) | Node::ExprBinarySpaceship(_) => Some("int"),
         Node::ScalarDnumber(_) | Node::ExprCastDouble(_) => Some("float"),
         Node::ExprArray(_) | Node::ExprCastArray(_) => Some("array"),
@@ -51,6 +56,14 @@ pub fn expression_type<'a>(expr: &Node<'a>) -> Option<&'a str> {
         | Node::ExprBinaryLogicalXor(_) => Some("bool"),
         Node::ExprNew(node) => classify_new(node),
         _ => None,
+    }
+}
+
+/// Whether the operand, brackets aside, calls a native function returning a string or an array.
+fn may_return_array(operand: &Node<'_>) -> bool {
+    match operand {
+        Node::ExprBrackets(brackets) => brackets.expr.as_ref().is_some_and(may_return_array),
+        _ => nativefunction::returns_string_or_array(operand),
     }
 }
 
@@ -139,14 +152,19 @@ fn has_loop_control(body: Option<&Node<'_>>) -> bool {
     found
 }
 
-/// A switch returns on every path when a default case catches every unmatched
+/// A switch returns on every path when a default case with statements catches every unmatched
 /// value and, with no break, continue or goto, the last case decides.
 fn switch_always_returns(stmt: &Node<'_>, node: &StmtSwitch<'_>) -> bool {
     let cases = node.cases.as_deref().unwrap_or_default();
     let Some(last_case) = cases.last() else {
         return false;
     };
-    if !cases.iter().any(|case| matches!(case, Node::StmtDefault(_))) || contains_jump(stmt) {
+    // as Rector, a default without statements of its own does not count
+    let default_has_statements = cases.iter().find_map(|case| match case {
+        Node::StmtDefault(default) => Some(default.stmts.as_deref().is_some_and(|stmts| !stmts.is_empty())),
+        _ => None,
+    });
+    if default_has_statements != Some(true) || contains_jump(stmt) {
         return false;
     }
     match last_case {
@@ -1301,6 +1319,10 @@ mod tests {
             ("new Foo\\Bar()", None),
             ("new \\Foo()", None),
             ("$a + 1", None),
+            ("'a' . $b", Some("string")),
+            ("'a' . str_replace('a', 'b', $c)", None),
+            ("(preg_replace('/a/', 'b', $c)) . 'a'", None),
+            ("'a' . str_replace('a', 'b', $c) . 'd'", Some("string")),
         ] {
             let actual = with_expression(expression, |expr| expression_type(expr).map(str::to_string));
             assert_eq!(actual.as_deref(), expected, "{expression}");
@@ -1327,6 +1349,7 @@ mod tests {
             ("foreach ($a as $b) { return 1; }", false),
             ("switch ($a) { case 1: $b = 1; default: return 2; }", true),
             ("switch ($a) { case 1: return 1; }", false),
+            ("switch ($a) { default: case 1: return 1; case 2: return 2; }", false),
             ("switch ($a) { case 1: break; default: return 2; }", false),
             ("exit;", false),
             ("while (true) { if ($a) { return 1; } }", true),
