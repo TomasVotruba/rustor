@@ -11,8 +11,8 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::positional_arguments;
 use rustor_base::rule::internal::doctrine::node_address;
+use rustor_base::rule::internal::flow::Kind;
 use rustor_base::rule::internal::methodreturn::{always_returns, collect_returns, contains_yield, type_identifier};
-use rustor_base::rule::internal::nativetype::{self, Kind};
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name, move_leading_trivia};
 use rustor_base::rule::internal::nodewalk::{indentation, inspect_mut, set_leading_trivia};
 use rustor_base::rule::internal::scope;
@@ -72,7 +72,7 @@ impl Rule for CommandSetCodeClosureTypes {
         {
             let tree: &Node<'a> = root;
             let resolver = context.object_types(tree, self.class_registry.as_deref());
-            let kinds = nativetype::LazyResolver::cached(tree, context);
+            let kinds = context.file_object_types(tree);
             let is_int = |expr: &Node<'_>| kinds.kind(expr) == Kind::Int || is_status_constant(expr);
             scope::walk(tree, &mut |node, scope| {
                 let Node::ExprMethodCall(call) = node else {

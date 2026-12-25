@@ -76,6 +76,26 @@ impl Atom {
     }
 }
 
+/// The one native type every value of a type has, Unknown for a union of several or none proven.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Unknown,
+    Bool,
+    Int,
+    Float,
+    Array,
+    String,
+    Object,
+}
+
+impl Kind {
+    /// Whether the kind is int or float.
+    pub fn is_number(self) -> bool {
+        self == Kind::Int || self == Kind::Float
+    }
+}
+
 /// A union in order of appearance; empty for an expression that never completes.
 #[derive(Clone, Debug, Default)]
 pub struct Type(Vec<Atom>);
@@ -191,6 +211,25 @@ impl Type {
     /// Whether the type is known and only string, a `class-string` included.
     pub fn is_string(&self) -> bool {
         !self.is_never() && self.0.iter().all(|atom| atom.base() == Atom::String)
+    }
+
+    /// The native type every value has, docblock details aside.
+    pub fn kind(&self) -> Kind {
+        if self.is_bool() {
+            Kind::Bool
+        } else if self.is_int() {
+            Kind::Int
+        } else if self.is_string() {
+            Kind::String
+        } else if self.is(&Atom::Float) {
+            Kind::Float
+        } else if self.is(&Atom::ARRAY) {
+            Kind::Array
+        } else if self.is_object() {
+            Kind::Object
+        } else {
+            Kind::Unknown
+        }
     }
 
     /// Whether the type is known and only objects.

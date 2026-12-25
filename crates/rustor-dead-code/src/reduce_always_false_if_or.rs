@@ -19,7 +19,6 @@ use rustor_base::rule::internal::alwaysbool::{self, Value};
 use rustor_base::rule::internal::funccall::{adopt_leading_trivia, single_name_part};
 use rustor_base::rule::internal::literalvalue;
 use rustor_base::rule::internal::methodreturn::is_written;
-use rustor_base::rule::internal::nativetype::LazyResolver;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, token_comments};
 
@@ -39,7 +38,7 @@ impl Rule for ReduceAlwaysFalseIfOr {
         let mut reduced = HashSet::new();
         {
             let narrowed = narrowed_in_closures(root);
-            let resolver = LazyResolver::cached(root, context);
+            let resolver = context.file_object_types(root);
             inspect(root, &mut |node| {
                 if let Node::StmtIf(if_node) = node
                     && let Some(Node::ExprBinaryBooleanOr(boolean_or)) = &if_node.cond
@@ -322,6 +321,14 @@ mod tests {
     }
 
     #[test]
+    fn reduces_an_object_check_a_closure_inherits() {
+        check(
+            "<?php\nfunction run($options)\n{\n    $body = $options['body'];\n    if (is_object($body)) {\n        $read = function () use ($body) {\n            if (!is_object($body) || $body === 1) {\n            }\n        };\n    }\n}",
+            "<?php\nfunction run($options)\n{\n    $body = $options['body'];\n    if (is_object($body)) {\n        $read = function () use ($body) {\n            if ($body === 1) {\n            }\n        };\n    }\n}",
+        );
+    }
+
+    #[test]
     fn keeps_an_operand_reading_a_property() {
         check(
             "<?php\nfunction run(int $number, $object)\n{\n    if (! is_int($object->value) || $number > 50) {\n    }\n}",
@@ -356,8 +363,6 @@ mod tests {
             "<?php\nfunction run($options)\n{\n    $body = $options['body'];\n    if (is_resource($body)) {\n        $body = null;\n        $read = function () use ($body) {\n            if (!is_resource($body) || $body === 1) {\n            }\n        };\n    }\n}",
             // checked in an `||`, or in the else branch
             "<?php\nfunction run($options, $a)\n{\n    $body = $options['body'];\n    if (is_resource($body) || $a) {\n        $read = function () use ($body) {\n            if (!is_resource($body) || $body === 1) {\n            }\n        };\n    } else {\n        $read = function () use ($body) {\n            if (!is_resource($body) || $body === 1) {\n            }\n        };\n    }\n}",
-            // an object check, which a docblock class makes unsafe in Rector
-            "<?php\nfunction run($options)\n{\n    $body = $options['body'];\n    if (is_object($body)) {\n        $read = function () use ($body) {\n            if (!is_object($body) || $body === 1) {\n            }\n        };\n    }\n}",
             // another check, or not used
             "<?php\nfunction run($options)\n{\n    $body = $options['body'];\n    if (is_resource($body)) {\n        $read = function () use ($body) {\n            if (!is_string($body) || $body === 1) {\n            }\n        };\n        $write = function () {\n            if (!is_resource($body) || $body === 1) {\n            }\n        };\n    }\n}",
         ];

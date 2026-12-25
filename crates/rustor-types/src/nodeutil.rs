@@ -209,3 +209,8 @@ fn contains_return_tag(comment: &[u8]) -> bool {
 pub fn node_id(node: &Node<'_>) -> usize {
     std::ptr::from_ref(node.attributes()) as usize
 }
+
+/// Whether an expression is the given int literal, written plainly in decimal.
+pub fn is_int_literal(expr: &Node<'_>, value: &str) -> bool {
+    matches!(expr, Node::ScalarLnumber(number) if text(number.value) == value)
+}

@@ -12,8 +12,8 @@ use php_parser::{Config, parse};
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::Kind;
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{
     comment_text, indentation, inspect, inspect_mut, leading_token, rewrite_statements, set_leading_trivia,
@@ -151,7 +151,7 @@ impl Rule for WithConsecutive {
 /// The variables, by address, among withConsecutive() items that provably hold
 /// a scalar. The resolver borrows the tree, so it is asked up front.
 fn scalar_variables<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usize> {
-    let resolver = LazyResolver::cached(root, context);
+    let resolver = context.file_object_types(root);
     let mut scalars = HashSet::new();
     inspect(root, &mut |node| {
         if !matches!(node, Node::ExprMethodCall(_))

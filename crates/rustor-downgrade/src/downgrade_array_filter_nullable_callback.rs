@@ -9,12 +9,14 @@ use php_parser::ast::{Arena, Argument, ExprFunctionCall, IntoNode, Node};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::downgrade::{self, Parent, node_id};
+use rustor_base::rule::internal::flow::Kind;
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::nativetype::Resolver;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::sideeffect;
 use rustor_base::rule::internal::snippet::parse_expression;
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 /// Guards the callback of `array_filter()` against null.
 pub struct DowngradeArrayFilterNullableCallback;
@@ -66,6 +68,7 @@ impl Rule for DowngradeArrayFilterNullableCallback {
 fn changes<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize, Change> {
     let mut changes = HashMap::new();
     let mut resolver: Option<Resolver<'_, '_>> = None;
+    let kinds = context.file_object_types(root);
     inspect(root, &mut |node| {
         let Some(call) = array_filter_call(node) else {
             return true;
@@ -78,7 +81,7 @@ fn changes<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize, Cha
             return true;
         }
         let resolver = resolver.get_or_insert_with(|| Resolver::cached(root, context));
-        if !may_be_null(callback, resolver) {
+        if !may_be_null(callback, resolver, &kinds) {
             return true;
         }
         if argument_expr(call, 2).is_some_and(|mode| !sideeffect::pure(Some(mode))) {
@@ -107,14 +110,14 @@ fn argument_expr<'t, 'a>(call: &'t ExprFunctionCall<'a>, index: usize) -> Option
 /// effects that nothing proves non-null: not a literal callable, a typed
 /// parameter or a local seeded with one, nor a callback a ternary already
 /// guards.
-fn may_be_null(callback: &Node<'_>, resolver: &Resolver<'_, '_>) -> bool {
+fn may_be_null(callback: &Node<'_>, resolver: &Resolver<'_, '_>, kinds: &Types<'_>) -> bool {
     if !sideeffect::free(callback) {
         return false;
     }
     if is_literal_callable(callback) || matches!(callback, Node::ExprConstFetch(_) | Node::ExprClassConstFetch(_)) {
         return false;
     }
-    if resolver.kind(callback) != Kind::Unknown {
+    if kinds.kind(callback) != Kind::Unknown {
         return false;
     }
     !resolver.value(callback).is_some_and(is_literal_callable)

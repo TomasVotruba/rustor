@@ -18,12 +18,13 @@ use php_parser::visitor::nsresolver::resolved_name;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::downgrade::{node_id, replace_expression, replace_with_parent, uses_variable};
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
+use rustor_base::rule::internal::flow::Kind;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{clone, inspect, inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::sideeffect;
 use rustor_base::rule::internal::snippet::{parse_expression, print};
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::{FileTypes, Types};
 
 /// The non-class property types, lowercased.
 const SCALAR_TYPES: &[&str] = &[
@@ -110,7 +111,7 @@ impl Rule for DowngradeArraySpread {
                 }
                 true
             });
-            let resolver = LazyResolver::new(tree);
+            let resolver = Types::new(FileTypes::alone(tree), None);
             inspect(tree, &mut |node| {
                 let Node::ExprArray(array) = node else {
                     return true;
@@ -122,14 +123,13 @@ impl Rule for DowngradeArraySpread {
                 }
                 let property_types = class_of.get(&id).map(|&index| &class_types[index]);
                 let code = array_merge(array, items_name_taken, &|expr| {
-                    spread_kind(expr, &resolver, property_types)
+                    spread_kind(expr, resolver.kind(expr), property_types)
                 });
                 decisions.insert(id, code);
                 true
             });
         }
 
-        let blank = Resolver::default();
         replace_with_parent(root, &mut |node, parent| {
             let id = node_id(node);
             let Node::ExprArray(array) = node else {
@@ -142,7 +142,7 @@ impl Rule for DowngradeArraySpread {
                 if !has_unpack(array) {
                     return None;
                 }
-                array_merge(array, items_name_taken, &|expr| spread_kind(expr, &blank, None))?
+                array_merge(array, items_name_taken, &|expr| spread_kind(expr, Kind::Unknown, None))?
             };
             let replacement = replace_expression(arena, &code, node, parent);
             changed |= replacement.is_some();
@@ -484,12 +484,8 @@ fn is_call(node: &Node<'_>) -> bool {
 
 /// Tells whether a spread value is an array, an object or unknown, from its
 /// native type or the declared type of a `$this` property.
-fn spread_kind(
-    expr: &Node<'_>,
-    resolver: &Resolver<'_, '_>,
-    property_types: Option<&HashMap<String, String>>,
-) -> SpreadKind {
-    match resolver.kind(expr) {
+fn spread_kind(expr: &Node<'_>, kind: Kind, property_types: Option<&HashMap<String, String>>) -> SpreadKind {
+    match kind {
         Kind::Array => return SpreadKind::Array,
         Kind::Object => return SpreadKind::Object,
         _ => {}

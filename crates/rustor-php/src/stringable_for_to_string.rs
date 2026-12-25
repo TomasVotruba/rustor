@@ -16,8 +16,7 @@ use rustor_base::classsignature::{Collector, Method};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{doc_comment, method_leading_token, parse, property_leading_token};
 use rustor_base::rule::internal::docclass::{self, Imports};
-use rustor_base::rule::internal::flow::{Atom, TypeMap};
-use rustor_base::rule::internal::nativetype::{self, Kind};
+use rustor_base::rule::internal::flow::{Atom, Kind, TypeMap};
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk::{
     indentation, inspect, inspect_mut, leading_token, set_leading_trivia, token_comments,
@@ -87,13 +86,7 @@ impl Rule for StringableForToString {
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
             let tree = &*root;
-            // a `$this->name` read of a property typed `string` needs no cast
-            let options = nativetype::Options {
-                typed_properties: true,
-                ..Default::default()
-            };
-            let kinds = nativetype::Resolver::cached_with(tree, context, nativetype::ByValue::None, options)
-                .with_cached_narrowing(tree, context);
+            let kinds = context.file_object_types(tree);
             let members = member_strings(tree, &context.object_types(tree, Some(signatures)), signatures);
             let flow = context.types(tree, Some(signatures));
             let imports = docclass::collect(tree);
@@ -181,7 +174,7 @@ fn to_string_method_mut<'t, 'a>(class: &'t mut StmtClass<'a>) -> Option<&'t mut 
 
 /// Picks every return value not known to be a string, in a body that cannot fall off its end, whether or
 /// not the method already declares `: string`, as Rector's StringableForToStringRector does.
-fn non_string_returns(method: &StmtClassMethod<'_>, context: &Context<'_, '_, '_>) -> HashSet<usize> {
+fn non_string_returns(method: &StmtClassMethod<'_>, context: &Context<'_, '_>) -> HashSet<usize> {
     let Some(stmt @ Node::StmtStmtList(_)) = &method.stmt else {
         return HashSet::new();
     };
@@ -315,8 +308,8 @@ fn cast_to_string<'a>(arena: &'a Arena, statement: &mut StmtReturn<'a>) {
 /// call to a native function or own method declaring a string return.
 /// What tells a return value is a string: the resolved native kinds and the class's own methods declaring
 /// `: string`.
-struct Context<'k, 'r, 't> {
-    kinds: &'k nativetype::Resolver<'r, 't>,
+struct Context<'k, 'r> {
+    kinds: &'k Types<'r>,
     string_methods: HashSet<String>,
     members: &'k HashMap<usize, Member>,
     signatures: &'k Collector,
@@ -382,7 +375,7 @@ fn doc_classes(class: &StmtClass<'_>, imports: &Imports) -> HashMap<String, Stri
 }
 
 /// Whether the call is a `$this->property->method()` whose property documents a class declaring `: string`.
-fn is_doc_class_string_call(call: &ExprMethodCall<'_>, context: &Context<'_, '_, '_>) -> bool {
+fn is_doc_class_string_call(call: &ExprMethodCall<'_>, context: &Context<'_, '_>) -> bool {
     let Some(Node::ExprPropertyFetch(fetch)) = call.var.as_ref() else {
         return false;
     };
@@ -477,7 +470,7 @@ fn node_address(node: &Node<'_>) -> usize {
 }
 
 /// Whether a value is known to be a string or null.
-fn is_nullable_string(expr: &Node<'_>, context: &Context<'_, '_, '_>) -> bool {
+fn is_nullable_string(expr: &Node<'_>, context: &Context<'_, '_>) -> bool {
     is_string(expr, context)
         || context.members.get(&node_address(expr)) == Some(&Member::NullableString)
         || context.flow.documented(expr).is_some_and(|known| {
@@ -516,7 +509,7 @@ fn returns_string(method: &StmtClassMethod<'_>) -> bool {
     return_type.is_some_and(|type_text| type_text.eq_ignore_ascii_case("string"))
 }
 
-fn is_string(expr: &Node<'_>, context: &Context<'_, '_, '_>) -> bool {
+fn is_string(expr: &Node<'_>, context: &Context<'_, '_>) -> bool {
     if context.kinds.kind(expr) == Kind::String {
         return true;
     }

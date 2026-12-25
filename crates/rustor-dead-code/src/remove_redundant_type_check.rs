@@ -9,10 +9,11 @@ use std::collections::HashSet;
 use php_parser::ast::{ExprBinaryBooleanAnd, ExprBinaryBooleanOr, ExprBinaryIdentical, Node};
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::Kind;
 use rustor_base::rule::internal::funccall::{self, is_constant, single_name_part};
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
 use rustor_base::rule::internal::nodeutil::{node_id, text};
 use rustor_base::rule::internal::nodewalk::{inspect, replace};
+use rustor_base::rule::internal::types::Types;
 
 /// Removes type checks the native type already answers.
 #[derive(Default)]
@@ -36,7 +37,7 @@ impl Rule for RemoveRedundantTypeCheck {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut reduced = HashSet::new();
         {
-            let resolver = LazyResolver::cached(root, context);
+            let resolver = context.file_object_types(root);
             inspect(root, &mut |node| {
                 let redundant = match node {
                     Node::ExprBinaryBooleanOr(expr) => is_redundant_or(&resolver, expr),
@@ -80,7 +81,7 @@ fn check_kind(name: &str) -> Option<Kind> {
 }
 
 /// Matches `null === $value || !is_string($value)`.
-fn is_redundant_or(resolver: &Resolver<'_, '_>, boolean_or: &ExprBinaryBooleanOr<'_>) -> bool {
+fn is_redundant_or(resolver: &Types<'_>, boolean_or: &ExprBinaryBooleanOr<'_>) -> bool {
     let Some(Node::ExprBinaryIdentical(identical)) = &boolean_or.left else {
         return false;
     };
@@ -95,7 +96,7 @@ fn is_redundant_or(resolver: &Resolver<'_, '_>, boolean_or: &ExprBinaryBooleanOr
 
 /// Matches `$items && is_array($items)`; the truthy check already rules out
 /// null.
-fn is_redundant_and(resolver: &Resolver<'_, '_>, boolean_and: &ExprBinaryBooleanAnd<'_>) -> bool {
+fn is_redundant_and(resolver: &Types<'_>, boolean_and: &ExprBinaryBooleanAnd<'_>) -> bool {
     let Some(variable @ Node::ExprVariable(_)) = &boolean_and.left else {
         return false;
     };

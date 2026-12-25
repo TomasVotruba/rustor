@@ -14,12 +14,14 @@ use php_parser::token::TokenId;
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::Kind;
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
+use rustor_base::rule::internal::nativetype::{LazyResolver, Resolver};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token};
 use rustor_base::rule::internal::phpstring;
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 /// Replaces non-numeric string operands of number arithmetic with zero.
 #[derive(Default)]
@@ -55,7 +57,8 @@ impl Rule for BinaryOpBetweenNumberAndString {
         let mut zeros = HashMap::new();
         {
             let resolver = LazyResolver::cached(root, context);
-            walk(root, &resolver, &HashSet::new(), &mut zeros);
+            let kinds = context.file_object_types(root);
+            walk(root, &(&resolver, &kinds), &HashSet::new(), &mut zeros);
         }
         if zeros.is_empty() {
             return false;
@@ -80,7 +83,10 @@ impl Rule for BinaryOpBetweenNumberAndString {
 
 /// Collects the operations under node to rewrite, non_null naming the
 /// variables a guard around them has proven not null.
-fn walk(node: &Node<'_>, resolver: &Resolver<'_, '_>, non_null: &HashSet<String>, zeros: &mut HashMap<usize, Zero>) {
+/// The values the locals were assigned and the types of the flow pass.
+type Sources<'r, 't, 'a> = (&'r Resolver<'t, 'a>, &'r Types<'t>);
+
+fn walk(node: &Node<'_>, resolver: &Sources<'_, '_, '_>, non_null: &HashSet<String>, zeros: &mut HashMap<usize, Zero>) {
     inspect(node, &mut |child| {
         if std::ptr::eq(child, node) {
             decide(child, resolver, non_null, zeros);
@@ -123,7 +129,12 @@ fn walk(node: &Node<'_>, resolver: &Resolver<'_, '_>, non_null: &HashSet<String>
 }
 
 /// Picks the string operand of one binary operation to replace.
-fn decide(node: &Node<'_>, resolver: &Resolver<'_, '_>, non_null: &HashSet<String>, zeros: &mut HashMap<usize, Zero>) {
+fn decide(
+    node: &Node<'_>,
+    resolver: &Sources<'_, '_, '_>,
+    non_null: &HashSet<String>,
+    zeros: &mut HashMap<usize, Zero>,
+) {
     let Some((Some(left), Some(right))) = operands(node) else {
         return;
     };
@@ -221,7 +232,7 @@ fn operands_mut<'t, 'a>(node: &'t mut Node<'a>) -> Option<(&'t mut Option<Node<'
 /// The kind of zero to put in place of a non-numeric string operand beside a
 /// number operand.
 fn zero_for(
-    resolver: &Resolver<'_, '_>,
+    resolver: &Sources<'_, '_, '_>,
     non_null: &HashSet<String>,
     operand: &Node<'_>,
     other: &Node<'_>,
@@ -229,12 +240,12 @@ fn zero_for(
     if !is_non_numeric_string(resolver, operand) {
         return None;
     }
-    let mut kind = resolver.kind(other);
+    let mut kind = resolver.1.kind(other);
     if let Node::ExprVariable(variable) = other
         && kind == Kind::Unknown
         && identifier_name(variable.name.as_ref()).is_some_and(|name| non_null.contains(name))
     {
-        kind = resolver.nullable_kind(other);
+        kind = resolver.1.nullable_kind(other);
     }
     matches!(kind, Kind::Int | Kind::Float).then_some(kind)
 }
@@ -260,9 +271,9 @@ fn zero_literal<'a>(arena: &'a Arena, kind: Kind, trivia: tokens::Trivia<'a>) ->
 
 /// Whether an operand is a string literal, or a local holding only one, that
 /// is_numeric() rejects.
-fn is_non_numeric_string(resolver: &Resolver<'_, '_>, operand: &Node<'_>) -> bool {
+fn is_non_numeric_string(resolver: &Sources<'_, '_, '_>, operand: &Node<'_>) -> bool {
     match operand {
-        Node::ExprVariable(_) => resolver.value(operand).is_some_and(is_non_numeric_literal),
+        Node::ExprVariable(_) => resolver.0.value(operand).is_some_and(is_non_numeric_literal),
         _ => is_non_numeric_literal(operand),
     }
 }

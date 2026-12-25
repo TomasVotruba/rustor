@@ -24,7 +24,7 @@ use super::funccall;
 use super::methodreturn;
 use super::nativeclass;
 use super::nativefunction;
-use super::nodeutil::{identifier_name, text};
+use super::nodeutil::{identifier_name, is_int_literal, text};
 use super::nodewalk::inspect;
 use super::phpstring;
 use crate::rector::FileContext;
@@ -32,20 +32,8 @@ use crate::rector::FileContext;
 mod narrowing;
 mod scope;
 
+pub use super::flow::Kind;
 pub use narrowing::Narrowings;
-
-/// A native type the resolver can prove.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Kind {
-    #[default]
-    Unknown,
-    Bool,
-    Int,
-    Float,
-    Array,
-    String,
-    Object,
-}
 
 impl Options {
     /// What PHPStan reads for Rector's strict return rules: the PHP 8
@@ -59,13 +47,6 @@ impl Options {
         class_constants: true,
         merged_writes: true,
     };
-}
-
-impl Kind {
-    /// Whether the kind is int or float.
-    pub fn is_number(self) -> bool {
-        self == Kind::Int || self == Kind::Float
-    }
 }
 
 /// What a resolver reads beyond the syntax, for the rules that mirror the
@@ -652,11 +633,6 @@ fn read_before_seed(scope: &Scope, name: &str, variable: &ExprVariable<'_>) -> b
         .defined_from
         .get(name)
         .is_some_and(|&end| variable.position.is_none_or(|position| position.start_pos < end))
-}
-
-/// Whether an expression is the given int literal, written plainly in decimal.
-pub fn is_int_literal(expr: &Node<'_>, value: &str) -> bool {
-    matches!(expr, Node::ScalarLnumber(number) if text(number.value) == value)
 }
 
 /// Whether an int literal fits a 64-bit int, as Go's `strconv.ParseInt` with

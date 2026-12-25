@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use php_parser::ast::{Node, Vec};
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
+use rustor_base::rule::internal::flow::Kind;
 use rustor_base::rule::internal::nodeutil::{node_id, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, leading_token, rewrite_statements, set_leading_trivia, token_comments, token_text,
@@ -39,7 +39,7 @@ impl Rule for RemoveConditionExactReturn {
         // the native kind of each variable a loose `==` compares, by the if's address
         let mut loose_kinds = HashMap::new();
         {
-            let resolver = LazyResolver::cached(root, context);
+            let resolver = context.file_object_types(root);
             inspect(root, &mut |node| {
                 if let Node::StmtIf(if_node) = node
                     && let Some((variable, _, true)) = if_node.cond.as_ref().and_then(compared_operands)

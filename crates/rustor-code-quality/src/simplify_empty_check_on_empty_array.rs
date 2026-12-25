@@ -21,13 +21,13 @@ use php_parser::visitor::walk::for_each_child;
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::flow::{Atom, TypeMap};
-use rustor_base::rule::internal::nativetype::{self, Kind};
+use rustor_base::rule::internal::flow::{Atom, Kind, TypeMap};
 use rustor_base::rule::internal::nodeutil::{identifier_name, node_id, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, leading_token, replace, rewrite_statements, set_leading_trivia, token_comments, token_text,
 };
 use rustor_base::rule::internal::scope;
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::{arrayvariable, docblock, funccall, precedence, propertyinit, sideeffect, tokens};
 
 /// Replaces empty() on a provable array with a comparison to `[]`.
@@ -77,7 +77,7 @@ impl Rule for SimplifyEmptyCheckOnEmptyArray {
         let rewrites = {
             let root: &Node<'a> = root;
             let collected = Collected {
-                resolver: nativetype::Resolver::cached(root, context),
+                resolver: context.file_object_types(root),
                 defined_reads: arrayvariable::defined_reads(root),
                 array_properties: self.collect_array_properties(root, context),
                 guarded_checks,
@@ -149,8 +149,8 @@ impl Rule for SimplifyEmptyCheckOnEmptyArray {
 }
 
 /// What the decision pass reads.
-struct Collected<'t, 'a> {
-    resolver: nativetype::Resolver<'t, 'a>,
+struct Collected<'t> {
+    resolver: Types<'t>,
     defined_reads: HashSet<usize>,
     array_properties: HashSet<usize>,
     guarded_checks: HashSet<usize>,
@@ -160,7 +160,7 @@ struct Collected<'t, 'a> {
 /// Maps each empty() check, or its negation, to rewrite to whether it is negated and needs brackets.
 fn collect_rewrites<'t, 'a>(
     parent: &'t Node<'a>,
-    collected: &Collected<'t, 'a>,
+    collected: &Collected<'t>,
     rewrites: &mut HashMap<usize, (bool, bool)>,
 ) {
     for_each_child(parent, &mut |node| {
@@ -171,7 +171,7 @@ fn collect_rewrites<'t, 'a>(
     });
 }
 
-fn decide<'a>(node: &Node<'a>, parent: &Node<'a>, collected: &Collected<'_, '_>) -> Option<(bool, bool)> {
+fn decide<'a>(node: &Node<'a>, parent: &Node<'a>, collected: &Collected<'_>) -> Option<(bool, bool)> {
     let (empty_check, negated) = match node {
         Node::ExprEmpty(empty_check) => (empty_check, false),
         Node::ExprBooleanNot(boolean_not) => match boolean_not.expr.as_ref() {
@@ -184,7 +184,7 @@ fn decide<'a>(node: &Node<'a>, parent: &Node<'a>, collected: &Collected<'_, '_>)
     let is_array = match checked {
         Node::ExprVariable(_) => {
             collected.defined_reads.contains(&node_id(checked))
-                || collected.resolver.kind(checked) == Kind::Array
+                || (collected.resolver.kind(checked) == Kind::Array && !collected.resolver.is_maybe_undefined(checked))
                 || collected
                     .guarded_checks
                     .contains(&(std::ptr::from_ref(&empty_check.attributes) as usize))

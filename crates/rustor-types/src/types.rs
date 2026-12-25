@@ -11,7 +11,7 @@ use crate::classsignature::{Collector, DOC_KEYWORDS, type_of};
 use crate::declarations::Declarations;
 use crate::docblock;
 use crate::docclass::{ClassHierarchy, Imports};
-use crate::flow::{Atom, Type, TypeMap};
+use crate::flow::{Atom, Kind, Type, TypeMap};
 use crate::nodeutil::{identifier_name, name_text, node_id, text};
 use crate::nodewalk::inspect;
 use crate::scope::{Scope, class_like_name, is_anonymous_class, normalize};
@@ -133,6 +133,23 @@ impl<'r> Types<'r> {
             Node::ExprBrackets(brackets) => self.bound(brackets.expr.as_ref()?),
             _ => None,
         })
+    }
+
+    /// Whether some path leaves the variable read undefined.
+    pub fn is_maybe_undefined(&self, expr: &Node<'_>) -> bool {
+        self.file.flow().is_maybe_undefined(expr)
+    }
+
+    /// The one native type an expression has, Unknown where the pass proves none or several.
+    pub fn kind(&self, expr: &Node<'_>) -> Kind {
+        self.bound(expr).map_or(Kind::Unknown, Type::kind)
+    }
+
+    /// The one native type an expression has whenever it is not null, Unknown for one that is never null.
+    pub fn nullable_kind(&self, expr: &Node<'_>) -> Kind {
+        self.bound(expr)
+            .filter(|known| known.atoms().contains(&Atom::Null))
+            .map_or(Kind::Unknown, |known| known.without_null().kind())
     }
 
     /// [`Self::bound`] with the `@var` of the properties read, as PHPStan's `getType` reads it.

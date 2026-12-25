@@ -16,13 +16,13 @@ use php_parser::visitor::nsresolver::resolved_name;
 use rustor_base::classsignature::{self, Collector};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr::{is_false, is_true};
-use rustor_base::rule::internal::flow::{Atom, TypeMap};
+use rustor_base::rule::internal::flow::{Atom, Kind, TypeMap};
 use rustor_base::rule::internal::funccall::{is_constant, single_name_part};
 use rustor_base::rule::internal::methodreturn::{collect_returns, is_written};
-use rustor_base::rule::internal::nativetype::{self, Kind};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, token_text};
 use rustor_base::rule::internal::strictdeclare;
+use rustor_base::rule::internal::types::Types;
 
 /// Built-in types a declaration may name.
 const BUILTIN_TYPES: [&str; 12] = [
@@ -119,7 +119,7 @@ impl Rule for SafeDeclareStrictTypes {
             let types = context.types(tree, self.collector.as_deref());
             let mut checker = Checker {
                 types: &types,
-                resolver: nativetype::Resolver::cached(tree, context),
+                resolver: context.file_object_types(tree),
                 functions: local_functions(file),
                 collector: self.collector.as_deref(),
                 namespace,
@@ -141,7 +141,7 @@ impl Rule for SafeDeclareStrictTypes {
 /// Proves a file's calls and returns against the declarations it knows.
 struct Checker<'t, 'a, 'c> {
     types: &'t TypeMap,
-    resolver: nativetype::Resolver<'t, 'a>,
+    resolver: Types<'t>,
     functions: HashMap<String, &'t StmtFunction<'a>>,
     collector: Option<&'c Collector>,
     /// The file's one namespace, empty for none.

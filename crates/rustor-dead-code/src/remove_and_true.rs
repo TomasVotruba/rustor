@@ -9,8 +9,7 @@ use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr::{cast, is_true};
-use rustor_base::rule::internal::flow::Type;
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
+use rustor_base::rule::internal::flow::{Kind, Type};
 use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{inspect, leading_token, replace, set_leading_trivia};
 
@@ -83,7 +82,7 @@ fn is_all_true(expr: &Node<'_>) -> bool {
 
 /// The `&&` operands whose type is bool, a property fetch by its `@var` too, as Rector reads it.
 fn collect_bools<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usize> {
-    let resolver = LazyResolver::cached(root, context);
+    let resolver = context.file_object_types(root);
     let mut types = None;
     let mut is_documented_bool = |operand: &Node<'_>| {
         matches!(operand, Node::ExprPropertyFetch(_) | Node::ExprStaticPropertyFetch(_))

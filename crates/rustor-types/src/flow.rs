@@ -11,9 +11,10 @@ use std::rc::Rc;
 use php_parser::ast::Node;
 
 use super::nodeutil::{identifier_name, node_id};
+use super::nodewalk::inspect;
 use crate::classsignature::Collector;
 use facts::Facts;
-pub use types::{Atom, Items, Type};
+pub use types::{Atom, Items, Kind, Type};
 
 mod asserts;
 mod bounds;
@@ -54,6 +55,7 @@ impl TypeMap {
             tries: Vec::new(),
         };
         flow.statement(root);
+        flow.attributes(root);
         TypeMap {
             types: flow.types,
             maybe_undefined: flow.maybe_undefined,
@@ -77,6 +79,16 @@ impl TypeMap {
     /// declared; [`Self::get`] for any other.
     pub fn documented(&self, expr: &Node<'_>) -> Option<&Type> {
         self.documented.get(&node_id(expr)).or_else(|| self.get(expr))
+    }
+
+    /// The one native type of an expression or of its bound, Unknown where the pass proves none or several.
+    pub fn kind(&self, expr: &Node<'_>) -> Kind {
+        self.bound(expr).map_or(Kind::Unknown, Type::kind)
+    }
+
+    /// Whether some path leaves the variable read undefined.
+    pub fn is_maybe_undefined(&self, expr: &Node<'_>) -> bool {
+        self.maybe_undefined.contains(&node_id(expr))
     }
 
     /// Like [`Self::get`], also None for a variable some path leaves undefined, which reads as null.
@@ -276,6 +288,21 @@ impl<'a> Flow<'a, '_> {
         if let Some(env) = self.env.take() {
             self.last = Some(env);
         }
+    }
+
+    /// Types the arguments of the attributes, constant expressions no path runs.
+    fn attributes(&mut self, root: &Node<'a>) {
+        inspect(root, &mut |node| {
+            if let Node::Attribute(attribute) = node {
+                self.env = Some(Env::default());
+                for argument in attribute.args.iter().flatten() {
+                    if let Node::Argument(argument) = argument {
+                        self.optional(argument.expr.as_ref());
+                    }
+                }
+            }
+            true
+        });
     }
 
     /// Walks code no path reaches, starting from where the path ended.

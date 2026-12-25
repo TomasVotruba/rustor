@@ -2,7 +2,7 @@
 //! `in_array($x, $items) === true` becomes `in_array($x, $items)`,
 //! `... !== false` keeps the expression and `... !== true` negates it. It fires
 //! only when the compared expression is a bool from its syntax alone, or a
-//! variable nativetype proves holds a bool. A comparison assigned back to the
+//! variable the flow pass proves holds a bool. A comparison assigned back to the
 //! very variable it would reduce to is left alone.
 
 use std::collections::{HashMap, HashSet};
@@ -12,8 +12,8 @@ use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr::{is_bool, is_false, is_true, negate};
+use rustor_base::rule::internal::flow::Kind;
 use rustor_base::rule::internal::nativefunction;
-use rustor_base::rule::internal::nativetype::{self, Kind};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, leading_token, replace, set_leading_trivia};
 
@@ -86,7 +86,7 @@ impl Rule for SimplifyBoolIdenticalTrue {
                 }
                 // the resolver walks the whole file, so build it only once a variable needs it
                 resolver
-                    .get_or_insert_with(|| nativetype::Resolver::cached(tree, context))
+                    .get_or_insert_with(|| context.file_object_types(tree))
                     .kind(expr)
                     == Kind::Bool
             };
@@ -331,7 +331,7 @@ function run($value, $items) {
     $match = in_array($value, $items, true);
 }",
             ),
-            // keeps a local assigned only conditionally
+            // a local assigned only conditionally is a bool where it is defined, as PHPStan reads it
             (
                 "<?php
 function run($value, $items) {
@@ -345,7 +345,7 @@ function run($value, $items) {
     if ($value) {
         $match = in_array($value, $items, true);
     }
-    return $match === true;
+    return $match;
 }",
             ),
             // keeps a local later reassigned a non-bool

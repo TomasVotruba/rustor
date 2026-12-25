@@ -861,3 +861,26 @@ fn narrows_an_object_check() {
         ["string", "-", "string", "-", "\\Item", "string", "-", "-"]
     );
 }
+
+#[test]
+fn bounds_the_operand_no_path_reaches() {
+    with_root(
+        "<?php\nfunction run(int $a, int $b) { return $a === null && $b < 1; }",
+        |_, root| {
+            let types = TypeMap::of(root, None);
+            let mut bounds = Vec::new();
+            inspect(root, &mut |node| {
+                if let Node::ExprBinarySmaller(smaller) = node
+                    && let Some(left) = &smaller.left
+                {
+                    bounds.push((
+                        types.get(left).is_some(),
+                        types.bound(left).map(|known| known.members()),
+                    ));
+                }
+                true
+            });
+            assert_eq!(bounds, [(false, Some(vec!["int".to_string()]))]);
+        },
+    );
+}
