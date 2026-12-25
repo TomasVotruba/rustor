@@ -287,6 +287,7 @@ mod tests {
     use php_parser::ast::{Node, StmtIf};
 
     use super::{Branch, rewrite};
+    use crate::rector::FileContext;
     use crate::rule::internal::funccall::is_constant;
     use crate::testing::{print, with_root};
 
@@ -301,7 +302,8 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         let actual = with_root(source, |arena, root: &mut Node<'_>| {
-            rewrite(&FileContext::new(arena, root), root, &mut decide_by_constant);
+            let context = FileContext::new(arena, root);
+            rewrite(&context, root, &mut decide_by_constant);
             print(root)
         });
         assert_eq!(actual, expected, "\nexpected:\n{expected}\n\ngot:\n{actual}");

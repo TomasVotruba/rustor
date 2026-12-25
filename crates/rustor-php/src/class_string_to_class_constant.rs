@@ -30,7 +30,7 @@ use rustor_base::rule::internal::classscope;
 use rustor_base::rule::internal::enumcollector::EnumCollector;
 use rustor_base::rule::internal::fnmatch::fnmatch;
 use rustor_base::rule::internal::nodeutil::{identifier, node_id, text};
-use rustor_base::rule::internal::nodewalk::{inspect, replace};
+use rustor_base::rule::internal::nodewalk::{bracketed, inspect, replace};
 use rustor_base::rule::internal::tokens::{self, Trivia};
 
 /// Answers whether a fully qualified name is an enum the project declares,
@@ -281,8 +281,23 @@ impl Rule for ClassStringToClassConstant {
             return false;
         }
         let arena = context.arena;
+        // a concatenation right of another one keeps its own parentheses, as php-parser prints it
+        let mut right_operands = HashSet::new();
+        inspect(root, &mut |node| {
+            if let Node::ExprBinaryConcat(parent) = node
+                && let Some(right) = parent.right.as_ref()
+            {
+                right_operands.insert(node_id(right));
+            }
+            true
+        });
         replace(root, &mut |node| {
             let plan = plans.get(&node_id(node))?;
+            let is_right_operand = right_operands.contains(&node_id(node));
+            let wrap = |concatenation: Node<'a>| match is_right_operand {
+                true => bracketed(arena, concatenation),
+                false => concatenation,
+            };
             let Node::ScalarString(string) = node else {
                 return None;
             };
@@ -294,7 +309,7 @@ impl Rule for ClassStringToClassConstant {
                         return Some(constant);
                     };
                     let suffix = string_literal(arena, &format!("'::{member}'"), tokens::whitespace(arena, " "));
-                    Some(concat(arena, constant, suffix))
+                    Some(wrap(concat(arena, constant, suffix)))
                 }
                 Plan::Embedded(pieces) => {
                     let mut nodes = pieces.iter().enumerate().map(|(position, piece)| {
@@ -309,7 +324,11 @@ impl Rule for ClassStringToClassConstant {
                         }
                     });
                     let first = nodes.next()?;
-                    Some(nodes.fold(first, |left, right| concat(arena, left, right)))
+                    let Some(second) = nodes.next() else {
+                        return Some(first);
+                    };
+                    let whole = nodes.fold(concat(arena, first, second), |left, right| concat(arena, left, right));
+                    Some(wrap(whole))
                 }
             }
         });
@@ -1027,6 +1046,14 @@ mod tests {
         check(
             r#"<?php use App\Order; class Logger { const NOTE = 'Uses App\Order'; function log($logger, $message) { $logger->info('App\Order fails'); $text = 'Is App\Order'; echo 'In App\Order'; if ($message === 'App\Order fails') {} return ['App\Order fails']; } }"#,
             r#"<?php use App\Order; class Logger { const NOTE = 'Uses ' . \App\Order::class; function log($logger, $message) { $logger->info(\App\Order::class . ' fails'); $text = 'Is ' . \App\Order::class; echo 'In ' . \App\Order::class; if ($message === \App\Order::class . ' fails') {} return [\App\Order::class . ' fails']; } }"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_cut_literal_right_of_a_concatenation_in_parentheses() {
+        check(
+            r"<?php use App\Order; $a = $x . ' is App\Order here' . $x; $b = ' is App\Order here' . $x; $c = $x . 'App\Order::index'; $d = $x . 'App\Order';",
+            r"<?php use App\Order; $a = $x . (' is ' . \App\Order::class . ' here') . $x; $b = ' is ' . \App\Order::class . ' here' . $x; $c = $x . (\App\Order::class . '::index'); $d = $x . \App\Order::class;",
         );
     }
 
