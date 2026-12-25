@@ -320,7 +320,7 @@ impl Pruner<'_> {
 
         if self.returns
             && let Some(native_return) = &signature.native_return
-            && !ancestor_documents_another_return(&new_value, native_return, signature)
+            && !ancestor_documents_another_return(&new_value, signature)
             && let Some(pruned) = prune_return_lines(&new_value, native_return, &self.imports, &|doc| {
                 !says_static_over_another(doc, native_return) && self.same_type(native_return, doc, signature)
             })
@@ -490,38 +490,27 @@ fn removed_lines(original: &str, pruned: &str) -> HashSet<usize> {
     removed
 }
 
-/// Removes a `@return` line that tells nothing past the declared return type.
-/// A tag with a description stays.
 /// Whether an ancestor documents a return type other than the method's own
 /// tag, as a narrower `array<string, Foo>` over a child's `array`: dropping the
-/// child's tag would hand the method the ancestor's type. An ancestor type that
-/// does not fit the native one, as `false` over a native `string`, hands nothing.
-fn ancestor_documents_another_return(comment: &str, native_return: &str, signature: &Signature) -> bool {
+/// child's tag would hand the method the ancestor's type. As Rector compares
+/// PHPStan's type with its own, an ancestor tag naming a class, `self`, `static`
+/// or `$this` is always another type, and a `mixed` one documents nothing.
+fn ancestor_documents_another_return(comment: &str, signature: &Signature) -> bool {
     let Some(return_tag) = parse(comment).return_tag else {
         return false;
     };
     let own = scalar_canonical_type(&return_tag.r#type);
-    signature
-        .inherited_returns
-        .iter()
-        .any(|inherited| scalar_canonical_type(inherited) != own && may_narrow_native(inherited, native_return))
+    signature.inherited_returns.iter().any(|inherited| {
+        let inherited = scalar_canonical_type(inherited);
+        inherited != "mixed" && (inherited != own || names_an_object(&inherited))
+    })
 }
 
-/// Whether a documented type may narrow the native one: any generic, shape or
-/// class member may, a keyword member only when the native type holds it.
-fn may_narrow_native(docblock_type: &str, native_return: &str) -> bool {
-    if docblock_type.contains(['<', '>', '(', ')', '{', '}', '[', ']']) {
-        return true;
-    }
-    let native = scalar_canonical_type(native_return);
-    let native_members: Vec<&str> = native.split('|').collect();
-    scalar_canonical_type(docblock_type).split('|').all(|member| {
-        if !is_reserved_type_name(member) {
-            return true;
-        }
-        native_members.contains(&member)
-            || native_members.contains(&"mixed")
-            || (matches!(member, "true" | "false") && native_members.contains(&"bool"))
+/// Whether a member of the type is a class name, `self`, `static`, `parent` or `$this`.
+fn names_an_object(canonical: &str) -> bool {
+    canonical.split(['|', '&']).any(|member| {
+        let member = member.trim_start_matches('?').trim_end_matches("[]");
+        matches!(member, "self" | "static" | "parent") || !is_reserved_type_name(member)
     })
 }
 
@@ -542,6 +531,8 @@ fn scalar_canonical_type(type_text: &str) -> String {
     members.join("|")
 }
 
+/// Removes a `@return` line that tells nothing past the declared return type.
+/// A tag with a description stays.
 fn prune_return_lines(
     comment: &str,
     native_return: &str,
@@ -1193,10 +1184,8 @@ class Child extends Base
     }
 
     #[test]
-    fn removes_a_return_tag_over_a_parent_tag_the_native_type_does_not_fit() {
-        assert_rule(
-            &RemoveRedundantTags::new().return_only(),
-            r#"<?php
+    fn keeps_a_return_tag_over_another_parent_tag_the_native_type_does_not_fit() {
+        let source = r#"<?php
 namespace App;
 
 abstract class Secure_Controller
@@ -1207,6 +1196,13 @@ abstract class Secure_Controller
     public function getIndex()
     {
         return false;
+    }
+
+    /**
+     * @return bool|null
+     */
+    public function handle()
+    {
     }
 }
 
@@ -1219,26 +1215,167 @@ class Office extends Secure_Controller
     {
         return view('home/office');
     }
+
+    /**
+     * @return void
+     */
+    public function handle(): void
+    {
+    }
+}"#;
+        assert_rule(&RemoveRedundantTags::new().return_only(), source, source);
+    }
+
+    #[test]
+    fn keeps_a_return_tag_over_an_ancestor_tag_naming_an_object() {
+        let source = r#"<?php
+namespace App;
+
+interface Factory
+{
+    /**
+     * @return \App\Cookie
+     */
+    public function make();
+
+    /**
+     * @return static
+     */
+    public function forUser();
+
+    /**
+     * @return Cookie|null
+     */
+    public function find();
+}
+
+class CookieJar implements Factory
+{
+    /**
+     * @return \App\Cookie
+     */
+    public function make(): \App\Cookie
+    {
+        return new Cookie();
+    }
+
+    /**
+     * @return static
+     */
+    public function forUser(): static
+    {
+        return new static();
+    }
+
+    /**
+     * @return Cookie|null
+     */
+    public function find(): ?Cookie
+    {
+        return null;
+    }
+}"#;
+        assert_rule(&RemoveRedundantTags::new().return_only(), source, source);
+    }
+
+    #[test]
+    fn keeps_a_return_tag_over_another_tag_of_a_trait_of_a_parent() {
+        let source = r#"<?php
+namespace App;
+
+trait HasParameters
+{
+    /**
+     * @return array<string, int>
+     */
+    protected function getOptions()
+    {
+        return [];
+    }
+}
+
+class Command
+{
+    use HasParameters;
+}
+
+class RollbackCommand extends Command
+{
+    /**
+     * @return array
+     */
+    protected function getOptions(): array
+    {
+        return [];
+    }
+}"#;
+        assert_rule(&RemoveRedundantTags::new().return_only(), source, source);
+    }
+
+    #[test]
+    fn removes_a_return_tag_over_a_mixed_or_equal_keyword_ancestor_tag() {
+        assert_rule(
+            &RemoveRedundantTags::new().return_only(),
+            r#"<?php
+namespace App;
+
+interface Reader
+{
+    /**
+     * @return mixed
+     */
+    public function read();
+
+    /**
+     * @return string|int
+     */
+    public function key();
+}
+
+class FileReader implements Reader
+{
+    /**
+     * @return string
+     */
+    public function read(): string
+    {
+        return '';
+    }
+
+    /**
+     * @return int|string
+     */
+    public function key(): int|string
+    {
+        return 1;
+    }
 }"#,
             r#"<?php
 namespace App;
 
-abstract class Secure_Controller
+interface Reader
 {
     /**
-     * @return false
+     * @return mixed
      */
-    public function getIndex()
-    {
-        return false;
-    }
+    public function read();
+
+    /**
+     * @return string|int
+     */
+    public function key();
 }
 
-class Office extends Secure_Controller
+class FileReader implements Reader
 {
-    public function getIndex(): string
+    public function read(): string
     {
-        return view('home/office');
+        return '';
+    }
+
+    public function key(): int|string
+    {
+        return 1;
     }
 }"#,
         );
