@@ -273,25 +273,44 @@ impl AddPrivateMethodCallReturnType {
         if !delegates || (documented && returns_bool_literal) {
             return None;
         }
-        // one of `true` and `false` stays itself next to another type, as Rector's union rule types it
-        let keeps_literal = returns_bool_literal
-            && !(type_names.iter().any(|name| name == "true") && type_names.iter().any(|name| name == "false"))
-            && !(type_names.iter().any(|name| name == "true")
-                && self
-                    .php_version
-                    .is_some_and(|version| version.less(&Version::new(8, 2))))
-            && type_names
-                .iter()
-                .any(|name| name != "true" && name != "false" && name != "bool");
-        if !keeps_literal {
-            for type_name in &mut type_names {
-                if type_name == "true" || type_name == "false" {
-                    *type_name = "bool".to_string();
-                }
-            }
+        if returns_bool_literal {
+            type_names = self.fold_bool_literals(type_names);
         }
         let merged = merge_normalized(&type_names, self.php_version.as_ref())?;
         always_returns(body).then_some(merged)
+    }
+
+    /// One of `true` and `false` stays itself next to another type, as Rector's union rule types it; both join
+    /// into `bool` where the last of them stood, as PHPStan joins them.
+    fn fold_bool_literals(&self, type_names: Vec<String>) -> Vec<String> {
+        let is_literal = |part: &str| part == "true" || part == "false";
+        let parts: Vec<String> = type_names
+            .iter()
+            .flat_map(|type_name| type_name.split('|'))
+            .map(str::to_string)
+            .collect();
+        let has = |name: &str| parts.iter().any(|part| part == name);
+        let other = parts.iter().any(|part| !is_literal(part) && part != "bool");
+        let true_allowed = !self
+            .php_version
+            .is_some_and(|version| version.less(&Version::new(8, 2)));
+        if !other || has("bool") || (has("true") && !has("false") && !true_allowed) {
+            let widen = |name: String| if is_literal(&name) { "bool".to_string() } else { name };
+            return type_names.into_iter().map(widen).collect();
+        }
+        if !(has("true") && has("false")) {
+            return type_names;
+        }
+        let last = parts.iter().rposition(|part| is_literal(part));
+        let mut folded = Vec::new();
+        for (position, part) in parts.into_iter().enumerate() {
+            if Some(position) == last {
+                folded.push("bool".to_string());
+            } else if !is_literal(&part) {
+                folded.push(part);
+            }
+        }
+        folded
     }
 
     /// The class declaring an inherited method that returns `static` or `self`: Rector reads the type where the
@@ -931,6 +950,15 @@ mod tests {
         check(
             &handle(body, ": string"),
             &handle_typed(body, ": string", ": bool|string"),
+        );
+    }
+
+    #[test]
+    fn joins_true_and_false_into_bool_where_the_last_stood() {
+        let body = "if ($x) { return true; }\n        return $this->build($x);";
+        check(
+            &handle(body, ": int|false"),
+            &handle_typed(body, ": int|false", ": int|bool"),
         );
     }
 
