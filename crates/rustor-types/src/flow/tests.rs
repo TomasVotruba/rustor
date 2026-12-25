@@ -743,5 +743,25 @@ fn reads_the_declared_type_of_a_parameter_taking_a_variable_by_reference() {
             "class Box { function fill(array &$items) {} function run() { $this->fill($value); return $value; } }"
         ),
         ["array"]
+
+fn reads_an_item_of_the_matches_of_preg_match_as_a_string() {
+    assert_eq!(
+        returned(
+            "function first($text) { preg_match('/a/', $text, $matches); return $matches[0]; }
+            function either($text) { preg_match('/(a)/', $text, $matches); return $matches[1] ?? $matches[0]; }
+            function found($text) { if (! preg_match('/a/', $text, $matches)) { throw new Exception(); } return $matches[0]; }"
+        ),
+        ["string", "string", "string"]
+    );
+    // a flag changes what the items hold, no match leaves no item, and PHPStan may know more of the array itself
+    assert_eq!(
+        returned(
+            "function flagged($text) { preg_match('/a/', $text, $matches, PREG_OFFSET_CAPTURE); return $matches[0]; }
+            function missed($text) { if (! preg_match('/a/', $text, $matches)) { return $matches[0]; } return 'a'; }
+            function written($text) { preg_match('/a/', $text, $matches); $matches[0] = 1; return $matches[0]; }
+            function whole($text) { preg_match('/a/', $text, $matches); return $matches; }
+            function all($text) { preg_match_all('/a/', $text, $matches); return $matches[0]; }"
+        ),
+        ["-", "-", "string", "-", "-", "-"]
     );
 }

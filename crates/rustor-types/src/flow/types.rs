@@ -247,6 +247,13 @@ impl Type {
         self.0.iter().map(Atom::base).collect()
     }
 
+    /// Whether an array or an iterable of the union tells its items.
+    pub fn has_items(&self) -> bool {
+        self.0
+            .iter()
+            .any(|atom| matches!(atom, Atom::Array(Some(_)) | Atom::Iterable(Some(_))))
+    }
+
     pub fn without_null(&self) -> Type {
         self.keep(|atom| *atom != Atom::Null)
     }

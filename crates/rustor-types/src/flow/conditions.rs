@@ -294,6 +294,14 @@ impl<'a> Flow<'a, '_> {
 
     /// `is_string($value)` and alike.
     fn narrow_check(&self, condition: &Node<'a>, call: &ExprFunctionCall<'a>, env: Env<'a>) -> Split<'a> {
+        // without a match the array is empty, and PHPStan reads no item of it
+        if let Some(matches) = super::calls::preg_matches(call) {
+            let (holds, mut fails) = self.unclear(condition, env);
+            if let Some(fails) = &mut fails {
+                fails.narrow(Place::Variable(matches), Some(Atom::ARRAY.into()));
+            }
+            return (holds, fails);
+        }
         let checked = single_name_part(call.function.as_ref()).and_then(|part| {
             Some(match text(part.value).to_ascii_lowercase().as_str() {
                 "is_string" => Type::from(Atom::String),

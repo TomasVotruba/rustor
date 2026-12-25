@@ -87,7 +87,8 @@ impl<'a> Flow<'a, '_> {
             Node::ExprErrorSuppress(suppress) => self.optional(suppress.expr.as_ref()),
             Node::ExprVariable(variable) => match identifier_name(variable.name.as_ref())? {
                 "$this" => self.class.has_this.then(|| Atom::Static.into()),
-                name => self.read(name),
+                // an array of known items tells its item reads only: PHPStan may know more of the array itself
+                name => self.read(name).filter(|known| !known.has_items()),
             },
             Node::ScalarLnumber(_) => Some(Atom::Int.into()),
             Node::ScalarDnumber(_) => Some(Atom::Float.into()),
@@ -436,6 +437,10 @@ impl<'a> Flow<'a, '_> {
                 })
             }
             Node::ExprStaticCall(call) => self.static_call(call),
+            Node::ExprArrayDimFetch(fetch) if fetch.dim.is_some() && self.item_type(fetch.var.as_ref()).is_some() => {
+                let item = self.item_type(fetch.var.as_ref())?;
+                self.children(expr, item)
+            }
             // PHPStan reads an item of a list of strings as a string, whether the key exists or not
             Node::ExprArrayDimFetch(fetch)
                 if fetch.dim.is_some() && fetch.var.as_ref().is_some_and(nativefunction::returns_string_list) =>
@@ -450,6 +455,18 @@ impl<'a> Flow<'a, '_> {
                 self.children(expr, Type::never());
                 None
             }
+        }
+    }
+
+    /// The type of every item of the array a variable holds, as `preg_match()` fills one.
+    fn item_type(&self, array: Option<&Node<'a>>) -> Option<Type> {
+        let Some(Node::ExprVariable(variable)) = array else {
+            return None;
+        };
+        let known = self.read(identifier_name(variable.name.as_ref())?)?;
+        match known.atoms() {
+            [Atom::Array(Some(items))] => items.value.clone(),
+            _ => None,
         }
     }
 

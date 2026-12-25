@@ -50,6 +50,9 @@ impl<'a> Flow<'a, '_> {
         if let Some(kept) = kept {
             self.write(kept, Some(Atom::ARRAY.into()));
         }
+        if let Some(matches) = preg_matches(call) {
+            self.write(matches, Type::parse("array<string>"));
+        }
         if is_first_class_callable(arguments.unwrap_or_default()) {
             return Some(Atom::class("Closure").into());
         }
@@ -460,6 +463,24 @@ impl<'a> Flow<'a, '_> {
                 }
             }
         }
+    }
+}
+
+/// The variable `preg_match()` fills with the matches, each a string as long as no flag is passed.
+pub(super) fn preg_matches<'a>(call: &ExprFunctionCall<'a>) -> Option<&'a str> {
+    let name = text(single_name_part(call.function.as_ref())?.value);
+    let [_, _, Node::Argument(matches)] = call.args.as_deref()? else {
+        return None;
+    };
+    let positional = call.args.iter().flatten().all(|argument| {
+        matches!(argument, Node::Argument(argument) if argument.name.is_none() && argument.variadic_tkn.is_none())
+    });
+    if !positional || !name.trim_start_matches('\\').eq_ignore_ascii_case("preg_match") {
+        return None;
+    }
+    match &matches.expr {
+        Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()),
+        _ => None,
     }
 }
 
