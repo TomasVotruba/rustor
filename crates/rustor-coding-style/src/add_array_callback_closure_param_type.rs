@@ -471,8 +471,9 @@ impl ClosureTyper {
                     }
                 }
                 Mode::Fill => {
-                    // `(object) $row` says the items may be objects, whatever the docblock claims
-                    if state == Resolution::Typed && !(type_name == "array" && is_cast_to_object(callback, parameter)) {
+                    // `(object) $row` or `(bool) $enabled` on a bool says the items may be
+                    // something else, whatever the docblock claims
+                    if state == Resolution::Typed && !is_cast_against(callback, parameter, &type_name) {
                         decisions.insert(address(parameter), Change::Type(type_name.clone()));
                     }
                 }
@@ -529,7 +530,7 @@ impl ClosureTyper {
                 continue;
             }
             let (type_name, state) = self.resolve_items(array_expr, current);
-            if state == Resolution::Typed {
+            if state == Resolution::Typed && !is_cast_against(expressions[0], parameter, &type_name) {
                 decisions.insert(address(parameter), Change::Type(type_name));
             }
         }
@@ -1288,17 +1289,26 @@ fn method_classes(root: &Node<'_>) -> HashMap<usize, String> {
     classes
 }
 
-/// Whether the callback casts its parameter to an object.
-fn is_cast_to_object(callback: &Node<'_>, parameter: &Parameter<'_>) -> bool {
+/// Whether the callback casts its parameter to the type it should already
+/// have, e.g. `(bool) $enabled` on a bool, or an array item to an object.
+fn is_cast_against(callback: &Node<'_>, parameter: &Parameter<'_>, type_name: &str) -> bool {
     let Some(name) = parameter_name(parameter) else {
         return false;
     };
+    let type_name = type_name.strip_prefix('?').unwrap_or(type_name);
     let mut found = false;
     for statement in callback_body(callback) {
         inspect(statement, &mut |node| {
-            if let Node::ExprCastObject(cast) = node
-                && matches!(&cast.expr, Some(Node::ExprVariable(variable)) if is_named(variable, name))
-            {
+            let cast_expr = match (type_name, node) {
+                ("array", Node::ExprCastObject(cast)) => &cast.expr,
+                ("array", Node::ExprCastArray(cast)) => &cast.expr,
+                ("bool", Node::ExprCastBool(cast)) => &cast.expr,
+                ("int", Node::ExprCastInt(cast)) => &cast.expr,
+                ("float", Node::ExprCastDouble(cast)) => &cast.expr,
+                ("string", Node::ExprCastString(cast)) => &cast.expr,
+                _ => return !found,
+            };
+            if matches!(cast_expr, Some(Node::ExprVariable(variable)) if is_named(variable, name)) {
                 found = true;
             }
             !found
@@ -2073,6 +2083,26 @@ class Command
             &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
             source,
             &expected,
+        );
+    }
+
+    #[test]
+    fn skips_a_parameter_cast_to_the_same_type() {
+        let rule = AddArrayCallbackClosureParamType::new(None);
+        let header = "<?php\n/**\n * @param array<string, bool> $sections\n */\nfunction run(array $sections)\n{\n";
+        for body in [
+            "    return array_map(fn ($enabled): bool => (bool) $enabled, $sections);\n}",
+            "    return array_map(function ($enabled): bool {\n        return (bool) $enabled;\n    }, $sections);\n}",
+            "    return array_filter($sections, fn ($enabled) => (bool) $enabled);\n}",
+        ] {
+            let source = format!("{header}{body}");
+            assert_eq!(rustor_base::testing::apply_and_print(&rule, &source), source);
+        }
+        // a cast to another type is a conversion
+        let source = format!("{header}    return array_map(fn ($enabled) => (string) $enabled, $sections);\n}}");
+        assert_eq!(
+            rustor_base::testing::apply_and_print(&rule, &source),
+            source.replace("fn ($enabled)", "fn (bool $enabled)")
         );
     }
 
