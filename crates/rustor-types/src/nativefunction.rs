@@ -6,6 +6,7 @@ use super::callarg::{is_first_class_callable, string_value};
 use super::funccall::{is_constant, single_name_part};
 use super::nodeutil::{identifier_name, text};
 
+mod bools;
 mod constants;
 mod methods;
 mod parameters;
@@ -373,6 +374,27 @@ pub fn replacing_return_type(expr: &Node<'_>) -> Option<&'static str> {
     (!is_first_class_callable(call.args.as_deref().unwrap_or_default())).then_some(type_name)
 }
 
+/// Whether expr calls a native function that always returns bool.
+pub fn is_bool_call(expr: &Node<'_>) -> bool {
+    let Node::ExprFunctionCall(call) = expr else {
+        return false;
+    };
+    // a namespaced name is some other function
+    let Some(part) = single_name_part(call.function.as_ref()) else {
+        return false;
+    };
+    if bools::BOOL_FUNCTIONS
+        .binary_search(&text(part.value).to_lowercase().as_str())
+        .is_err()
+    {
+        return false;
+    }
+    // `in_array(...)` is a first-class callable, yielding a Closure rather than a call result
+    !call.args.iter().flatten().any(|argument| {
+        matches!(argument, Node::Argument(argument) if argument.variadic_tkn.is_some() && argument.expr.is_none())
+    })
+}
+
 /// Like [`return_type`] and [`union_return_type`], for every other native function whose type does not depend on its
 /// arguments; may be nullable, as `?string`, or `mixed`.
 pub fn call_return_type(expr: &Node<'_>) -> Option<&'static str> {
@@ -532,6 +554,11 @@ pub fn constant_type(name: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bool_functions_are_sorted() {
+        assert!(super::bools::BOOL_FUNCTIONS.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
     use super::{
         Function, Parameter, call_return_type, constant_type, is_json_encode_throwing, lookup, parameters, return_type,
         returns_string_list, union_return_type,

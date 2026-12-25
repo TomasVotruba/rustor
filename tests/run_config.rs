@@ -395,3 +395,33 @@ fn keeps_the_tag_of_the_array_a_magic_method_was_typed_with_in_the_same_run() {
     assert!(rustor(&root, &[]).status.success());
     assert_eq!(read(), typed.replace("     * @param  array  $parameters\n", ""));
 }
+
+#[test]
+fn types_a_method_by_the_bool_comparison_it_returns_before_simplifying_it() {
+    let method = |return_type: &str, returned: &str| {
+        format!(
+            "<?php\n\nfinal class Files\n{{\n    public function move($from, $to){return_type}\n    {{\n        \
+             if ($to === '') {{\n            return false;\n        }}\n\n        return {returned};\n    }}\n}}\n"
+        )
+    };
+    let root = project(
+        "bool-comparison-order",
+        &[
+            (
+                "rector.php",
+                "<?php\nreturn \\Rector\\Config\\RectorConfig::configure()\n    ->withPaths([__DIR__ . '/src'])\n    \
+                 ->withRules([\n        \
+                 \\Rector\\CodeQuality\\Rector\\Identical\\SimplifyBoolIdenticalTrueRector::class,\n        \
+                 \\Rector\\TypeDeclaration\\Rector\\ClassMethod\\BoolReturnTypeFromBooleanConstAndStrictReturnsRector::class,\n    \
+                 ]);\n",
+            ),
+            ("src/Files.php", &method("", "@rename($from, $to) === true")),
+        ],
+    );
+
+    assert!(rustor(&root, &[]).status.success());
+    assert_eq!(
+        fs::read_to_string(root.join("src/Files.php")).expect("read file"),
+        method(": bool", "@rename($from, $to)")
+    );
+}

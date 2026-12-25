@@ -15,7 +15,6 @@ use std::sync::Arc;
 use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtReturn, StmtTrait};
 use php_parser::version::Version;
 
-use crate::add_method_native_bool_call_return_type::is_bool_function_call;
 use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
@@ -347,7 +346,7 @@ fn native_call_return_type(expr: &Node<'_>) -> Option<&'static str> {
     }
     nativefunction::return_type(expr)
         .or_else(|| nativefunction::union_return_type(expr))
-        .or_else(|| is_bool_function_call(expr).then_some("bool"))
+        .or_else(|| nativefunction::is_bool_call(expr).then_some("bool"))
         .or_else(|| nativefunction::call_return_type(expr))
 }
 

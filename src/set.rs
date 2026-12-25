@@ -1397,9 +1397,14 @@ fn move_after(rules: &mut Vec<Box<dyn Rule>>, rule_name: &str, earlier: &str) {
     }
 }
 
-/// Run after the rules typing the methods around the call they rewrite, as Rector visits a method before its
-/// calls: they read `get_class()` as PHPStan types it, not the `::class` it becomes.
-const CALL_REWRITE_RULES: [&str; 2] = ["get-class-to-class-constant", "this-class-to-static-class"];
+/// Run after the rules typing the methods around the call or comparison they rewrite, as Rector visits a method
+/// before its expressions: they read `get_class()` as PHPStan types it, not the `::class` it becomes, and a returned
+/// `rename() === true` as the bool it is by its syntax.
+const CALL_REWRITE_RULES: [&str; 3] = [
+    "get-class-to-class-constant",
+    "this-class-to-static-class",
+    "simplify-bool-identical-true",
+];
 
 /// Run last, as a tag is useless only once the other rules have added the native type.
 const USELESS_TAG_RULES: [&str; 8] = [
