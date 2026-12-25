@@ -57,12 +57,19 @@ jobs:
         with:
           php-version: "8.4"
           coverage: none
+        env:
+          # composer downloads with the token: GitHub answers 429 to anonymous ones
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       # always dev-main, releases lag behind
       - name: install Rector
         run: |
           mkdir rector
-          composer require --no-interaction --working-dir=rector rector/rector:dev-main
+          for attempt in 1 2 3; do
+            composer require --no-interaction --working-dir=rector rector/rector:dev-main && break
+            [[ $attempt == 3 ]] && exit 1
+            sleep $((attempt * 20))
+          done
           composer show --working-dir=rector rector/rector | grep source
 
       - name: cargo build
