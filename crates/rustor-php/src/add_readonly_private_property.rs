@@ -15,7 +15,7 @@ use php_parser::token::{Token, TokenId};
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::attributes_resolved_name;
 
-pub use reflection::ReflectionWriteCollector;
+pub use reflection::{ReflectedProperties, ReflectionWriteCollector};
 
 use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
@@ -35,7 +35,7 @@ pub struct AddReadonlyPrivateProperty {
     pub php_version: Option<Version>,
     class_registry: Option<Arc<Registry>>,
     collector: Option<Arc<Collector>>,
-    reflected_properties: HashSet<String>,
+    reflected_properties: ReflectedProperties,
     by_reference_functions: HashSet<String>,
     hydrated_classes: HashSet<String>,
 }
@@ -78,7 +78,7 @@ impl AddReadonlyPrivateProperty {
     }
 
     /// The properties written through reflection across the project.
-    pub fn with_reflected_properties(mut self, reflected_properties: HashSet<String>) -> Self {
+    pub fn with_reflected_properties(mut self, reflected_properties: ReflectedProperties) -> Self {
         self.reflected_properties = reflected_properties;
         self
     }
@@ -170,7 +170,7 @@ impl Rule for AddReadonlyPrivateProperty {
 /// become readonly.
 struct Marker<'r> {
     class_registry: &'r Registry,
-    reflected_properties: &'r HashSet<String>,
+    reflected_properties: &'r ReflectedProperties,
     hydrated_classes: &'r HashSet<String>,
     references: ReferenceSites,
 }
@@ -239,7 +239,9 @@ impl Marker<'_> {
             }
             let names = declared_names(property_list);
             let eligible_names = !names.is_empty()
-                && !names.iter().any(|name| self.reflected_properties.contains(*name))
+                && !names
+                    .iter()
+                    .any(|name| self.reflected_properties.writes(class_fqn, name))
                 && names.iter().all(|name| {
                     !nested_writes.contains(*name)
                         && !indexed.contains(*name)
@@ -271,7 +273,7 @@ impl Marker<'_> {
                 continue;
             };
             if api_params.contains(name)
-                || self.reflected_properties.contains(name)
+                || self.reflected_properties.writes(class_fqn, name)
                 || count(&class_writes.total, name) > 0
                 || nested_writes.contains(name)
                 || indexed.contains(name)
@@ -2179,13 +2181,23 @@ class PageHitNotification
             r#"<?php
 $a = $reflectionClass->getProperty('alpha');
 $b = new \ReflectionProperty($object, 'beta');
-$c = $other?->getProperty('gamma');"#,
+$c = $other?->getProperty('gamma');
+$d = new \ReflectionProperty(Config::class, 'delta');
+$e = (new \ReflectionClass(Config::class))->getProperty('epsilon');"#,
         );
+        let reflected = collector.reflected();
         for want in ["alpha", "beta", "gamma"] {
+            assert!(reflected.writes(None, want), "{want} not recorded: {reflected:?}");
+        }
+        // a property of the class the call names, of no other
+        for want in ["delta", "epsilon"] {
             assert!(
-                collector.names().contains(want),
-                "{want} not recorded: {:?}",
-                collector.names()
+                reflected.writes(Some("Config"), want),
+                "{want} not recorded: {reflected:?}"
+            );
+            assert!(
+                !reflected.writes(Some("Other"), want),
+                "{want} recorded for any class: {reflected:?}"
             );
         }
     }
@@ -2204,7 +2216,7 @@ final class Config
 }"#;
         let collector = collected(r#"<?php $r = new \ReflectionProperty(Config::class, 'name');"#);
         let rule = AddReadonlyPrivateProperty::new(Some(Version::new(8, 1)))
-            .with_reflected_properties(collector.names().clone());
+            .with_reflected_properties(collector.reflected().clone());
         assert_rule(&rule, source, source);
     }
 
@@ -2260,13 +2272,22 @@ $alter = Closure::bind(static function (User $user) { $user->beta = 'x'; }, null
 (function () { $this->gamma = 'x'; })->bindTo($user, User::class);
 (fn () => $this->delta = 'x')->call($user);"#,
         );
-        for want in ["alpha", "beta", "gamma", "delta"] {
+        let reflected = collector.reflected();
+        for want in ["alpha", "beta", "gamma"] {
             assert!(
-                collector.names().contains(want),
-                "{want} not recorded: {:?}",
-                collector.names()
+                reflected.writes(Some("User"), want),
+                "{want} not recorded: {reflected:?}"
+            );
+            assert!(
+                !reflected.writes(Some("Other"), want),
+                "{want} recorded for any class: {reflected:?}"
             );
         }
+        // call() binds the scope of the object, which is unknown here
+        assert!(
+            reflected.writes(Some("Other"), "delta"),
+            "delta not recorded: {reflected:?}"
+        );
     }
 
     #[test]
@@ -2283,7 +2304,7 @@ final class InMemoryUser
             r#"<?php \Closure::bind(static function (InMemoryUser $user) { $user->password = 'changed!'; }, null, InMemoryUser::class);"#,
         );
         let rule = AddReadonlyPrivateProperty::new(Some(Version::new(8, 1)))
-            .with_reflected_properties(collector.names().clone());
+            .with_reflected_properties(collector.reflected().clone());
         assert_rule(&rule, source, source);
     }
 
