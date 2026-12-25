@@ -1076,6 +1076,7 @@ impl Collector {
                     }
                 }
                 Node::StmtPropertyList(member) => record_properties(&mut declared, member),
+                Node::StmtClassConstList(member) => record_constants(&mut declared, member),
                 _ => {}
             }
         }
@@ -2194,6 +2195,25 @@ impl Collector {
                 None => nativeclass::lookup_method(name, "__invoke").is_some(),
             })
         })
+    }
+
+    /// Whether a class, interface or trait above the class declares the constant, a trait of the class itself
+    /// included. None when one of them is unknown or declared twice, or a trait may declare it.
+    pub fn ancestor_declares_constant(&self, class_fqn: &str, constant_name: &str) -> Option<bool> {
+        let own = normalize(class_fqn);
+        let mut declares = false;
+        for name in self.ancestry(&own)? {
+            match self.ancestor_class(&name) {
+                Some(declaration) => {
+                    if declaration.uses_traits && !self.traits_lack_constant(declaration, constant_name) {
+                        return None;
+                    }
+                    declares |= name != own && declaration.constants.contains(constant_name);
+                }
+                None => declares |= nativeclass::constant_type(&name, constant_name).is_some(),
+            }
+        }
+        Some(declares)
     }
 }
 
