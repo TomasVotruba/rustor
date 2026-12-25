@@ -88,10 +88,12 @@ impl Rule for AddPrivateMethodParamReturnType {
                     &built
                 }
             };
-            let gate = methodreturn::public_protected_gate(root, class_registry);
-            method_types(root, &gate, true, &flow)
+            let check = methodreturn::OverrideCheck::new(root, class_registry);
+            let gate = methodreturn::public_protected_gate_excusing(root, class_registry, &check);
+            let fits = |method: &StmtClassMethod<'a>, type_name: &str| check.fits(method, type_name, class_registry);
+            method_types(root, &gate, &fits, true, &flow)
         } else {
-            method_types(root, &|method| has_modifier(method, "private"), false, &flow)
+            method_types(root, &|method| has_modifier(method, "private"), &|_, _| true, false, &flow)
         };
         if types.is_empty() {
             return false;
@@ -106,6 +108,7 @@ impl Rule for AddPrivateMethodParamReturnType {
 fn method_types<'a>(
     root: &Node<'a>,
     accept: &dyn Fn(&StmtClassMethod<'a>) -> bool,
+    fits: &dyn Fn(&StmtClassMethod<'a>, &str) -> bool,
     skip_unions: bool,
     flow: &TypeMap,
 ) -> HashMap<usize, String> {
@@ -128,6 +131,7 @@ fn method_types<'a>(
             && accept(method)
             && let Some(type_name) =
                 method_type(method, owners.get(&std::ptr::from_ref(&**method)).copied(), skip_unions, flow)
+            && fits(method, &type_name)
         {
             types.insert(std::ptr::from_ref(node.attributes()) as usize, type_name);
         }
@@ -784,18 +788,23 @@ class SomeClass
 
     #[test]
     fn public_protected_leaves_a_method_a_subclass_overrides_untouched() {
+        let child = "class Child extends SomeClass { public function resolve(int $item) { return $this->load(); } }";
         assert_rule(
             &AddPrivateMethodParamReturnType::public_protected(None, None),
-            &public_resolve(
-                "class SomeClass",
-                "public function resolve(int $item)",
-                "class Child extends SomeClass { public function resolve(int $item) { return 1; } }",
-            ),
-            &public_resolve(
-                "class SomeClass",
-                "public function resolve(int $item)",
-                "class Child extends SomeClass { public function resolve(int $item) { return 1; } }",
-            ),
+            &public_resolve("class SomeClass", "public function resolve(int $item)", child),
+            &public_resolve("class SomeClass", "public function resolve(int $item)", child),
+        );
+    }
+
+    #[test]
+    fn public_protected_types_a_method_whose_override_returns_its_parameter_too() {
+        let child = |return_type: &str| {
+            format!("class Child extends SomeClass {{ public function resolve(int $item){return_type} {{ return $item; }} }}")
+        };
+        assert_rule(
+            &AddPrivateMethodParamReturnType::public_protected(None, None),
+            &public_resolve("class SomeClass", "public function resolve(int $item)", &child("")),
+            &public_resolve("class SomeClass", "public function resolve(int $item): int", &child(": int")),
         );
     }
 
