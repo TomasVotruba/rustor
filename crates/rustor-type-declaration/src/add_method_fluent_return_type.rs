@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use php_parser::ast::{ExprNew, Node, StmtReturn};
 use php_parser::version::Version;
-use php_parser::visitor::nsresolver::resolved_name;
+use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
