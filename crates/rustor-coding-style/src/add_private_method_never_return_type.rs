@@ -245,7 +245,9 @@ fn is_parent_guarded(
         return false;
     }
     let method_name = identifier_name(method.name.as_ref());
-    if let Some(implements) = class.implements.as_deref().filter(|implements| !implements.is_empty()) {
+    // an interface declares public methods only
+    let is_public = !has_modifier(method.modifiers.as_deref(), "protected");
+    if is_public && let Some(implements) = class.implements.as_deref().filter(|implements| !implements.is_empty()) {
         // an interface declaring the method without a native return type leaves the class free to narrow it
         let names: Option<Vec<&str>> = implements.iter().map(resolved_name).collect();
         return class.extends.is_some()
@@ -696,6 +698,25 @@ final class Importer
         die;
     }
 }"#,
+            ),
+            // types a protected method of a class implementing an unscanned interface, which declares public ones only
+            (
+                r#"<?php
+new class implements Runnable {
+    protected function stop($code)
+    {
+        $this->log($code);
+        throw new Exception();
+    }
+};"#,
+                r#"<?php
+new class implements Runnable {
+    protected function stop($code): never
+    {
+        $this->log($code);
+        throw new Exception();
+    }
+};"#,
             ),
             // keeps a method of an anonymous class implementing an unscanned interface, that may declare it
             (

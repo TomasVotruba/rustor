@@ -125,14 +125,10 @@ fn native_return_type(class: &StmtClass<'_>, method_name: &str) -> Option<&'stat
     if method_name.eq_ignore_ascii_case("__toString") {
         return Some("string");
     }
-    let implements_json = || {
-        class
-            .implements
-            .iter()
-            .flatten()
-            .any(|name| resolved_name(name).is_some_and(|name| name.eq_ignore_ascii_case("JsonSerializable")))
-    };
-    (method_name.eq_ignore_ascii_case("jsonSerialize") && implements_json()).then_some("mixed")
+    methodreturn::native_interface_return_type(
+        class.implements.iter().flatten().filter_map(resolved_name),
+        method_name,
+    )
 }
 
 #[cfg(test)]

@@ -916,11 +916,7 @@ where
             return false;
         }
         // a native interface declares it, so its return type comes from there
-        if owner
-            .interfaces
-            .iter()
-            .any(|interface| super::nativefunction::method_return_type(interface, method_name).is_some())
-        {
+        if native_interface_return_type(owner.interfaces.iter().map(String::as_str), method_name).is_some() {
             return false;
         }
         match ancestry(owner, method_name, class_registry) {
@@ -930,6 +926,17 @@ where
             Ancestry::Unknown => false,
         }
     }
+}
+
+/// The return type a native interface among those the class implements gives the method, which Rector copies from
+/// there: `mixed` for `jsonSerialize()` of a `JsonSerializable`.
+pub fn native_interface_return_type<'n>(
+    mut interfaces: impl Iterator<Item = &'n str>,
+    method_name: &str,
+) -> Option<&'static str> {
+    (method_name.eq_ignore_ascii_case("jsonSerialize")
+        && interfaces.any(|name| name.trim_start_matches('\\').eq_ignore_ascii_case("JsonSerializable")))
+    .then_some("mixed")
 }
 
 /// What the parent classes outside the project tell about a method.

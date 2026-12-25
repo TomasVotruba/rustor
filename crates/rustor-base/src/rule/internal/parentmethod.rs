@@ -56,9 +56,11 @@ pub fn has_parent_class_method(
         Some(Node::StmtTrait(_)) => return false,
         _ => return true,
     };
+    // an interface declares public methods only
+    let is_public = !has_modifier(method, "protected");
     // the registry does not list an interface's methods, so any interface
     // implemented may declare this one
-    if !implements.unwrap_or_default().is_empty() {
+    if is_public && !implements.unwrap_or_default().is_empty() {
         return true;
     }
     let Some(extends) = extends else {
@@ -68,5 +70,5 @@ pub fn has_parent_class_method(
         return true;
     };
     let (found, resolvable) = class_registry.inherits_visible_method(parent_name, method_name);
-    found || !resolvable || !class_registry.interfaces_of(parent_name).is_empty()
+    found || !resolvable || (is_public && !class_registry.interfaces_of(parent_name).is_empty())
 }
