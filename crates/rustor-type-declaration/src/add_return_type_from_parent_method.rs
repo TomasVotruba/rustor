@@ -125,10 +125,7 @@ fn native_return_type(class: &StmtClass<'_>, method_name: &str) -> Option<&'stat
     if method_name.eq_ignore_ascii_case("__toString") {
         return Some("string");
     }
-    methodreturn::native_interface_return_type(
-        class.implements.iter().flatten().filter_map(resolved_name),
-        method_name,
-    )
+    methodreturn::native_interface_return_type(class.implements.iter().flatten().filter_map(resolved_name), method_name)
 }
 
 #[cfg(test)]

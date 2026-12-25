@@ -134,7 +134,11 @@ fn proven_kind(expr: &Node<'_>, types: &TypeMap, own_class: &str) -> Option<Kind
     if atoms.is_empty() || !atoms.iter().all(|atom| *atom == Atom::Static || is_own(atom)) {
         return None;
     }
-    Some(if atoms.iter().any(is_own) { Kind::SelfType } else { Kind::This })
+    Some(if atoms.iter().any(is_own) {
+        Kind::SelfType
+    } else {
+        Kind::This
+    })
 }
 
 /// The name of the named class around each method body, by address.
