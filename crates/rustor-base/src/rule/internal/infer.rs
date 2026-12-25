@@ -605,7 +605,7 @@ function run($value, string $key) {
     return is_array($value) ? $value : [$key => $value];
 }"#
             ),
-            vec![Some("array|array".to_string())]
+            vec![Some("array".to_string())]
         );
     }
 
@@ -618,7 +618,7 @@ function run($event) {
     return $event->zone instanceof \DateTimeZone ? $event->zone : new \DateTimeZone('UTC');
 }"#
             ),
-            vec![Some("\\DateTimeZone|\\DateTimeZone".to_string())]
+            vec![Some("\\DateTimeZone".to_string())]
         );
     }
 
