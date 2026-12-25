@@ -331,6 +331,17 @@ fn types_a_project_function_call_by_its_native_return_type() {
 }
 
 #[test]
+fn splits_an_iterable_into_an_array_and_a_traversable() {
+    assert_eq!(
+        returned(
+            "function run(iterable $other) { if (is_array($other)) { return $other; } return $other; }
+            function mixed(iterable|string $other) { if (is_array($other)) { return 1; } return $other; }"
+        ),
+        ["array", "\\Traversable", "int", "-"]
+    );
+}
+
+#[test]
 fn leaves_out_a_repeated_nullable_call() {
     assert_eq!(
         returned(
