@@ -261,12 +261,34 @@ impl AddPrivateMethodCallReturnType {
                 delegates = true;
                 continue;
             }
-            returns_bool_literal |= is_bool_literal(expr);
-            type_names.push(class.literal_type(expr)?);
+            match bool_literal(expr) {
+                Some(literal) => {
+                    returns_bool_literal = true;
+                    type_names.push(literal);
+                }
+                None => type_names.push(class.literal_type(expr)?),
+            }
         }
         // Rector's rule takes no `true` or `false`; with a receiver typed natively the bool rule types it
         if !delegates || (documented && returns_bool_literal) {
             return None;
+        }
+        // one of `true` and `false` stays itself next to another type, as Rector's union rule types it
+        let keeps_literal = returns_bool_literal
+            && !(type_names.iter().any(|name| name == "true") && type_names.iter().any(|name| name == "false"))
+            && !(type_names.iter().any(|name| name == "true")
+                && self
+                    .php_version
+                    .is_some_and(|version| version.less(&Version::new(8, 2))))
+            && type_names
+                .iter()
+                .any(|name| name != "true" && name != "false" && name != "bool");
+        if !keeps_literal {
+            for type_name in &mut type_names {
+                if type_name == "true" || type_name == "false" {
+                    *type_name = "bool".to_string();
+                }
+            }
         }
         let merged = merge_normalized(&type_names, self.php_version.as_ref())?;
         always_returns(body).then_some(merged)
@@ -553,13 +575,13 @@ fn abs_of_number_parameter(expr: &Node<'_>, method: Option<&StmtClassMethod<'_>>
     (type_name == "int" || type_name == "float").then_some(type_name)
 }
 
-/// Whether the expression is `true` or `false`.
-fn is_bool_literal(expr: &Node<'_>) -> bool {
+/// `true` or `false`, lowercased, when the expression is one of them.
+fn bool_literal(expr: &Node<'_>) -> Option<String> {
     let Node::ExprConstFetch(fetch) = expr else {
-        return false;
+        return None;
     };
-    single_name_part(fetch.r#const.as_ref())
-        .is_some_and(|part| ["true", "false"].contains(&text(part.value).to_ascii_lowercase().as_str()))
+    let name = text(single_name_part(fetch.r#const.as_ref())?.value).to_ascii_lowercase();
+    ["true", "false"].contains(&name.as_str()).then_some(name)
 }
 
 fn is_parent(node: &Node<'_>) -> bool {
@@ -892,6 +914,23 @@ mod tests {
         check(
             &handle("return self::build($x);", ": array"),
             &handle_typed("return self::build($x);", ": array", ": array"),
+        );
+    }
+
+    #[test]
+    fn keeps_false_next_to_a_call_type() {
+        let body = "if ($x) { return false; }\n        return $this->build($x);";
+        check(
+            &handle(body, ": string"),
+            &handle_typed(body, ": string", ": false|string"),
+        );
+        let body = "if ($x) { return false; }\n        return $this->build($x);";
+        check(&handle(body, ": bool"), &handle_typed(body, ": bool", ": bool"));
+        let body =
+            "if ($x) { return false; }\n        if ($x === 1) { return true; }\n        return $this->build($x);";
+        check(
+            &handle(body, ": string"),
+            &handle_typed(body, ": string", ": bool|string"),
         );
     }
 
