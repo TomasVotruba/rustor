@@ -615,7 +615,7 @@ class WithConstant
     }
 
     #[test]
-    fn public_protected_leaves_a_method_a_subclass_overrides_untouched() {
+    fn public_protected_types_a_method_a_subclass_overrides() {
         assert_rule(
             &AddPrivateMethodConstantReturnType::public_protected(None, None),
             r#"<?php
@@ -641,7 +641,7 @@ class SomeClass
 {
     const NAME = 'name';
 
-    protected function run()
+    protected function run(): string
     {
         return self::NAME;
     }

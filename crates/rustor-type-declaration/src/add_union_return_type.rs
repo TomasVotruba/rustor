@@ -9,8 +9,8 @@
 //! PHP 8.2 and folds into `bool` before it, and an intersection joins from PHP
 //! 8.2 too. Requires PHP 8.0+.
 //!
-//! A public or protected method is held back when a subclass overrides it or
-//! its hierarchy cannot be proven.
+//! A public or protected method is held back when its hierarchy cannot be
+//! proven; as in Rector, an override in a subclass holds nothing back.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -41,9 +41,8 @@ pub struct AddUnionReturnType {
 }
 
 impl AddUnionReturnType {
-    /// Resolves subclasses against class_registry so an override declared in
-    /// another file blocks the change. Without one only same-file subclasses
-    /// are visible.
+    /// Resolves the hierarchy against class_registry so a parent declared in
+    /// another file is read. Without one only same-file classes are visible.
     pub fn with_registry(php_version: Option<Version>, class_registry: Option<Arc<Registry>>) -> Self {
         AddUnionReturnType {
             php_version,
@@ -1297,9 +1296,13 @@ function run($value): int|string
     }
 
     #[test]
-    fn skips_overridden_method() {
+    fn types_overridden_method() {
         let source = "<?php\nclass Base\n{\n    public function run($value)\n    {\n        if ($value) {\n            return 1;\n        }\n        return 'one';\n    }\n}\nclass Child extends Base\n{\n    public function run($value)\n    {\n        return 2;\n    }\n}";
-        check_on(None, source, source);
+        check_on(
+            None,
+            source,
+            &source.replacen("run($value)", "run($value): int|string", 1),
+        );
     }
 
     #[test]

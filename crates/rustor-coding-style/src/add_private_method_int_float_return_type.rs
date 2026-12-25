@@ -326,7 +326,7 @@ class Limits
     }
 
     #[test]
-    fn public_protected_leaves_a_method_a_subclass_overrides_untouched() {
+    fn public_protected_types_a_method_a_subclass_overrides() {
         assert_rule(
             &AddPrivateMethodIntFloatReturnType::public_protected(None, None),
             r#"<?php
@@ -348,7 +348,7 @@ final class ChildLimits extends Limits
             r#"<?php
 class Limits
 {
-    public function resolve()
+    public function resolve(): int
     {
         return 5;
     }

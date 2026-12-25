@@ -64,9 +64,9 @@ impl AddPrivateMethodExactClassReturnType {
         }
     }
 
-    /// Types public and protected methods, resolving subclasses against the
-    /// registry so an override declared in another file blocks the change.
-    /// Without a registry only same-file subclasses are visible.
+    /// Types public and protected methods, resolving the hierarchy against the
+    /// registry so a parent declared in another file is read.
+    /// Without a registry only same-file classes are visible.
     pub fn public_protected(php_version: Option<Version>, class_registry: Option<Arc<Registry>>) -> Self {
         AddPrivateMethodExactClassReturnType {
             php_version,
@@ -310,13 +310,8 @@ impl Rule for AddPrivateMethodExactClassReturnType {
                 }
             };
             let public_protected = self.mode == Mode::PublicProtected;
-            let check = methodreturn::OverrideCheck::new(root, class_registry);
             let accept: Box<dyn Fn(&StmtClassMethod<'a>) -> bool + '_> = if public_protected {
-                Box::new(methodreturn::public_protected_gate_excusing(
-                    root,
-                    class_registry,
-                    &check,
-                ))
+                Box::new(methodreturn::public_protected_gate(root, class_registry))
             } else {
                 Box::new(|method: &StmtClassMethod<'a>| has_modifier(method, "private"))
             };
@@ -352,7 +347,6 @@ impl Rule for AddPrivateMethodExactClassReturnType {
                     &scopes,
                     &imports,
                 ) && always_returns(body)
-                    && check.fits(method, &type_name, class_registry)
                 {
                     types.insert(node_id(node), type_name);
                 }
@@ -784,10 +778,10 @@ mod tests {
     }
 
     #[test]
-    fn public_protected_leaves_a_method_a_subclass_overrides_untouched() {
+    fn public_protected_types_a_method_a_subclass_overrides() {
         check_public_protected(
             "<?php\nclass Factory\n{\n    public function create()\n    {\n        return new Money(1);\n    }\n}\nfinal class ChildFactory extends Factory\n{\n    public function create()\n    {\n        return new Coupon();\n    }\n}",
-            "<?php\nclass Factory\n{\n    public function create()\n    {\n        return new Money(1);\n    }\n}\nfinal class ChildFactory extends Factory\n{\n    public function create(): \\Coupon\n    {\n        return new Coupon();\n    }\n}",
+            "<?php\nclass Factory\n{\n    public function create(): \\Money\n    {\n        return new Money(1);\n    }\n}\nfinal class ChildFactory extends Factory\n{\n    public function create(): \\Coupon\n    {\n        return new Coupon();\n    }\n}",
         );
     }
 

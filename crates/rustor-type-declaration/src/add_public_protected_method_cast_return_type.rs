@@ -1,8 +1,7 @@
 //! Adds a scalar return type to a public or protected method when every return
 //! is a cast of the same kind: a cast forces its result's type, whatever the
-//! operand. Requires PHP 7.0+. A method a subclass overrides, or whose
-//! hierarchy cannot be proven, is held back to avoid a fatal
-//! incompatible-declaration error.
+//! operand. Requires PHP 7.0+. A method whose hierarchy cannot be proven is
+//! held back; as in Rector, an override in a subclass holds nothing back.
 
 use std::sync::Arc;
 
@@ -34,8 +33,8 @@ impl AddPublicProtectedMethodCastReturnType {
         }
     }
 
-    /// Resolves subclasses against project-wide data, so an override declared
-    /// in another file blocks the change.
+    /// Resolves the hierarchy against project-wide data, so a parent declared
+    /// in another file is read.
     pub fn with_registry(php_version: Option<Version>, class_registry: Arc<Registry>) -> Self {
         AddPublicProtectedMethodCastReturnType {
             php_version,
@@ -67,15 +66,13 @@ impl Rule for AddPublicProtectedMethodCastReturnType {
                 &built
             }
         };
-        let check = methodreturn::OverrideCheck::new(root, class_registry);
-        let is_typable = methodreturn::overridable_gate_excusing(root, class_registry, &check);
+        let is_typable = methodreturn::overridable_gate(root, class_registry);
         let mut resolve = methodreturn::every_return(|expr| classify_cast_return(expr?, object_type_allowed));
         methodreturn::type_methods_checked(
             context.arena,
             root,
             // no visibility modifier means public; the constructor family cannot carry a return type
             &mut |method| !has_modifier(method, "private") && !is_return_type_forbidden(method) && is_typable(method),
-            &|method, type_name| check.fits(method, type_name, class_registry),
             &mut resolve,
         )
     }
@@ -229,7 +226,7 @@ mod tests {
     }
 
     #[test]
-    fn leaves_a_public_method_a_same_file_subclass_overrides_untouched() {
+    fn types_a_public_method_a_same_file_subclass_overrides() {
         assert_rule(
             &AddPublicProtectedMethodCastReturnType::new(),
             r#"<?php
@@ -250,7 +247,7 @@ class SpecialRepository extends Repository
             r#"<?php
 class Repository
 {
-    public function number()
+    public function number(): int
     {
         return (int) $x;
     }

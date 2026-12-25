@@ -27,8 +27,8 @@ use rustor_base::rule::internal::classscope;
 use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::infer;
 use rustor_base::rule::internal::methodreturn::{
-    OverrideCheck, add_types, always_returns, collect_returns, contains_yield, file_registry,
-    public_protected_gate_excusing, type_identifier, type_text, write_count_in,
+    add_types, always_returns, collect_returns, contains_yield, file_registry, public_protected_gate, type_identifier,
+    type_text, write_count_in,
 };
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, is_boolean_constant, node_id, text};
@@ -64,9 +64,9 @@ impl AddPrivateMethodTernaryReturnType {
         }
     }
 
-    /// Types public and protected methods, resolving subclasses against the
-    /// registry so an override declared in another file blocks the change.
-    /// Without a registry only same-file subclasses are visible.
+    /// Types public and protected methods, resolving the hierarchy against the
+    /// registry so a parent declared in another file is read.
+    /// Without a registry only same-file classes are visible.
     pub fn public_protected(php_version: Option<Version>, class_registry: Option<Arc<Registry>>) -> Self {
         AddPrivateMethodTernaryReturnType {
             php_version,
@@ -229,10 +229,8 @@ impl Rule for AddPrivateMethodTernaryReturnType {
                     &own_registry
                 }
             };
-            // an overridden method may take the type when every override already has it
-            let check = OverrideCheck::new(root, class_registry);
             let accept: Box<dyn Fn(&StmtClassMethod<'a>) -> bool + '_> = match self.mode {
-                Mode::PublicProtected => Box::new(public_protected_gate_excusing(root, class_registry, &check)),
+                Mode::PublicProtected => Box::new(public_protected_gate(root, class_registry)),
                 _ => Box::new(|method: &StmtClassMethod<'a>| has_modifier(method, "private")),
             };
 
@@ -281,7 +279,6 @@ impl Rule for AddPrivateMethodTernaryReturnType {
                 let class = classes.get(&node_id(node)).map(|info| &**info);
                 if let Some(type_name) = self.resolve(&returns, Body::Statement(body), class, &imports, &inferred)
                     && always_returns(body)
-                    && check.fits(method, &type_name, class_registry)
                 {
                     types.insert(node_id(node), type_name);
                 }
@@ -672,9 +669,12 @@ mod tests {
     }
 
     #[test]
-    fn public_protected_leaves_a_method_a_subclass_overrides_untouched() {
+    fn public_protected_types_a_method_a_subclass_overrides() {
         let source = "<?php\nclass SomeClass\n{\n    public function getValue($number)\n    {\n        return $number ? 100 : 500;\n    }\n}\n\nfinal class ChildClass extends SomeClass\n{\n    public function getValue($number)\n    {\n        return 'none';\n    }\n}";
-        check_public_protected(source, source);
+        check_public_protected(
+            source,
+            &source.replacen("getValue($number)", "getValue($number): int", 1),
+        );
     }
 
     #[test]

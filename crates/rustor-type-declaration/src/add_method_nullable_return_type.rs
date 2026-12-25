@@ -6,8 +6,8 @@
 //! `$local[...] = ...`, an array. On PHP 8.2+,
 //! `null` next to only `false` gives `?false`. Requires PHP 7.1+.
 //!
-//! A public or protected method is held back when a subclass overrides it or
-//! its hierarchy cannot be proven.
+//! A public or protected method is held back when its hierarchy cannot be
+//! proven; as in Rector, an override in a subclass holds nothing back.
 
 use std::sync::Arc;
 
@@ -39,8 +39,8 @@ pub struct AddMethodNullableReturnType {
 }
 
 impl AddMethodNullableReturnType {
-    /// Resolves subclasses against project-wide data, so an override declared
-    /// in another file blocks the change.
+    /// Resolves the hierarchy against project-wide data, so a parent declared
+    /// in another file is read.
     pub fn with_registry(php_version: Option<Version>, class_registry: Option<Arc<Registry>>) -> Self {
         AddMethodNullableReturnType {
             php_version,
@@ -430,24 +430,28 @@ mod tests {
     }
 
     #[test]
-    fn leaves_a_public_method_a_subclass_overrides_untouched() {
-        let source = r#"<?php
+    fn types_a_public_method_a_subclass_overrides() {
+        let source = |return_type: &str| {
+            format!(
+                r#"<?php
 class Repository
-{
-    public function handle($value)
-    {
-        if ($value) { return null; }
+{{
+    public function handle($value){return_type}
+    {{
+        if ($value) {{ return null; }}
         return 1;
-    }
-}
+    }}
+}}
 class SpecialRepository extends Repository
-{
+{{
     public function handle($value)
-    {
+    {{
         return 'x';
-    }
-}"#;
-        check(source, source, None);
+    }}
+}}"#
+            )
+        };
+        check(&source(""), &source(": ?int"), None);
     }
 
     #[test]

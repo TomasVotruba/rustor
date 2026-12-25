@@ -82,9 +82,9 @@ impl AddPrivateMethodCallReturnType {
         }
     }
 
-    /// Types public and protected methods, resolving subclasses against the
-    /// registry so an override declared in another file blocks the change.
-    /// Without a registry only same-file subclasses are visible.
+    /// Types public and protected methods, resolving the hierarchy against the
+    /// registry so a parent declared in another file is read.
+    /// Without a registry only same-file classes are visible.
     pub fn public_protected(
         php_version: Option<Version>,
         class_registry: Option<Arc<Registry>>,
@@ -963,12 +963,12 @@ mod tests {
     }
 
     #[test]
-    fn public_protected_leaves_a_method_a_subclass_overrides_untouched() {
-        let source = public_handle(
-            "public function handle()",
-            "class Child extends Repository { public function handle() { return 1; } }",
+    fn public_protected_types_a_method_a_subclass_overrides() {
+        let child = "class Child extends Repository { public function handle() { return 1; } }";
+        check_public_protected(
+            &public_handle("public function handle()", child),
+            &public_handle("public function handle(): array", child),
         );
-        check_public_protected(&source, &source);
     }
 
     #[test]

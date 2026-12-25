@@ -3,8 +3,8 @@
 //! through a variable that call fills once. Requires PHP 7.0+.
 //!
 //! The class must extend a PHPUnit test case and not declare its own
-//! `createMock()`. A public or protected method is held back when a subclass
-//! overrides it or its hierarchy cannot be proven.
+//! `createMock()`. A public or protected method is held back when its
+//! hierarchy cannot be proven.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -39,8 +39,8 @@ impl AddMethodMockObjectReturnType {
         }
     }
 
-    /// Resolves subclasses against project-wide data, so an override declared
-    /// in another file blocks the change.
+    /// Resolves the hierarchy against project-wide data, so a parent declared
+    /// in another file is read.
     pub fn with_registry(php_version: Option<Version>, class_registry: Arc<Registry>) -> Self {
         AddMethodMockObjectReturnType {
             php_version,
@@ -301,9 +301,20 @@ mod tests {
     }
 
     #[test]
-    fn skips_an_overridden_method() {
-        let source = test_case("class", "public", "", "return $this->createMock(SomeType::class);")
-            + "\nfinal class ChildTest extends SomeTest\n{\n    public function createSomeMock()\n    {\n        return null;\n    }\n}";
-        assert_rule(&AddMethodMockObjectReturnType::new(None), &source, &source);
+    fn types_an_overridden_method() {
+        let child = "\nfinal class ChildTest extends SomeTest\n{\n    public function createSomeMock()\n    {\n        return null;\n    }\n}";
+        let source = |return_type: &str| {
+            test_case(
+                "class",
+                "public",
+                return_type,
+                "return $this->createMock(SomeType::class);",
+            ) + child
+        };
+        assert_rule(
+            &AddMethodMockObjectReturnType::new(None),
+            &source(""),
+            &source(": \\PHPUnit\\Framework\\MockObject\\MockObject"),
+        );
     }
 }

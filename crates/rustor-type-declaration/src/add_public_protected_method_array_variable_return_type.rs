@@ -700,7 +700,7 @@ class Repository
     }
 
     #[test]
-    fn leaves_a_public_method_a_same_file_subclass_overrides_untouched() {
+    fn types_a_public_method_a_same_file_subclass_overrides() {
         assert_rule(
             &AddPublicProtectedMethodArrayVariableReturnType::default(),
             r#"<?php
@@ -722,7 +722,7 @@ class SpecialRepository extends Repository
             r#"<?php
 class Repository
 {
-    public function items()
+    public function items(): array
     {
         $values = [];
         return $values;
