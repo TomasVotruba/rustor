@@ -9,7 +9,7 @@ use crate::classsignature::Method;
 use crate::funccall::single_name_part;
 use crate::nativeclass;
 use crate::nativefunction;
-use crate::nodeutil::{identifier_name, text};
+use crate::nodeutil::{identifier_name, node_id, text};
 
 impl<'a> Flow<'a, '_> {
     pub(super) fn function_call(&mut self, expr: &Node<'a>, call: &ExprFunctionCall<'a>) -> Option<Type> {
@@ -56,6 +56,9 @@ impl<'a> Flow<'a, '_> {
         if is_first_class_callable(arguments.unwrap_or_default()) {
             return Some(Atom::class("Closure").into());
         }
+        if self.names_class_of_object(name, arguments) {
+            return Some(Atom::String.into());
+        }
         // a check of the same call does not narrow it
         if let Some(replacing) = nativefunction::replacing_return_type(expr) {
             return Type::parse(replacing);
@@ -77,6 +80,20 @@ impl<'a> Flow<'a, '_> {
             return None;
         }
         self.called(name, Type::parse(source)?)
+    }
+
+    /// Whether the call is `get_class()` of what the walk proved an object: a class-string, never `false`.
+    fn names_class_of_object(&self, name: &str, arguments: Option<&[Node<'a>]>) -> bool {
+        let Some([Node::Argument(argument)]) = arguments else {
+            return false;
+        };
+        let object = argument
+            .expr
+            .as_ref()
+            .filter(|_| argument.name.is_none() && argument.variadic_tkn.is_none())
+            .and_then(|object| self.types.get(&node_id(object)));
+        name.trim_start_matches('\\').eq_ignore_ascii_case("get_class")
+            && object.is_some_and(|known| !known.is_never() && known.atoms().iter().all(Atom::is_object))
     }
 
     /// A method call on an object, held by the variable when one does.

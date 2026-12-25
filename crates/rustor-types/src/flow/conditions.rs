@@ -311,6 +311,7 @@ impl<'a> Flow<'a, '_> {
                 // a list on success, any value still on failure
                 "is_array" | "array_is_list" => Atom::ARRAY.into(),
                 "is_null" => Atom::Null.into(),
+                "is_object" => Atom::Object.into(),
                 // a class-string on success, any value still on failure
                 "class_exists" | "interface_exists" | "trait_exists" | "enum_exists" => Atom::String.into(),
                 _ => return None,
@@ -327,6 +328,23 @@ impl<'a> Flow<'a, '_> {
             name == "array_is_list" || name.ends_with("_exists")
         });
         self.split(env, place, |known| {
+            if checked.is(&Atom::Object) {
+                return match known {
+                    None => (Some(checked.clone()), None),
+                    Some(known)
+                        if known
+                            .atoms()
+                            .iter()
+                            .any(|atom| matches!(atom, Atom::Iterable(_) | Atom::Callable)) =>
+                    {
+                        (None, None)
+                    }
+                    Some(known) => (
+                        Some(known.keep(Atom::is_object)),
+                        Some(known.keep(|atom| !atom.is_object())),
+                    ),
+                };
+            }
             if holds_only {
                 return (Some(checked.clone()), known.cloned());
             }

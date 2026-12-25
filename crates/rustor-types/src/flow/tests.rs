@@ -806,3 +806,16 @@ fn narrows_what_names_an_existing_class_to_a_string() {
         ["string", "-", "string|null"]
     );
 }
+
+#[test]
+fn narrows_an_object_check() {
+    assert_eq!(
+        returned(
+            "function name($value) { if (is_object($value)) { return $value::class; } return $value; }
+            function named($value) { if (is_object($value)) { return get_class($value); } return get_class($value); }
+            function item(Item|string $value) { if (is_object($value)) { return $value; } return $value; }
+            function call(callable|string $value) { if (is_object($value)) { return $value; } return $value; }"
+        ),
+        ["string", "-", "string", "-", "\\Item", "string", "-", "-"]
+    );
+}
