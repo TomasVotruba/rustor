@@ -220,6 +220,7 @@ code-quality SortAttributeNamedArgsRector
 code-quality SafeDeclareStrictTypesRector
 code-quality DirnameDirConcatStringToDirectStringPathRector
 code-quality ArrayFilterPregMatchToBoolRector
+code-quality RemoveReturnFromMagicSetRector
 coding-style SeparateMultiUseImportsRector
 coding-style AlternativeIfToBracketRector
 coding-style CompleteMissingIfElseBracketRector

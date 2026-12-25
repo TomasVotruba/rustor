@@ -48,6 +48,7 @@ pub mod remove_func_call;
 pub mod remove_func_call_arg;
 pub mod remove_interfaces;
 pub mod remove_redundant_readonly_on_readonly_class;
+pub mod remove_return_from_magic_set;
 pub mod remove_sole_value_sprintf;
 pub mod remove_unnecessary_ternary;
 pub mod rename_attribute;

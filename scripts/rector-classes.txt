@@ -669,6 +669,7 @@ remove-reflection-set-accessible Rector\Php81\Rector\MethodCall\RemoveReflection
 remove-remember-me-details-subclass-user-fqcn-param Rector\Symfony\Symfony80\Rector\Class_\RemoveRememberMeDetailsSubclassUserFqcnParamRector
 remove-remember-me-details-user-fqcn-argument Rector\Symfony\Symfony80\Rector\New_\RemoveRememberMeDetailsUserFqcnArgumentRector
 remove-remember-me-token-secret-argument Rector\Symfony\Symfony80\Rector\New_\RemoveRememberMeTokenSecretArgumentRector
+remove-return-from-magic-set Rector\CodeQuality\Rector\ClassMethod\RemoveReturnFromMagicSetRector
 remove-schedule-dispatcher-argument Rector\Symfony\Symfony82\Rector\New_\RemoveScheduleDispatcherArgumentRector
 remove-self-assign Rector\DeadCode\Rector\Expression\SimplifyMirrorAssignRector
 remove-service-from-sensio-route Rector\Symfony\Symfony34\Rector\ClassMethod\RemoveServiceFromSensioRouteRector
