@@ -835,6 +835,7 @@ mod tests {
 
     use super::{ClassStringToClassConstant, EnumLookup};
     use rustor_base::classresolver::Registry;
+    use rustor_base::classsignature::Collector;
     use rustor_base::rule::internal::nodewalk::inspect;
     use rustor_base::testing::{apply_and_print, assert_rule, with_root};
 
@@ -1195,6 +1196,22 @@ mod tests {
         check(
             "<?php namespace App; class Order {} return ['App\\order', 'App\\Order'];",
             "<?php namespace App; class Order {} return ['App\\order', \\App\\Order::class];",
+        );
+    }
+
+    #[test]
+    fn rewrites_a_class_only_the_signatures_know_as_a_vendor_one() {
+        let mut signatures = Collector::new();
+        with_root("<?php namespace Vendor\\Queue; class Job {}", |_, root| {
+            signatures.collect(root)
+        });
+        let mut registry = Registry::new();
+        registry.set_signatures(Arc::new(signatures));
+        let rule = ClassStringToClassConstant::with_registry(Some(Version::new(8, 2)), Arc::new(registry));
+        assert_rule(
+            &rule,
+            r#"<?php return ['O:16:"Vendor\\Queue\\Job', 'Vendor\Queue\job', 'Vendor\Queue\Missing'];"#,
+            r#"<?php return ['O:16:"' . \Vendor\Queue\Job::class, 'Vendor\Queue\job', 'Vendor\Queue\Missing'];"#,
         );
     }
 

@@ -769,9 +769,12 @@ impl Registry {
         self.unambiguous(class_fqn).is_some()
     }
 
-    /// The name of a class declared exactly once, spelled as declared.
+    /// The name of a class declared exactly once, spelled as declared; a vendor class is read from its file.
     pub fn declared_name(&self, class_fqn: &str) -> Option<&str> {
-        self.unambiguous(class_fqn).map(|data| data.name.as_str())
+        if let Some(data) = self.classes.get(&key(class_fqn)) {
+            return (!data.ambiguous).then_some(data.name.as_str());
+        }
+        self.signatures.as_ref()?.declared_name(class_fqn)
     }
 
     /// Whether the class is the target of a `new` anywhere in the collected
