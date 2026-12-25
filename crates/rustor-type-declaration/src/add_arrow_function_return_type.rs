@@ -135,10 +135,9 @@ impl Rule for AddArrowFunctionReturnType {
                             .expr
                             .as_ref()
                             .is_some_and(|expr| is_proven_array(expr, &flow)),
-                        proven: arrow_function
-                            .expr
-                            .as_ref()
-                            .and_then(|expr| proven_members(expr, &flow, php)),
+                        proven: arrow_function.expr.as_ref().and_then(|expr| {
+                            proven_members(expr, &flow, php).or_else(|| static_property_type(expr, &flow))
+                        }),
                         object_cast: arrow_function
                             .expr
                             .as_ref()
@@ -212,6 +211,20 @@ fn proven_members(expr: &Node<'_>, flow: &TypeMap, php: Php) -> Option<Members> 
         if calls {
             return None;
         }
+    }
+    Some(members)
+}
+
+/// The declared type of a static property, as the flow pass reads it.
+fn static_property_type(expr: &Node<'_>, flow: &TypeMap) -> Option<Members> {
+    let known = match expr {
+        Node::ExprBrackets(node) => return static_property_type(node.expr.as_ref()?, flow),
+        Node::ExprStaticPropertyFetch(_) => flow.bound(expr)?,
+        _ => return None,
+    };
+    let mut members = Members::default();
+    for member in known.members() {
+        members.insert(member);
     }
     Some(members)
 }
@@ -2072,6 +2085,19 @@ class NodeBuilder implements NodeParentInterface
     }
 
     #[test]
+    fn types_a_static_property_of_another_class_by_its_declared_type() {
+        let source = |return_type: &str| {
+            format!(
+                "<?php\nnamespace App;\nclass State\n{{\n    public static ?array $cached = null;\n    public static $any;\n}}\n$cached = static fn (){return_type} => State::$cached;\n$any = static fn () => State::$any;"
+            )
+        };
+        let mut collector = Collector::new();
+        with_root(&source(""), |_, root| collector.collect(root));
+        let rule = AddArrowFunctionReturnType::with_collector(Some(Version::new(8, 2)), Some(Arc::new(collector)));
+        assert_rule(&rule, &source(""), &source(": ?array"));
+    }
+
+    #[test]
     fn types_this_calls_in_the_class() {
         let source = |callback: &str| {
             format!(
@@ -2235,6 +2261,8 @@ class NodeBuilder implements NodeParentInterface
             ),
             // int cast
             ("fn ($value) => (int) $value", "fn ($value): int => (int) $value"),
+            // the name of a class
+            ("fn () => Item::class", "fn (): string => Item::class"),
             // object cast of what is no object, a stdClass
             (
                 "fn ($value) => (object) $value",
