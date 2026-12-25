@@ -10,6 +10,7 @@ use php_parser::visitor::classresolver::Registry;
 use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use super::classscope::has_abstract_modifier;
+use super::flow::{Atom, TypeMap};
 use super::nativeclass;
 use super::nodeutil::{has_modifier, identifier_name, is_boolean_constant, text};
 use super::nodewalk::{for_each_token, inspect};
@@ -509,6 +510,42 @@ pub fn has_try_catch(body: &Node<'_>) -> bool {
     list.stmts.iter().flatten().any(|statement| {
         matches!(statement, Node::StmtTry(node) if node.catches.as_deref().is_some_and(|catches| !catches.is_empty()))
     })
+}
+
+/// Whether the expression is an array literal, or one the flow pass proves an array.
+pub fn is_proven_array(expr: &Node<'_>, flow: &TypeMap) -> bool {
+    matches!(expr, Node::ExprArray(_))
+        || flow
+            .get_defined(expr)
+            .is_some_and(|known| !known.is_never() && known.atoms().iter().all(Atom::is_array))
+}
+
+/// A resolver for [`type_methods`] as Rector's ReturnTypeFromReturnDirectArrayRector: `array` when every return
+/// yields an array literal, or a statement of the body itself does and the flow pass proves the others arrays.
+pub fn direct_array_return<'a>(
+    flow: std::rc::Rc<TypeMap>,
+) -> impl FnMut(&[&StmtReturn<'a>], &Node<'a>) -> Option<String> {
+    move |returns, body| {
+        let Node::StmtStmtList(list) = body else {
+            return None;
+        };
+        returns_direct_array(returns, list.stmts.as_deref().unwrap_or_default(), &flow).then(|| "array".to_string())
+    }
+}
+
+/// Whether every return yields an array literal, or a statement of the body itself does and the flow pass proves
+/// the others arrays.
+pub fn returns_direct_array<'a>(returns: &[&StmtReturn<'a>], statements: &[Node<'a>], flow: &TypeMap) -> bool {
+    let is_literal = |statement: &StmtReturn<'a>| matches!(statement.expr, Some(Node::ExprArray(_)));
+    if returns.iter().all(|statement| is_literal(statement)) {
+        return true;
+    }
+    statements
+        .iter()
+        .any(|statement| matches!(statement, Node::StmtReturn(statement) if is_literal(statement)))
+        && returns
+            .iter()
+            .all(|statement| statement.expr.as_ref().is_some_and(|expr| is_proven_array(expr, flow)))
 }
 
 /// A resolver for [`type_methods`] requiring every returned expression to
