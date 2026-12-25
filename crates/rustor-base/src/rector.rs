@@ -60,6 +60,8 @@ enum Source {
     None,
     /// What the file itself declares.
     File,
+    /// What the file itself declares, read as code before PHP 8.0.
+    FileBeforePhp80,
     /// A collector, by its address.
     Project(usize),
 }
@@ -144,6 +146,14 @@ impl<'a> FileContext<'a> {
     /// Like [`Self::object_types`], for a rule that knows nothing of the project around the file.
     pub fn file_object_types<'r>(&self, root: &'r Node<'_>) -> Types<'r> {
         Types::new(self.file_types(Source::File, FileTypes::alone(root)), None)
+    }
+
+    /// Like [`Self::file_object_types`], typing the native functions as PHPStan's `getType` does before PHP 8.0:
+    /// it leaves out those whose return type 8.0 changed. `getNativeType` reads the PHP 8 signatures on every
+    /// version, so only a rule porting a `getType` read asks here, for a project before PHP 8.0.
+    pub fn file_object_types_before_php80<'r>(&self, root: &'r Node<'_>) -> Types<'r> {
+        let types = FileTypes::alone(root).before_php80(true);
+        Types::new(self.file_types(Source::FileBeforePhp80, types), None)
     }
 
     /// The types, walked into the cache of their source.

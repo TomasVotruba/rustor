@@ -157,7 +157,11 @@ fn same_typed_comparisons<'a>(
 ) -> HashSet<usize> {
     let types = Types {
         resolver: Resolver::cached(root, context),
-        kinds: context.file_object_types(root),
+        kinds: if native_functions {
+            context.file_object_types(root)
+        } else {
+            context.file_object_types_before_php80(root)
+        },
         native_functions,
         flow,
         narrowed_strings: narrowed_strings(root),
@@ -267,12 +271,7 @@ impl Types<'_, '_, '_> {
             }
             _ => {}
         }
-        // the flow pass reads the PHP 8 signatures of the native functions
-        let kind = if self.native_functions {
-            self.kinds.get(expr).map_or(Kind::Unknown, Type::kind)
-        } else {
-            self.resolver.kind(expr)
-        };
+        let kind = self.kinds.get(expr).map_or(Kind::Unknown, Type::kind);
         if kind != Kind::Unknown {
             return kind;
         }

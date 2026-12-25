@@ -50,8 +50,11 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
   pass (`flow.rs`) walks the file once for all rules, until one changes the tree. It leaves out what it cannot prove.
   `kind(expr)` gives the one native type, `get(expr)` the exact type, `bound(expr)` the widest one where no exact one
   is proven. Ask with the file root, before the rule's own changes.
-- `nativetype::Resolver` is left for `value(expr)`, the expression a local was assigned, and for the rules that type
-  code before PHP 8.0. A new rule does not ask it for a kind.
+- PHPStan's `getNativeType` reads the PHP 8 signatures of the native functions on every PHP version, its `getType`
+  the ones of the project's version. A rule porting a `getType` read of a project before PHP 8.0 asks
+  `context.file_object_types_before_php80(root)`, which leaves out the functions whose return type 8.0 changed.
+- `nativetype::Resolver` is left for `value(expr)`, the expression a local was assigned, and for `remove-recasting`.
+  A new rule does not ask it for a kind.
 - `php_parser`'s class registry borrows its parsed file, so rules build one from the current file only.
 - Rules needing project-wide data take it through a constructor, e.g. `with_collector(Arc<classsignature::Collector>)`
   or `with_registry(Arc<classresolver::Registry>)` for the class hierarchy (reco's `NewWithRegistry`).

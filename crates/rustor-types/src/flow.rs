@@ -39,8 +39,15 @@ pub struct TypeMap {
 
 impl TypeMap {
     pub fn of(root: &Node<'_>, signatures: Option<&Collector>) -> TypeMap {
+        TypeMap::for_php(root, signatures, false)
+    }
+
+    /// Like [`Self::of`], before PHP 8.0 leaving out the calls of the native functions whose return type it changed,
+    /// as `substr()` that returned false.
+    pub fn for_php(root: &Node<'_>, signatures: Option<&Collector>, before_php80: bool) -> TypeMap {
         let mut flow = Flow {
             signatures,
+            before_php80,
             types: HashMap::new(),
             maybe_undefined: HashSet::new(),
             bounds: HashMap::new(),
@@ -164,6 +171,8 @@ struct Jump<'a> {
 
 struct Flow<'a, 's> {
     signatures: Option<&'s Collector>,
+    /// Whether the code runs before PHP 8.0, which changed what some native functions return.
+    before_php80: bool,
     types: HashMap<usize, Type>,
     maybe_undefined: HashSet<usize>,
     bounds: HashMap<usize, Type>,
