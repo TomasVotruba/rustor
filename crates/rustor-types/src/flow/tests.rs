@@ -763,9 +763,10 @@ fn reads_an_item_of_the_matches_of_preg_match_as_a_string() {
             function missed($text) { if (! preg_match('/a/', $text, $matches)) { return $matches[0]; } return 'a'; }
             function written($text) { preg_match('/a/', $text, $matches); $matches[0] = 1; return $matches[0]; }
             function whole($text) { preg_match('/a/', $text, $matches); return $matches; }
-            function all($text) { preg_match_all('/a/', $text, $matches); return $matches[0]; }"
+            function all($text) { preg_match_all('/a/', $text, $matches); return $matches[0]; }
+            function shifted($text) { preg_match('/a/', $text, $matches); array_shift($matches); return $matches; }"
         ),
-        ["-", "-", "string", "-", "-", "-"]
+        ["-", "-", "string", "-", "-", "-", "-"]
     );
 }
 

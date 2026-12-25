@@ -424,7 +424,8 @@ impl<'a> Flow<'a, '_> {
             return None;
         };
         let variable = identifier_name(variable.name.as_ref())?;
-        let known = self.read(variable)?;
+        // an array known by its items only is not one PHPStan reads as a native array
+        let known = self.read(variable).filter(|known| !known.has_items())?;
         (!known.atoms().is_empty() && known.atoms().iter().all(Atom::is_array)).then_some(variable)
     }
 
