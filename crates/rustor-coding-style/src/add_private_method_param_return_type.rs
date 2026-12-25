@@ -93,7 +93,13 @@ impl Rule for AddPrivateMethodParamReturnType {
             let fits = |method: &StmtClassMethod<'a>, type_name: &str| check.fits(method, type_name, class_registry);
             method_types(root, &gate, &fits, true, &flow)
         } else {
-            method_types(root, &|method| has_modifier(method, "private"), &|_, _| true, false, &flow)
+            method_types(
+                root,
+                &|method| has_modifier(method, "private"),
+                &|_, _| true,
+                false,
+                &flow,
+            )
         };
         if types.is_empty() {
             return false;
@@ -129,8 +135,12 @@ fn method_types<'a>(
         if let Node::StmtClassMethod(method) = node
             && method.return_type.is_none()
             && accept(method)
-            && let Some(type_name) =
-                method_type(method, owners.get(&std::ptr::from_ref(&**method)).copied(), skip_unions, flow)
+            && let Some(type_name) = method_type(
+                method,
+                owners.get(&std::ptr::from_ref(&**method)).copied(),
+                skip_unions,
+                flow,
+            )
             && fits(method, &type_name)
         {
             types.insert(std::ptr::from_ref(node.attributes()) as usize, type_name);
@@ -799,12 +809,18 @@ class SomeClass
     #[test]
     fn public_protected_types_a_method_whose_override_returns_its_parameter_too() {
         let child = |return_type: &str| {
-            format!("class Child extends SomeClass {{ public function resolve(int $item){return_type} {{ return $item; }} }}")
+            format!(
+                "class Child extends SomeClass {{ public function resolve(int $item){return_type} {{ return $item; }} }}"
+            )
         };
         assert_rule(
             &AddPrivateMethodParamReturnType::public_protected(None, None),
             &public_resolve("class SomeClass", "public function resolve(int $item)", &child("")),
-            &public_resolve("class SomeClass", "public function resolve(int $item): int", &child(": int")),
+            &public_resolve(
+                "class SomeClass",
+                "public function resolve(int $item): int",
+                &child(": int"),
+            ),
         );
     }
 

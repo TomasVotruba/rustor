@@ -93,7 +93,9 @@ mod tests {
             "<?php\nfunction items(array $items, $flag)\n{\n    if ($flag) {\n        return $items;\n    }\n\n    return ['items' => $items];\n}",
             "<?php\nfunction items(array $items, $flag): array\n{\n    if ($flag) {\n        return $items;\n    }\n\n    return ['items' => $items];\n}",
         );
-        unchanged("<?php\nfunction items($items, $flag)\n{\n    if ($flag) {\n        return $items;\n    }\n\n    return [];\n}");
+        unchanged(
+            "<?php\nfunction items($items, $flag)\n{\n    if ($flag) {\n        return $items;\n    }\n\n    return [];\n}",
+        );
     }
 
     #[test]

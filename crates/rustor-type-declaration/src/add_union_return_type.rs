@@ -572,7 +572,12 @@ fn array_kinds(expr: &Node<'_>, flow: &TypeMap, kinds: &mut ArrayKinds) {
         }
         Node::ExprArray(array) => match array.items.as_deref() {
             None | Some([]) => kinds.empty_literal = true,
-            Some(items) if items.iter().enumerate().all(|(index, item)| is_plain_item(item, index + 1 == items.len())) => {
+            Some(items)
+                if items
+                    .iter()
+                    .enumerate()
+                    .all(|(index, item)| is_plain_item(item, index + 1 == items.len())) =>
+            {
                 kinds.filled_literal = true;
             }
             Some(_) => kinds.unknown = true,

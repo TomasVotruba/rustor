@@ -21,6 +21,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr;
 use rustor_base::rule::internal::docclass::ClassHierarchy;
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::funccall::is_constant;
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativefunction;
@@ -113,11 +114,12 @@ impl Rule for AddMethodNullableReturnType {
                 if returns.is_empty() || !methodreturn::always_returns(body) {
                     return true;
                 }
-                if let Some(type_name) = resolve_nullable(&returns, false_type_allowed, &resolver, &|expr| {
+                let resolved = resolve_nullable(&returns, false_type_allowed, &resolver, &|expr| {
                     replacements.get(&std::ptr::from_ref(expr).addr()).copied().or_else(|| {
                         dim_written_array(expr, body, method.params.as_deref().unwrap_or_default()).then_some("array")
                     })
-                }) {
+                });
+                if let Some(type_name) = resolved.or_else(|| nullable_array(&returns, &flow)) {
                     types.insert(std::ptr::from_ref(node.attributes()) as usize, type_name);
                 }
                 true
@@ -129,6 +131,26 @@ impl Rule for AddMethodNullableReturnType {
         methodreturn::add_types(context.arena, root, &types);
         true
     }
+}
+
+/// `?array` when the flow pass proves every return an array, null or either, and both come back.
+fn nullable_array(returns: &[&StmtReturn<'_>], flow: &TypeMap) -> Option<String> {
+    let mut has_null = false;
+    let mut has_array = false;
+    for return_node in returns {
+        let expr = return_node.expr.as_ref()?;
+        if is_constant(expr, "null") {
+            has_null = true;
+            continue;
+        }
+        let known = flow.get_defined(expr)?;
+        if !known.atoms().iter().all(|atom| atom.is_array() || *atom == Atom::Null) {
+            return None;
+        }
+        has_null |= known.atoms().contains(&Atom::Null);
+        has_array |= known.atoms().iter().any(Atom::is_array);
+    }
+    (has_null && has_array).then(|| "?array".to_string())
 }
 
 /// Requires at least one `null` return and every other return to share one
@@ -274,6 +296,27 @@ mod tests {
             source,
             expected,
         );
+    }
+
+    #[test]
+    fn types_arrays_of_any_kind_next_to_null() {
+        let method = |return_type: &str, body: &str| {
+            format!(
+                "<?php\nfinal class Schedule\n{{\n    public function expand($field){return_type}\n    {{\n        {body}\n    }}\n}}"
+            )
+        };
+        let bodies = [
+            "if ($field === '*') {\n            return range(1, 5);\n        }\n        if ($field === '') {\n            return null;\n        }\n        $values = array_values(array_unique(explode(',', $field)));\n        sort($values);\n        return $values;",
+            "return match (true) {\n            $field === 1 => [1, 'one'],\n            $field === 2 => [2, 'two'],\n            default => null,\n        };",
+        ];
+        for body in bodies {
+            check(&method("", body), &method(": ?array", body), None);
+        }
+        let unknown = method(
+            "",
+            "if ($field) {\n            return null;\n        }\n        return $field;",
+        );
+        check(&unknown, &unknown, None);
     }
 
     #[test]
