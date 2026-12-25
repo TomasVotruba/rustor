@@ -77,7 +77,11 @@ fn covers_native_type(documented_type: &str, native: &[String]) -> bool {
     }
     native
         .iter()
-        .all(|member| has(member) || ((member == "false" || member == "true") && has("bool")))
+        .all(|member| {
+            has(member)
+                || ((member == "false" || member == "true") && has("bool"))
+                || (member.eq_ignore_ascii_case("\\Closure") && has("callable"))
+        })
 }
 
 #[cfg(test)]
@@ -128,6 +132,30 @@ function sync(): false|string
  */
 function sync(): false|string
 {
+}",
+        );
+    }
+
+    #[test]
+    fn removes_a_union_covering_a_native_closure_under_callable() {
+        assert_rule(
+            &RemoveUselessUnionReturnTag,
+            r"<?php
+class Gate
+{
+    /**
+     * @return bool|callable
+     */
+    protected function resolve(): false|\Closure
+    {
+    }
+}",
+            r"<?php
+class Gate
+{
+    protected function resolve(): false|\Closure
+    {
+    }
 }",
         );
     }
