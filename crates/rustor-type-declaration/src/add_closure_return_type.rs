@@ -1551,23 +1551,36 @@ fn proven_type(
 ) -> Option<String> {
     joined_type(returns, php, &|expr| {
         return_members(expr, resolver).or_else(|| {
-            let known = flow.get_defined(expr)?.base().members();
-            let [member] = &known[..] else {
-                return None;
-            };
-            let mut tagged = false;
-            inspect(expr, &mut |node| {
-                tagged |= variable_name(Some(node)).is_some_and(|name| var_tagged.contains(name));
-                !tagged
-            });
-            (!tagged && matches!(member.as_str(), "string" | "int" | "float" | "bool" | "array"))
-                .then(|| Members::from([member.clone()]))
+            let member = proven_scalar(expr, flow, var_tagged)?;
+            Some(Members::from([member.to_string()]))
         })
     })
 }
 
+/// The one scalar or array type the flow pass proves for an expression reading no variable of var_tagged.
+pub(crate) fn proven_scalar(expr: &Node<'_>, flow: &TypeMap, var_tagged: &HashSet<String>) -> Option<&'static str> {
+    let known = flow.get_defined(expr)?.base().members();
+    let [member] = &known[..] else {
+        return None;
+    };
+    let member = ["string", "int", "float", "bool", "array"]
+        .into_iter()
+        .find(|scalar| scalar == member)?;
+    (!reads_var_tagged(expr, var_tagged)).then_some(member)
+}
+
+/// Whether the expression reads a variable of var_tagged.
+pub(crate) fn reads_var_tagged(expr: &Node<'_>, var_tagged: &HashSet<String>) -> bool {
+    let mut tagged = false;
+    inspect(expr, &mut |node| {
+        tagged |= variable_name(Some(node)).is_some_and(|name| var_tagged.contains(name));
+        !tagged
+    });
+    tagged
+}
+
 /// The variables of the statements under an inline `@var` tag, and the ones such a tag names.
-fn var_tagged_variables(root: &Node<'_>) -> HashSet<String> {
+pub(crate) fn var_tagged_variables(root: &Node<'_>) -> HashSet<String> {
     let mut tagged = HashSet::new();
     inspect(root, &mut |node| {
         if !matches!(node, Node::StmtExpression(_)) {
@@ -3487,7 +3500,8 @@ $d = function (?string $url) {
     $url->fill($labelHtml);
     return $labelHtml;
 };"#;
-        let expected = source.replacen("function (?string $url) {", "function (?string $url): string {", 1);
+        // a string parameter taken by reference leaves a string behind
+        let expected = source.replacen("function (?string $url) {", "function (?string $url): string {", 2);
         check(source, &expected);
     }
 
