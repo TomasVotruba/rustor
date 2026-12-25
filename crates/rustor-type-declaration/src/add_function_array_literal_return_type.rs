@@ -1,22 +1,38 @@
 //! Adds an `array` return type to a named function when every return yields
-//! a direct array literal. Requires PHP 7.0+.
+//! a direct array literal, or the body itself returns one and every other return is an array. Requires PHP 7.0+.
+
+use std::sync::Arc;
 
 use php_parser::ast::Node;
 use php_parser::version::Version;
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::methodreturn::{always_returns, collect_returns, contains_yield, type_identifier};
+use rustor_base::rule::internal::flow::TypeMap;
+use rustor_base::rule::internal::methodreturn::{
+    always_returns, collect_returns, contains_yield, returns_direct_array, type_identifier,
+};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
 
 /// Types functions returning array literals.
 #[derive(Default)]
 pub struct AddFunctionArrayLiteralReturnType {
     php_version: Option<Version>,
+    signatures: Option<Arc<Collector>>,
 }
 
 impl AddFunctionArrayLiteralReturnType {
     pub fn new(php_version: Option<Version>) -> Self {
-        AddFunctionArrayLiteralReturnType { php_version }
+        AddFunctionArrayLiteralReturnType {
+            php_version,
+            signatures: None,
+        }
+    }
+
+    /// Reads the project's signatures to type the returns that are no literal.
+    pub fn with_signatures(mut self, signatures: Arc<Collector>) -> Self {
+        self.signatures = Some(signatures);
+        self
     }
 }
 
@@ -32,11 +48,12 @@ impl Rule for AddFunctionArrayLiteralReturnType {
         {
             return false;
         }
+        let flow = context.types(root, self.signatures.as_deref());
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtFunction(function) = node
                 && function.return_type.is_none()
-                && returns_array_literals(function.stmts.as_deref().unwrap_or_default())
+                && returns_arrays(function.stmts.as_deref().unwrap_or_default(), &flow)
             {
                 function.return_type = Some(type_identifier(context.arena, "array"));
                 changed = true;
@@ -47,17 +64,14 @@ impl Rule for AddFunctionArrayLiteralReturnType {
     }
 }
 
-/// Whether the body ends in a return on every path, each of an array literal.
-fn returns_array_literals(statements: &[Node<'_>]) -> bool {
-    statements.last().is_some_and(always_returns)
+/// Whether the body ends in a return on every path, each of an array literal or, next to a literal the body
+/// itself returns, of a proven array.
+fn returns_arrays<'a>(statements: &[Node<'a>], flow: &TypeMap) -> bool {
+    let returns: Vec<_> = statements.iter().flat_map(collect_returns).collect();
+    !returns.is_empty()
+        && statements.last().is_some_and(always_returns)
         && !statements.iter().any(contains_yield)
-        && statements
-            .iter()
-            .flat_map(collect_returns)
-            .all(|statement| matches!(statement.expr, Some(Node::ExprArray(_))))
-        && statements
-            .iter()
-            .any(|statement| !collect_returns(statement).is_empty())
+        && returns_direct_array(&returns, statements, flow)
 }
 
 #[cfg(test)]
@@ -71,6 +85,17 @@ mod tests {
 
     fn unchanged(source: &str) {
         check(source, source);
+    }
+
+    #[test]
+    fn types_a_function_returning_an_array_literal_itself_and_arrays_elsewhere() {
+        check(
+            "<?php\nfunction items(array $items, $flag)\n{\n    if ($flag) {\n        return $items;\n    }\n\n    return ['items' => $items];\n}",
+            "<?php\nfunction items(array $items, $flag): array\n{\n    if ($flag) {\n        return $items;\n    }\n\n    return ['items' => $items];\n}",
+        );
+        unchanged(
+            "<?php\nfunction items($items, $flag)\n{\n    if ($flag) {\n        return $items;\n    }\n\n    return [];\n}",
+        );
     }
 
     #[test]

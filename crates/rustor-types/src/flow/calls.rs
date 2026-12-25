@@ -40,9 +40,7 @@ impl<'a> Flow<'a, '_> {
             let declared = call.function.as_ref().and_then(resolved_name);
             let declared = self.signatures.zip(declared).and_then(|(all, name)| all.function(name));
             match declared {
-                Some(declared) => self.arguments(arguments, |position, named| {
-                    method_by_reference(declared, position, named)
-                }),
+                Some(declared) => self.declared_arguments(declared, arguments),
                 None => self.unknown_arguments(arguments, |_, _| true),
             }
             if declared.is_none_or(has_side_effects) {
@@ -343,9 +341,7 @@ impl<'a> Flow<'a, '_> {
 
     fn method_arguments(&mut self, declared: Option<&Method>, name: &str, arguments: Option<&[Node<'a>]>) {
         if let Some(declared) = declared {
-            self.arguments(arguments, |position, named| {
-                method_by_reference(declared, position, named)
-            });
+            self.declared_arguments(declared, arguments);
             return;
         }
         let signatures = self.signatures;
@@ -354,6 +350,27 @@ impl<'a> Flow<'a, '_> {
             signatures.is_none_or(|signatures| signatures.any_method_takes_by_reference(name, position))
                 || nativeclass::any_method_takes_by_reference(name, position)
         });
+    }
+
+    /// Walks the arguments of a declared function or method. A variable passed by reference holds the native type
+    /// of its parameter afterwards, as PHPStan reads it.
+    fn declared_arguments(&mut self, declared: &Method, arguments: Option<&[Node<'a>]>) {
+        self.arguments(arguments, |position, named| {
+            method_by_reference(declared, position, named)
+        });
+        for (argument, parameter) in arguments.unwrap_or_default().iter().zip(&declared.params) {
+            if let Node::Argument(argument) = argument
+                && argument.name.is_none()
+                && argument.variadic_tkn.is_none()
+                && parameter.by_reference
+                && !parameter.variadic
+                && let Some(Node::ExprVariable(variable)) = &argument.expr
+                && let Some(name) = identifier_name(variable.name.as_ref())
+                && let Some(known) = Type::parse(&parameter.r#type.source)
+            {
+                self.write(name, Some(known));
+            }
+        }
     }
 
     /// The array variable a native function sorts, fills or steps through by reference, which stays an array.

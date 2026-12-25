@@ -37,7 +37,7 @@ use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::methodreturn::{
-    expression_type, is_written, type_identifier, type_text, write_count_in,
+    expression_type, is_proven_array, is_written, type_identifier, type_text, write_count_in,
 };
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
@@ -131,6 +131,10 @@ impl Rule for AddArrowFunctionReturnType {
                             .as_ref()
                             .is_some_and(|expr| is_never_null(expr, &flow)),
                         passed: passed.contains(&address),
+                        is_array: arrow_function
+                            .expr
+                            .as_ref()
+                            .is_some_and(|expr| is_proven_array(expr, &flow)),
                     },
                     self.collector.as_deref(),
                 ) && (type_name == "string" || !replacement_callbacks.contains(&address))
@@ -166,6 +170,8 @@ struct KnownVariables<'k> {
     never_null: bool,
     /// Set when the arrow function is passed to a call, which may tell PHPStan what its parameters get.
     passed: bool,
+    /// Set when the flow pass proves the value an array of any kind, which Rector declares as `array`.
+    is_array: bool,
 }
 
 /// Whether the flow pass proves the value is not null.
@@ -235,7 +241,9 @@ fn arrow_function_type(
     if !known.passed && replaces_in_mixed(expr, &resolver) {
         return render(&Members::from(["array".to_string(), "string".to_string()]), php);
     }
-    let mut members = resolver.resolve(expr)?;
+    let Some(mut members) = resolver.resolve(expr) else {
+        return known.is_array.then(|| "array".to_string());
+    };
     if known.never_null && members.len() > 1 {
         members.remove("null");
     }
@@ -1822,6 +1830,22 @@ class NodeBuilder implements NodeParentInterface
     }
 
     #[test]
+    fn types_an_array_of_any_kind_as_array() {
+        check_on(
+            Some(Version::new(8, 3)),
+            "$items = array_filter([$this->first, $this->second]); $callback = fn () => $items",
+            "$items = array_filter([$this->first, $this->second]); $callback = fn (): array => $items",
+        );
+        check_on(
+            Some(Version::new(8, 3)),
+            "$callback = fn ($items) => is_array($items) ? $items : iterator_to_array($items)",
+            "$callback = fn ($items): array => is_array($items) ? $items : iterator_to_array($items)",
+        );
+        let unknown = "$items = $this->load(); $callback = fn () => $items";
+        check_on(Some(Version::new(8, 3)), unknown, unknown);
+    }
+
+    #[test]
     fn types_captured_variables() {
         let source = |body: &str| {
             format!(
@@ -2216,8 +2240,11 @@ class NodeBuilder implements NodeParentInterface
             ),
             // leaves a by-reference parameter
             ("fn (int &$value) => $value", "fn (int &$value) => $value"),
-            // leaves a variadic parameter
-            ("fn (int ...$values) => $values", "fn (int ...$values) => $values"),
+            // types a variadic parameter as the array it holds
+            (
+                "fn (int ...$values) => $values",
+                "fn (int ...$values): array => $values",
+            ),
             // leaves an implicitly nullable parameter
             ("fn (int $value = null) => $value", "fn (int $value = null) => $value"),
             // leaves a class typed parameter

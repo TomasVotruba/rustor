@@ -1232,10 +1232,14 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             signatures(),
         )),
         Box::new(add_param_type_spl_fixed_array::AddParamTypeSplFixedArray),
-        Box::new(data.php_version.map_or_else(
-            add_private_method_array_literal_return_type::AddPrivateMethodArrayLiteralReturnType::new,
-            add_private_method_array_literal_return_type::AddPrivateMethodArrayLiteralReturnType::with_version,
-        )),
+        Box::new(
+            data.php_version
+                .map_or_else(
+                    add_private_method_array_literal_return_type::AddPrivateMethodArrayLiteralReturnType::new,
+                    add_private_method_array_literal_return_type::AddPrivateMethodArrayLiteralReturnType::with_version,
+                )
+                .with_signatures(signatures()),
+        ),
         Box::new(treated_as_final!(
             data,
             add_private_method_array_param_type::AddPrivateMethodArrayParamType::new(data.php_version)
@@ -1363,12 +1367,17 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             add_private_method_param_return_type::AddPrivateMethodParamReturnType::public_protected(
                 data.php_version,
                 Some(registry()),
-            ),
+            )
+            .with_signatures(signatures()),
         ),
-        Box::new(data.php_version.map_or_else(
-            add_private_method_param_return_type::AddPrivateMethodParamReturnType::new,
-            add_private_method_param_return_type::AddPrivateMethodParamReturnType::with_version,
-        )),
+        Box::new(
+            data.php_version
+                .map_or_else(
+                    add_private_method_param_return_type::AddPrivateMethodParamReturnType::new,
+                    add_private_method_param_return_type::AddPrivateMethodParamReturnType::with_version,
+                )
+                .with_signatures(signatures()),
+        ),
         Box::new(
             add_private_method_property_return_type::AddPrivateMethodPropertyReturnType::public_protected(
                 data.php_version,
@@ -1432,7 +1441,10 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             signatures(),
         )),
         Box::new(add_property_visibility::AddPropertyVisibility::new()),
-        Box::new(add_function_array_literal_return_type::AddFunctionArrayLiteralReturnType::new(data.php_version)),
+        Box::new(
+            add_function_array_literal_return_type::AddFunctionArrayLiteralReturnType::new(data.php_version)
+                .with_signatures(signatures()),
+        ),
         Box::new(AddPublicProtectedMethodArrayLiteralReturnType::with_registry(
             data.php_version,
             registry(),

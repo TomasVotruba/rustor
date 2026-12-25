@@ -1,16 +1,20 @@
 //! Adds an `array` return type to a private method when every return yields
-//! a direct array literal. Requires PHP 7.0+.
+//! a direct array literal, or the body itself returns one and every other return is an array. Requires PHP 7.0+.
+
+use std::sync::Arc;
 
 use php_parser::ast::Node;
 use php_parser::version::Version;
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::methodreturn::{every_return, type_methods};
+use rustor_base::rule::internal::methodreturn::{direct_array_return, type_methods};
 
 /// Types private methods returning array literals.
 #[derive(Default)]
 pub struct AddPrivateMethodArrayLiteralReturnType {
     php_version: Option<Version>,
+    signatures: Option<Arc<Collector>>,
 }
 
 impl AddPrivateMethodArrayLiteralReturnType {
@@ -21,7 +25,14 @@ impl AddPrivateMethodArrayLiteralReturnType {
     pub fn with_version(php_version: Version) -> Self {
         AddPrivateMethodArrayLiteralReturnType {
             php_version: Some(php_version),
+            signatures: None,
         }
+    }
+
+    /// Reads the project's signatures to type the returns that are no literal.
+    pub fn with_signatures(mut self, signatures: Arc<Collector>) -> Self {
+        self.signatures = Some(signatures);
+        self
     }
 }
 
@@ -41,7 +52,8 @@ impl Rule for AddPrivateMethodArrayLiteralReturnType {
         {
             return false;
         }
-        let mut classify = every_return(classify_array_literal);
+        let flow = context.types(root, self.signatures.as_deref());
+        let mut classify = direct_array_return(flow);
         let mut resolved = false;
         type_methods(context.arena, root, &mut |returns, body| {
             let type_name = classify(returns, body);
@@ -50,11 +62,6 @@ impl Rule for AddPrivateMethodArrayLiteralReturnType {
         });
         resolved
     }
-}
-
-/// Maps a direct array literal, `[...]` or `array(...)`, to `array`.
-fn classify_array_literal(expr: Option<&Node<'_>>) -> Option<&'static str> {
-    matches!(expr, Some(Node::ExprArray(_))).then_some("array")
 }
 
 #[cfg(test)]

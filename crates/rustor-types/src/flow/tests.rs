@@ -699,3 +699,23 @@ fn bounds_a_ternary_branch_no_path_reaches() {
         assert_eq!(bounds, [(false, Some(super::Type::bool()))]);
     });
 }
+
+#[test]
+fn reads_the_declared_type_of_a_parameter_taking_a_variable_by_reference() {
+    let cases = [
+        ("function fill(array &$items) {}", "array"),
+        ("function fill(?int &$items) {}", "int|null"),
+        ("function fill(&$items) {}", "-"),
+        ("function fill(array $items) {}", "string"),
+    ];
+    for (declaration, expected) in cases {
+        let source = format!("{declaration} function run(string $value) {{ fill($value); return $value; }}");
+        assert_eq!(returned(&source), [expected], "{declaration}");
+    }
+    assert_eq!(
+        returned(
+            "class Box { function fill(array &$items) {} function run() { $this->fill($value); return $value; } }"
+        ),
+        ["array"]
+    );
+}

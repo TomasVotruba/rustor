@@ -1,5 +1,6 @@
 //! Adds an `array` return type to a public or protected method when every
-//! return yields a direct array literal. Requires PHP 7.0+. A method a subclass
+//! return yields a direct array literal, or the body itself returns one and every other return is an array.
+//! Requires PHP 7.0+. A method a subclass
 //! overrides, or whose hierarchy cannot be proven, is held back to avoid a fatal
 //! incompatible-declaration error.
 
@@ -10,6 +11,7 @@ use php_parser::version::Version;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::docclass::ClassHierarchy;
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nodeutil::{has_modifier, is_return_type_forbidden};
 
@@ -57,7 +59,9 @@ impl Rule for AddPublicProtectedMethodArrayLiteralReturnType {
         };
         let check = methodreturn::OverrideCheck::new(root, class_registry);
         let is_typable = methodreturn::overridable_gate_excusing(root, class_registry, &check);
-        let mut resolve = methodreturn::every_return(|expr| matches!(expr?, Node::ExprArray(_)).then_some("array"));
+        let signatures = ClassHierarchy::signatures(class_registry);
+        let flow = context.types(root, signatures);
+        let mut resolve = methodreturn::direct_array_return(flow);
         methodreturn::type_methods_checked(
             context.arena,
             root,
@@ -95,6 +99,50 @@ class Repository
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn types_a_method_returning_an_array_literal_itself_and_arrays_elsewhere() {
+        let method = |return_type: &str| {
+            format!(
+                r#"<?php
+class Repository
+{{
+    public function items(array $context, $data){return_type}
+    {{
+        if (isset($context['stream'])) {{
+            return $context;
+        }}
+
+        if ($data !== false && is_array($data)) {{
+            return $data;
+        }}
+
+        return ['stream' => $context];
+    }}
+}}"#
+            )
+        };
+        assert_rule(
+            &AddPublicProtectedMethodArrayLiteralReturnType::new(),
+            &method(""),
+            &method(": array"),
+        );
+    }
+
+    #[test]
+    fn leaves_an_array_literal_next_to_an_unknown_value_untouched() {
+        let bodies = [
+            "if ($data) { return $data; } return [];",
+            "if ($data) { return []; } return $context;",
+            "if ($data) { return null; } return [];",
+        ];
+        for body in bodies {
+            let source = format!(
+                "<?php\nclass Repository\n{{\n    public function items(array $context, $data)\n    {{\n        {body}\n    }}\n}}"
+            );
+            assert_rule(&AddPublicProtectedMethodArrayLiteralReturnType::new(), &source, &source);
+        }
     }
 
     #[test]

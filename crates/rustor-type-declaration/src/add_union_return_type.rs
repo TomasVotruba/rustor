@@ -23,6 +23,8 @@ use php_parser::visitor::nsresolver::resolved_name;
 use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::TypeMap;
+use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::infer;
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativefunction;
@@ -113,6 +115,7 @@ impl Rule for AddUnionReturnType {
             HashMap::new()
         });
         let inferred = || Rc::clone(&inferred);
+        let flow = context.types(root, self.signatures.as_deref());
 
         let mut changed = false;
         inspect_mut(root, &mut |node| {
@@ -135,6 +138,7 @@ impl Rule for AddUnionReturnType {
                         params: method.params.as_deref().unwrap_or_default(),
                         this_methods,
                         inferred: &inferred,
+                        flow: &flow,
                     };
                     if let Some(type_name) = self.resolve(&body) {
                         changed = true;
@@ -150,6 +154,7 @@ impl Rule for AddUnionReturnType {
                         params: function.params.as_deref().unwrap_or_default(),
                         this_methods: &no_methods,
                         inferred: &inferred,
+                        flow: &flow,
                     };
                     if let Some(type_name) = self.resolve(&body) {
                         changed = true;
@@ -240,6 +245,7 @@ struct Body<'t, 'a> {
     this_methods: &'t ThisMethods,
     /// What [`infer`] proves each returned expression holds, by address.
     inferred: &'t dyn Fn() -> Rc<HashMap<usize, infer::Members>>,
+    flow: &'t TypeMap,
 }
 
 impl<'t, 'a> Body<'t, 'a> {
@@ -308,6 +314,9 @@ impl AddUnionReturnType {
             || !body.statements.last().is_some_and(methodreturn::always_returns)
         {
             return None;
+        }
+        if returns_distinct_arrays(&returns, body.flow) {
+            return Some("array".to_string());
         }
         let mut members = Vec::new();
         for return_node in returns {
@@ -513,6 +522,99 @@ impl AddUnionReturnType {
         }
         folded
     }
+}
+
+/// What PHPStan tells apart among the arrays a body returns.
+#[derive(Default)]
+struct ArrayKinds {
+    empty_literal: bool,
+    filled_literal: bool,
+    /// A call, or a value of any type an `is_array()` check narrows: an array PHPStan knows no items of.
+    open: bool,
+    /// An array PHPStan may read as any of the others.
+    unknown: bool,
+}
+
+/// Whether every return yields an array and PHPStan reads at least two different array types among them, which
+/// Rector's union of the returned types prints as `array`.
+fn returns_distinct_arrays(returns: &[&StmtReturn<'_>], flow: &TypeMap) -> bool {
+    let mut kinds = ArrayKinds::default();
+    for statement in returns {
+        let Some(expr) = &statement.expr else {
+            return false;
+        };
+        if !methodreturn::is_proven_array(expr, flow) {
+            return false;
+        }
+        array_kinds(expr, flow, &mut kinds);
+    }
+    let literal = kinds.empty_literal || kinds.filled_literal;
+    !kinds.unknown && ((kinds.empty_literal && kinds.filled_literal) || (kinds.open && literal))
+}
+
+fn array_kinds(expr: &Node<'_>, flow: &TypeMap, kinds: &mut ArrayKinds) {
+    match expr {
+        Node::ExprBrackets(node) => match &node.expr {
+            Some(inner) => array_kinds(inner, flow, kinds),
+            None => kinds.unknown = true,
+        },
+        Node::ExprTernary(node) => {
+            let (Some(if_true), Some(if_false)) = (&node.if_true, &node.if_false) else {
+                kinds.unknown = true;
+                return;
+            };
+            if is_narrowed_by_is_array(node.cond.as_ref(), if_true, flow) {
+                kinds.open = true;
+            } else {
+                array_kinds(if_true, flow, kinds);
+            }
+            array_kinds(if_false, flow, kinds);
+        }
+        Node::ExprArray(array) => match array.items.as_deref() {
+            None | Some([]) => kinds.empty_literal = true,
+            Some(items)
+                if items
+                    .iter()
+                    .enumerate()
+                    .all(|(index, item)| is_plain_item(item, index + 1 == items.len())) =>
+            {
+                kinds.filled_literal = true;
+            }
+            Some(_) => kinds.unknown = true,
+        },
+        Node::ExprFunctionCall(_) | Node::ExprMethodCall(_) | Node::ExprStaticCall(_) => kinds.open = true,
+        _ => kinds.unknown = true,
+    }
+}
+
+/// Whether the condition is `is_array($value)` of a value of any type, and the branch reads that variable.
+fn is_narrowed_by_is_array(cond: Option<&Node<'_>>, branch: &Node<'_>, flow: &TypeMap) -> bool {
+    let Some(Node::ExprFunctionCall(call)) = cond else {
+        return false;
+    };
+    let Some([Node::Argument(argument)]) = call.args.as_deref() else {
+        return false;
+    };
+    let (Some(checked @ Node::ExprVariable(variable)), Node::ExprVariable(read)) = (&argument.expr, branch) else {
+        return false;
+    };
+    funccall::single_name_part(call.function.as_ref())
+        .is_some_and(|part| text(part.value).eq_ignore_ascii_case("is_array"))
+        && identifier_name(variable.name.as_ref()).is_some()
+        && identifier_name(variable.name.as_ref()) == identifier_name(read.name.as_ref())
+        && flow.bound(checked).is_none()
+}
+
+/// Whether the array item has a value of its own and no key, or a literal one.
+fn is_plain_item(item: &Node<'_>, is_last: bool) -> bool {
+    let Node::ExprArrayItem(item) = item else {
+        return false;
+    };
+    // a trailing comma parses as a last item without a value
+    item.ampersand_tkn.is_none()
+        && item.ellipsis_tkn.is_none()
+        && (item.val.is_some() || (is_last && item.key.is_none()))
+        && matches!(item.key, None | Some(Node::ScalarString(_) | Node::ScalarLnumber(_)))
 }
 
 /// A member [`infer`] spells, a class with a leading backslash.
@@ -791,6 +893,35 @@ mod tests {
                 &source,
                 &method(typed, body),
             );
+        }
+    }
+
+    #[test]
+    fn types_arrays_phpstan_tells_apart_as_one_array() {
+        let bodies = [
+            "if (is_null($value)) {\n            return [];\n        }\n        return is_array($value) ? $value : [$value];",
+            "if ($value === '') {\n            return [];\n        }\n        $value = json_decode($value);\n        return is_array($value) ? $value : [];",
+            "if ($value) {\n            return [\n                $value,\n                1,\n            ];\n        }\n        return explode('@', $value, 2);",
+        ];
+        for body in bodies {
+            check(
+                &method("public function run($value)", body),
+                &method("public function run($value): array", body),
+            );
+        }
+    }
+
+    #[test]
+    fn leaves_arrays_phpstan_may_read_as_one_type_untouched() {
+        let bodies = [
+            "if ($value) {\n            return $items;\n        }\n        return array_merge($items, $items);",
+            "if ($value) {\n            return [];\n        }\n        $items['value'] = $value;\n        return $items;",
+            "$value = [];\n        return is_array($value) ? $value : [];",
+            "if ($value) {\n            return [...$items];\n        }\n        return array_merge($items, $items);",
+        ];
+        for body in bodies {
+            let source = method("public function run($value, array $items)", body);
+            check(&source, &source);
         }
     }
 

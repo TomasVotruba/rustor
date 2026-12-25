@@ -253,6 +253,15 @@ impl Rule for AddClosureReturnType {
                         self.allows(7, 1)
                             .then(|| classifier.resolve_nullable_returns(&returns))
                             .flatten()
+                    })
+                    .or_else(|| {
+                        // Rector declares any arrays the returns hold as `array`
+                        let is_array = |node: &&StmtReturn<'_>| {
+                            node.expr
+                                .as_ref()
+                                .is_some_and(|expr| methodreturn::is_proven_array(expr, &flow))
+                        };
+                        returns.iter().all(is_array).then(|| "array".to_string())
                     }),
             };
             let Some(mut type_name) = type_name else {
@@ -2232,6 +2241,22 @@ class Child extends Factory {}
 
     fn check(source: &str, expected: &str) {
         check_on(None, source, expected);
+    }
+
+    #[test]
+    fn types_arrays_of_any_kind_as_array() {
+        let bodies = [
+            "$items = $value->tagged();\n    return is_array($items) ? $items : iterator_to_array($items);",
+            "if (is_array($value) && isset($value['name'])) {\n        return $value;\n    }\n    return ['name' => $value];",
+        ];
+        for body in bodies {
+            check(
+                &format!("<?php\n$callback = function ($value) {{\n    {body}\n}};"),
+                &format!("<?php\n$callback = function ($value): array {{\n    {body}\n}};"),
+            );
+        }
+        let source = "<?php\n$callback = function ($value) {\n    if ($value) {\n        return $value;\n    }\n    return [];\n};";
+        check(source, source);
     }
 
     #[test]

@@ -15,7 +15,7 @@ use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 use crate::classsignature::{self, Collector, Method};
 use crate::rule::internal::docblock::{doc_comment, method_leading_token, parse};
 use crate::rule::internal::docclass::ClassHierarchy;
-use crate::rule::internal::methodreturn::{always_returns, collect_returns};
+use crate::rule::internal::methodreturn::{always_returns, collect_returns, is_written, type_text};
 use crate::rule::internal::methodvoid::takes_void;
 use crate::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use crate::rule::internal::nodewalk::inspect;
@@ -889,13 +889,48 @@ fn plain_return_type(method: &StmtClassMethod<'_>) -> Option<String> {
     }
     let mut type_name = None;
     for statement in collect_returns(body) {
-        let plain = plain_type(statement.expr.as_ref()?)?;
+        let expr = statement.expr.as_ref()?;
+        let plain = plain_type(expr).or_else(|| plain_parameter_type(method, body, expr))?;
         if type_name.is_some_and(|type_name| type_name != plain) {
             return None;
         }
         type_name = Some(plain);
     }
     type_name.map(str::to_string)
+}
+
+/// The scalar or array type of the parameter the expression reads, when the body neither writes the parameter nor
+/// hands it to a call.
+fn plain_parameter_type(method: &StmtClassMethod<'_>, body: &Node<'_>, expr: &Node<'_>) -> Option<&'static str> {
+    let Node::ExprVariable(variable) = expr else {
+        return None;
+    };
+    let name = identifier_name(variable.name.as_ref())?;
+    let parameter = method.params.iter().flatten().find_map(|parameter| match parameter {
+        Node::Parameter(parameter)
+            if matches!(&parameter.var, Some(Node::ExprVariable(own)) if identifier_name(own.name.as_ref()) == Some(name)) =>
+        {
+            Some(parameter)
+        }
+        _ => None,
+    })?;
+    if parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
+        return None;
+    }
+    let declared = type_text(parameter.r#type.as_ref()?)?.to_ascii_lowercase();
+    let plain = ["string", "array", "int", "float", "bool"]
+        .into_iter()
+        .find(|plain| *plain == declared)?;
+    let mut passed = false;
+    inspect(body, &mut |node| {
+        if let Node::Argument(argument) = node
+            && matches!(&argument.expr, Some(Node::ExprVariable(own)) if identifier_name(own.name.as_ref()) == Some(name))
+        {
+            passed = true;
+        }
+        !passed
+    });
+    (!passed && !is_written(body, name)).then_some(plain)
 }
 
 /// The type an expression plainly has: a string, an array, an int, a float, a class created with `new`, or the one
@@ -1408,6 +1443,9 @@ class Base
     public function label() {}
     public function make() {}
     public function code() {}
+    public function items(array $items) {}
+    public function sorted(array $items) {}
+    public function replaced(array $items) {}
 }
 class Child extends Base
 {
@@ -1415,6 +1453,9 @@ class Child extends Base
     public function label() { if (true) { return 'a'; } return 1; }
     public function make() { return new \Child(); }
     public function code(): int { return 1; }
+    public function items(array $items) { foreach ($items as $key => $item) { $items[$key] = 1; } return $items; }
+    public function sorted(array $items) { sort($items); return $items; }
+    public function replaced(array $items) { $items = $this->load(); return $items; }
 }"#,
         );
         let return_type = |method: &str| {
@@ -1426,6 +1467,9 @@ class Child extends Base
         assert_eq!(return_type("label"), None);
         assert_eq!(return_type("make").as_deref(), Some("Child"));
         assert_eq!(return_type("code").as_deref(), Some("int"));
+        assert_eq!(return_type("items").as_deref(), Some("array"));
+        assert_eq!(return_type("sorted"), None);
+        assert_eq!(return_type("replaced"), None);
     }
 
     #[test]
