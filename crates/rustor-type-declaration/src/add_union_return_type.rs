@@ -940,6 +940,20 @@ mod tests {
     }
 
     #[test]
+    fn puts_the_array_both_branches_hold_last() {
+        check(
+            &method(
+                "public function run($value)",
+                "return $value ? preg_split('/,/', $value) : [$value];",
+            ),
+            &method(
+                "public function run($value): false|array",
+                "return $value ? preg_split('/,/', $value) : [$value];",
+            ),
+        );
+    }
+
+    #[test]
     fn widens_true_to_bool_before_php_8_2() {
         check(
             &method(

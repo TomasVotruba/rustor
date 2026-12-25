@@ -449,6 +449,7 @@ impl TypeResolver<'_> {
     pub(crate) fn resolve(&self, expr: &Node<'_>) -> Option<Members> {
         match expr {
             Node::ExprBrackets(node) => return self.resolve(node.expr.as_ref()?),
+            Node::ExprErrorSuppress(node) => return self.resolve(node.expr.as_ref()?),
             Node::ExprArrowFunction(_) | Node::ExprClosure(_) => return Some(Members::from(["\\Closure".to_string()])),
             Node::ExprTernary(node) => {
                 let Some(if_true) = node.if_true.as_ref() else {
@@ -770,6 +771,7 @@ impl TypeResolver<'_> {
         };
         match text(part.value).to_ascii_lowercase().as_str() {
             "array_sum" => members(&["int", "float"]),
+            "get_class" => members(self.get_class_type(call)?),
             "simplexml_import_dom" => members(&["\\SimpleXMLElement", "null"]),
             "preg_replace"
                 if self
@@ -780,6 +782,26 @@ impl TypeResolver<'_> {
             }
             _ => None,
         }
+    }
+
+    /// Types `get_class()` as PHPStan does: `string` of an object, `string|false` of a value that may be anything -
+    /// an untyped parameter or a native call returning `mixed`.
+    fn get_class_type(&self, call: &ExprFunctionCall<'_>) -> Option<&'static [&'static str]> {
+        let [Node::Argument(argument)] = call.args.as_deref()? else {
+            return None;
+        };
+        if argument.name.is_some() || argument.variadic_tkn.is_some() || argument.placeholder_tkn.is_some() {
+            return None;
+        }
+        let object = argument.expr.as_ref()?;
+        if self.is_untyped_parameter(object) || nativefunction::call_return_type(object) == Some("mixed") {
+            return Some(&["string", "false"]);
+        }
+        let Node::ExprVariable(variable) = object else {
+            return None;
+        };
+        let class = self.object_parameters.get(identifier_name(variable.name.as_ref())?)?;
+        (!class.starts_with('?')).then_some(&["string"])
     }
 
     /// Types a call to a function of the project by the return type it declares, as PHP resolves its name.
@@ -1843,6 +1865,23 @@ class NodeBuilder implements NodeParentInterface
         );
         let unknown = "$items = $this->load(); $callback = fn () => $items";
         check_on(Some(Version::new(8, 3)), unknown, unknown);
+    }
+
+    #[test]
+    fn types_get_class_by_its_argument_and_a_silenced_call() {
+        let source = |types: [&str; 5]| {
+            format!(
+                "$f = [fn ($job){} => get_class($job), fn ($job){} => get_class(unserialize($job)), \
+                 fn (Item $item){} => get_class($item), fn (?Item $item){} => get_class($item), \
+                 fn ($stream, $output){} => @fwrite($stream, $output)]",
+                types[0], types[1], types[2], types[3], types[4]
+            )
+        };
+        check_on(
+            Some(Version::new(8, 2)),
+            &source([""; 5]),
+            &source([": string|false", ": string|false", ": string", "", ": int|false"]),
+        );
     }
 
     #[test]

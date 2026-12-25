@@ -2260,6 +2260,18 @@ class Child extends Factory {}
     }
 
     #[test]
+    fn types_get_class_of_an_untyped_parameter() {
+        check(
+            &closure("", "return get_class($item);"),
+            &closure(": string|false", "return get_class($item);"),
+        );
+        check(
+            &closure("", "return \\zstd_compress($item, 3);"),
+            &closure(": string|false", "return \\zstd_compress($item, 3);"),
+        );
+    }
+
+    #[test]
     fn types_a_static_call_by_the_declared_return_type() {
         check(
             &format!(

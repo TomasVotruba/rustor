@@ -160,7 +160,7 @@ impl<'t, 'a> Inferrer<'t, 'a, '_> {
                     let Node::MatchArm(arm) = arm else {
                         return None;
                     };
-                    members.extend(self.infer(arm.return_expr.as_ref()?, scope)?);
+                    members = join(members, self.infer(arm.return_expr.as_ref()?, scope)?);
                 }
                 Some(members)
             }
@@ -263,7 +263,7 @@ impl<'t, 'a> Inferrer<'t, 'a, '_> {
     /// condition, when truthy, or the else branch.
     fn ternary(&self, ternary: &ExprTernary<'_>, scope: &Scope<'t, 'a>) -> Option<Members> {
         let condition = ternary.cond.as_ref()?;
-        let mut members = match ternary.if_true.as_ref() {
+        let members = match ternary.if_true.as_ref() {
             Some(if_true) => match narrowed(condition, if_true) {
                 Some(narrowed) => narrowed,
                 None => self.infer(if_true, scope)?,
@@ -280,8 +280,7 @@ impl<'t, 'a> Inferrer<'t, 'a, '_> {
         if members.iter().all(|member| otherwise.contains(member)) {
             return Some(otherwise);
         }
-        members.extend(otherwise);
-        Some(members)
+        Some(join(members, otherwise))
     }
 
     /// An expression whose type [`nativetype`] or [`Types`] proves on its own.
@@ -384,6 +383,20 @@ enum Operand {
     Scalar,
     Array,
     Mixed,
+}
+
+/// The members of both branches in the order PHPStan keeps: an array both hold comes last, unless they hold the same.
+fn join(mut members: Members, other: Members) -> Members {
+    let is_array = |member: &String| member == "array";
+    let differ =
+        members.iter().any(|member| !other.contains(member)) || other.iter().any(|member| !members.contains(member));
+    let both = differ && members.iter().any(is_array) && other.iter().any(is_array);
+    members.extend(other);
+    if both {
+        members.retain(|member| !is_array(member));
+        members.push("array".to_string());
+    }
+    members
 }
 
 /// The members as one declared type: `?T` for one type and null, a union with null last otherwise.

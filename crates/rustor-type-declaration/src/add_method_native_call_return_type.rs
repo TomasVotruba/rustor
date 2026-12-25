@@ -418,6 +418,18 @@ mod tests {
     }
 
     #[test]
+    fn types_a_union_an_extension_function_or_preg_split_declares() {
+        for (body, return_type) in [
+            ("return apcu_inc($field, 2);", ": false|int"),
+            ("return apcu_dec($field);", ": false|int"),
+            ("return zstd_compress($field);", ": string|false"),
+            ("return preg_split('/,/', $field);", ": array|false"),
+        ] {
+            check(&method("public ", "", body), &method("public ", return_type, body));
+        }
+    }
+
+    #[test]
     fn skips_getenv_of_a_name_that_may_be_null() {
         let source = "<?php
 final class Env
