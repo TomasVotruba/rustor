@@ -8,12 +8,13 @@ use std::collections::HashMap;
 use php_parser::ast::{ExprFunctionCall, Node, StmtClassMethod};
 
 use super::classscope;
+use super::flow::Kind;
 use super::flow::{Atom, Type, TypeMap};
 use super::funccall::single_name_part;
 use super::methodreturn::{collect_returns, is_written, type_text};
-use super::nativetype::{ByValue, Kind, Options, Resolver};
 use super::nodeutil::{identifier_name, text};
 use super::nodewalk::inspect;
+use super::types::Types;
 use super::variablescope::has_hidden_access;
 use super::{docblock, nativefunction};
 use crate::classsignature::Collector;
@@ -30,7 +31,7 @@ pub fn returned_replacement_types<'a>(
     types: Option<&TypeMap>,
 ) -> HashMap<usize, &'static str> {
     let mut found = HashMap::new();
-    let resolver = Resolver::cached_with(root, context, ByValue::None, Options::STRICT_RETURNS);
+    let resolver = context.file_object_types(root);
     scope::walk(root, &mut |node, scope| {
         let Node::StmtClassMethod(method) = node else {
             return;
@@ -90,7 +91,7 @@ struct Subjects<'s, 't, 'a> {
     body: &'t Node<'a>,
     /// The top-level statements of the body.
     statements: &'t [Node<'a>],
-    resolver: &'s Resolver<'t, 'a>,
+    resolver: &'s Types<'t>,
     signatures: Option<&'s Collector>,
     types: Option<&'s TypeMap>,
     scope: &'s Scope<'t, 'a>,

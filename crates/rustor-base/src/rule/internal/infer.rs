@@ -1,6 +1,6 @@
 //! Infers the native type an expression may hold, as PHPStan does without docblocks: the union of what each
 //! branch of a ternary, `match` or `??` holds, narrowed by the `is_*()`, `instanceof` and null checks of a
-//! ternary, over the scalar kinds of [`nativetype`] and the classes of [`Types`]. Method and static calls
+//! ternary, over the scalar kinds and the classes of [`Types`]. Method and static calls
 //! take the return type the project's signatures declare. The types of the [`super::flow`] pass answer first, but
 //! for a ternary, `match` or `??`, whose branches this joins; this answers what flow leaves open.
 //!
@@ -13,9 +13,9 @@ use std::collections::HashMap;
 
 use php_parser::ast::{ExprTernary, Node};
 
+use super::flow::Kind;
 use super::flow::{Type, TypeMap};
 use super::nativefunction;
-use super::nativetype::{self, ByValue, Kind};
 use super::nodeutil::{identifier_name, text};
 use crate::classsignature::Collector;
 use crate::rector::FileContext;
@@ -52,8 +52,6 @@ fn infer_returned<'a>(
     signatures: Option<&Collector>,
     documented_receivers: bool,
 ) -> HashMap<usize, Members> {
-    let natives = nativetype::Resolver::cached_with(root, context, ByValue::None, nativetype::Options::STRICT_RETURNS)
-        .with_cached_narrowing(root, context);
     let objects = match class_registry {
         Some(registry) => context.object_types(root, Some(registry)),
         None => context.object_types(root, signatures),
@@ -61,7 +59,6 @@ fn infer_returned<'a>(
     let types = context.types(root, signatures);
     let replacements = super::replacecall::returned_replacement_types(root, context, signatures, Some(&types));
     let inferrer = Inferrer {
-        natives,
         objects,
         signatures,
         types: &types,
@@ -107,8 +104,7 @@ fn infer_returned<'a>(
     members
 }
 
-struct Inferrer<'t, 'a, 'r> {
-    natives: nativetype::Resolver<'t, 'a>,
+struct Inferrer<'r> {
     objects: Types<'r>,
     signatures: Option<&'r Collector>,
     types: &'r TypeMap,
@@ -116,7 +112,7 @@ struct Inferrer<'t, 'a, 'r> {
     documented_receivers: bool,
 }
 
-impl<'t, 'a> Inferrer<'t, 'a, '_> {
+impl<'t, 'a> Inferrer<'_> {
     /// Drops each class a wider class in the union already covers, `static` read as the enclosing class.
     fn normalize(&self, members: Members, scope: &Scope<'t, 'a>) -> Members {
         let class_name = |member: &str| -> Option<String> {
@@ -286,9 +282,9 @@ impl<'t, 'a> Inferrer<'t, 'a, '_> {
         Some(join(members, otherwise))
     }
 
-    /// An expression whose type [`nativetype`] or [`Types`] proves on its own.
+    /// An expression whose type [`Types`] proves on its own.
     fn leaf(&self, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<Members> {
-        let kind = self.natives.kind(expr);
+        let kind = self.types.get(expr).map_or(Kind::Unknown, Type::kind);
         let scalar = match kind {
             Kind::Bool => "bool",
             Kind::Int => "int",

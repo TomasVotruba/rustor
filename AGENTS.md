@@ -44,12 +44,14 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
 
 - Resolved names are stored on the nodes, no resolved-names map is passed around.
 - Tokens are immutable: edits swap in new tokens allocated in the `Arena` from `FileContext`.
-- Helpers that read the tree (`nativetype::Resolver`, `MockUsage`) borrow it: collect the
+- Helpers that read the tree (`Types`, `MockUsage`) borrow it: collect the
   decisions first, then mutate in a second pass, identifying nodes by address.
-- `nativetype::Resolver::cached(root, context)` (and `LazyResolver::cached`) shares the facts it proves with the other
-  rules until one changes the tree, like `context.types`: ask it with the file root, before the rule's own changes.
-- For the type of an expression, read `context.types(root, signatures)` first: the flow pass (`flow.rs`) walks the file
-  once for all rules, until one changes the tree. It leaves out what it cannot prove.
+- For the type of an expression, ask `context.file_object_types(root)` or `context.types(root, signatures)`: the flow
+  pass (`flow.rs`) walks the file once for all rules, until one changes the tree. It leaves out what it cannot prove.
+  `kind(expr)` gives the one native type, `get(expr)` the exact type, `bound(expr)` the widest one where no exact one
+  is proven. Ask with the file root, before the rule's own changes.
+- `nativetype::Resolver` is left for `value(expr)`, the expression a local was assigned, and for the rules that type
+  code before PHP 8.0. A new rule does not ask it for a kind.
 - `php_parser`'s class registry borrows its parsed file, so rules build one from the current file only.
 - Rules needing project-wide data take it through a constructor, e.g. `with_collector(Arc<classsignature::Collector>)`
   or `with_registry(Arc<classresolver::Registry>)` for the class hierarchy (reco's `NewWithRegistry`).

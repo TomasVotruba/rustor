@@ -35,11 +35,11 @@ use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::doctrine::{self, last_name_part};
+use rustor_base::rule::internal::flow::Kind;
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::jmspropertytype::null_default;
 use rustor_base::rule::internal::methodreturn::{file_registry, is_written, merge_types, type_text};
 use rustor_base::rule::internal::nativefunction;
-use rustor_base::rule::internal::nativetype;
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, name_text, node_id, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::propertyinit;
@@ -749,7 +749,7 @@ fn collect_property_usage(
         parameter_writes,
         constant_types,
         method_types: own_method_types(class),
-        locals: nativetype::Resolver::new(class_node),
+        locals: Types::new(FileTypes::alone(class_node), None),
         this_writes: this_writes(class),
         class_fqn: attributes_resolved_name(&class.attributes)
             .unwrap_or_default()
@@ -765,12 +765,12 @@ fn collect_property_usage(
     usage
 }
 
-struct UsageCollector<'w, 't, 'a> {
+struct UsageCollector<'w, 't> {
     parameter_writes: &'w HashMap<usize, String>,
     constant_types: &'w HashMap<String, &'static str>,
     /// The declared return type of each method of the class, by lowercased name
     method_types: HashMap<String, String>,
-    locals: nativetype::Resolver<'t, 'a>,
+    locals: Types<'t>,
     this_writes: HashSet<usize>,
     class_fqn: &'w str,
     mocking: bool,
@@ -826,7 +826,7 @@ fn own_object_fetches(class_node: &Node<'_>) -> HashSet<usize> {
     own
 }
 
-impl UsageCollector<'_, '_, '_> {
+impl UsageCollector<'_, '_> {
     fn visit(&self, node: &Node<'_>, usage: &mut PropertyUsage) {
         match node {
             Node::ExprAssign(assign) => self.assign(node, assign.var.as_ref(), assign.expr.as_ref(), usage),
@@ -883,9 +883,8 @@ impl UsageCollector<'_, '_, '_> {
             disqualify(target, usage);
             return;
         };
-        let keeps_int = int_operand.is_some_and(|operand| {
-            classify_literal(operand) == Some("int") || self.locals.kind(operand) == nativetype::Kind::Int
-        });
+        let keeps_int = int_operand
+            .is_some_and(|operand| classify_literal(operand) == Some("int") || self.locals.kind(operand) == Kind::Int);
         if !keeps_int {
             usage.float_compound.insert(name.to_string());
         }
@@ -983,12 +982,12 @@ impl UsageCollector<'_, '_, '_> {
     /// The native scalar or array type a local variable provably holds.
     fn local_type(&self, value: &Node<'_>) -> Option<String> {
         let type_name = match self.locals.kind(value) {
-            nativetype::Kind::Bool => "bool",
-            nativetype::Kind::Int => "int",
-            nativetype::Kind::Float => "float",
-            nativetype::Kind::String => "string",
-            nativetype::Kind::Array => "array",
-            nativetype::Kind::Object | nativetype::Kind::Unknown => return None,
+            Kind::Bool => "bool",
+            Kind::Int => "int",
+            Kind::Float => "float",
+            Kind::String => "string",
+            Kind::Array => "array",
+            Kind::Object | Kind::Unknown => return None,
         };
         Some(type_name.to_string())
     }
@@ -3913,10 +3912,10 @@ final class ServiceTest extends TestCase
     }
 
     #[test]
-    fn keeps_a_parameter_handed_to_another_call() {
+    fn types_a_parameter_handed_to_a_call_by_value() {
         check_guarded(
             "if (! is_string($loader)) {\n            return;\n        }\n        trim($loader);",
-            "private $loader;",
+            "private ?string $loader = null;",
         );
     }
 

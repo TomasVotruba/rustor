@@ -56,17 +56,31 @@ impl<'a> Flow<'a, '_> {
     }
 
     fn and(&mut self, left: Option<&Node<'a>>, right: Option<&Node<'a>>) -> Split<'a> {
+        let before = self.env.clone();
         let (holds, left_fails) = self.optional_condition(left);
+        self.bound_dead_operand(before, holds.is_none(), right);
         self.env = holds;
         let (holds, right_fails) = self.optional_condition(right);
         (holds, join(left_fails, right_fails))
     }
 
     fn or(&mut self, left: Option<&Node<'a>>, right: Option<&Node<'a>>) -> Split<'a> {
+        let before = self.env.clone();
         let (left_holds, fails) = self.optional_condition(left);
+        self.bound_dead_operand(before, fails.is_none(), right);
         self.env = fails;
         let (right_holds, fails) = self.optional_condition(right);
         (join(left_holds, right_holds), fails)
+    }
+
+    /// Walks the right operand the left one leaves no path to, for its bounds.
+    fn bound_dead_operand(&mut self, before: Option<Env<'a>>, is_dead: bool, right: Option<&Node<'a>>) {
+        if is_dead && before.is_some() {
+            self.last = before;
+            self.unreachable(|flow| {
+                flow.optional(right);
+            });
+        }
     }
 
     fn narrow(&mut self, condition: &Node<'a>, env: Option<Env<'a>>) -> Split<'a> {

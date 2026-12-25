@@ -8,10 +8,11 @@ use std::collections::{HashMap, HashSet};
 use php_parser::ast::{Node, StmtClass};
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::Kind;
 use rustor_base::rule::internal::funccall::{self, adopt_leading_trivia, single_name_part};
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
 use rustor_base::rule::internal::nodeutil::{node_id, text};
 use rustor_base::rule::internal::nodewalk::{inspect, replace};
+use rustor_base::rule::internal::types::Types;
 
 /// Removes filter_var() calls that cannot change their value.
 #[derive(Default)]
@@ -35,7 +36,7 @@ impl Rule for RemoveFilterVarOnExactType {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut unwrapped = HashSet::new();
         {
-            let resolver = LazyResolver::cached(root, context);
+            let resolver = context.file_object_types(root);
             let constant_kinds = self_constant_kinds(root, &resolver);
             inspect(root, &mut |node| {
                 if is_unwrappable(node, &resolver, &constant_kinds) {
@@ -73,7 +74,7 @@ fn filter_kind(name: &str) -> Option<Kind> {
     }
 }
 
-fn is_unwrappable(node: &Node<'_>, resolver: &Resolver<'_, '_>, constant_kinds: &HashMap<usize, Kind>) -> bool {
+fn is_unwrappable(node: &Node<'_>, resolver: &Types<'_>, constant_kinds: &HashMap<usize, Kind>) -> bool {
     let Some(call) = funccall::named(node, "filter_var", 2) else {
         return false;
     };
@@ -102,7 +103,7 @@ fn is_unwrappable(node: &Node<'_>, resolver: &Resolver<'_, '_>, constant_kinds: 
 
 /// Types each `self::NAME` fetch of a constant the enclosing class declares
 /// with a value of a known kind.
-fn self_constant_kinds(root: &Node<'_>, resolver: &Resolver<'_, '_>) -> HashMap<usize, Kind> {
+fn self_constant_kinds(root: &Node<'_>, resolver: &Types<'_>) -> HashMap<usize, Kind> {
     let mut kinds = HashMap::new();
     inspect(root, &mut |node| {
         let Node::StmtClass(class) = node else {
@@ -132,7 +133,7 @@ fn self_constant_kinds(root: &Node<'_>, resolver: &Resolver<'_, '_>) -> HashMap<
     kinds
 }
 
-fn declared_constant_kinds(class: &StmtClass<'_>, resolver: &Resolver<'_, '_>) -> HashMap<String, Kind> {
+fn declared_constant_kinds(class: &StmtClass<'_>, resolver: &Types<'_>) -> HashMap<String, Kind> {
     let mut declared = HashMap::new();
     for statement in class.stmts.iter().flatten() {
         let Node::StmtClassConstList(constant_list) = statement else {

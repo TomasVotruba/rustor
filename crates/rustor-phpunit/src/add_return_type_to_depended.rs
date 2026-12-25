@@ -20,15 +20,17 @@ use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::may_be_overridden;
 use rustor_base::rule::internal::docblock::{doc_comment, method_leading_token, parse_tag_line};
+use rustor_base::rule::internal::flow::Kind;
 use rustor_base::rule::internal::localvalue::assigned_values;
 use rustor_base::rule::internal::methodreturn::{
     add_type, always_returns, collect_returns, contains_yield, expression_type, parameter_class,
 };
 use rustor_base::rule::internal::nativefunction;
-use rustor_base::rule::internal::nativetype::{self, Kind};
+use rustor_base::rule::internal::nativetype;
 use rustor_base::rule::internal::nodeutil::{has_attribute, has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::phpunit::TestClasses;
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 const TEST_ATTRIBUTE: &str = "PHPUnit\\Framework\\Attributes\\Test";
@@ -107,6 +109,7 @@ fn return_types<'a>(
     let mut registry = Registry::new();
     registry.collect_with_resolved_names(root);
     let mut resolver = None;
+    let kinds = context.file_object_types(root);
     let mut types = HashMap::new();
     inspect(root, &mut |node| {
         let Node::StmtClass(class) = node else {
@@ -140,6 +143,7 @@ fn return_types<'a>(
                 method,
                 body,
                 resolver,
+                kinds: &kinds,
                 signatures,
             };
             let Some(type_name) = returned.type_of(expr, true) else {
@@ -161,6 +165,7 @@ struct Returned<'r, 't, 'a> {
     method: &'r StmtClassMethod<'a>,
     body: &'r Node<'a>,
     resolver: &'r nativetype::Resolver<'t, 'a>,
+    kinds: &'r Types<'t>,
     signatures: Option<&'r Collector>,
 }
 
@@ -189,7 +194,7 @@ impl Returned<'_, '_, '_> {
                 if let Some(value) = self.resolver.value(expr) {
                     return self.type_of(value, false);
                 }
-                match self.resolver.kind(expr) {
+                match self.kinds.kind(expr) {
                     Kind::Int => Some("int".to_string()),
                     Kind::Float => Some("float".to_string()),
                     Kind::String => Some("string".to_string()),

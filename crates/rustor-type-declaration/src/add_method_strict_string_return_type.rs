@@ -18,12 +18,12 @@ use php_parser::version::Version;
 use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::flow::{Atom, TypeMap};
+use rustor_base::rule::internal::flow::{Atom, Kind as NativeKind, TypeMap};
 use rustor_base::rule::internal::methodreturn::{
     contains_yield, file_registry, is_written, method_parameter_types, type_overridable_methods,
 };
 use rustor_base::rule::internal::nativefunction;
-use rustor_base::rule::internal::nativetype::{self, Resolver};
+use rustor_base::rule::internal::nativetype::Resolver;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect;
 use rustor_base::rule::internal::replacecall::returned_replacement_types;
@@ -134,12 +134,7 @@ impl Rule for AddMethodStrictStringReturnType {
 /// returned concatenations of a value that may be an array, which PHPStan
 /// does not type as string.
 fn native_strings<'a>(root: &Node<'a>, context: &FileContext<'a>, types: &TypeMap) -> (HashSet<usize>, HashSet<usize>) {
-    let resolver = Resolver::cached_with(
-        root,
-        context,
-        nativetype::ByValue::None,
-        nativetype::Options::STRICT_RETURNS,
-    );
+    let resolver = Resolver::cached(root, context);
     let mut strings = HashSet::new();
     let mut array_concats = HashSet::new();
     inspect(root, &mut |node| {
@@ -151,7 +146,7 @@ fn native_strings<'a>(root: &Node<'a>, context: &FileContext<'a>, types: &TypeMa
                 array_concats.insert(std::ptr::from_ref(expr).addr());
             } else if is_flow_string
                 || (!matches!(expr, Node::ExprVariable(_))
-                    && (resolver.kind(expr) == nativetype::Kind::String
+                    && (types.kind(expr) == NativeKind::String
                         || nativefunction::call_return_type(expr) == Some("string")))
             {
                 strings.insert(std::ptr::from_ref(expr).addr());
@@ -173,7 +168,7 @@ fn concats_array(expr: &Node<'_>, resolver: &Resolver<'_, '_>, types: &TypeMap) 
             .as_ref()
             .is_some_and(|inner| concats_array(inner, resolver, types)),
         Node::ExprBinaryConcat(node) => [&node.left, &node.right].into_iter().flatten().any(|operand| {
-            may_be_array(operand, resolver, 0)
+            may_be_array(operand, resolver, types, 0)
                 || types
                     .get(operand)
                     .is_some_and(|known| known.atoms().iter().any(Atom::is_array))
@@ -182,7 +177,7 @@ fn concats_array(expr: &Node<'_>, resolver: &Resolver<'_, '_>, types: &TypeMap) 
     }
 }
 
-fn may_be_array(expr: &Node<'_>, resolver: &Resolver<'_, '_>, depth: usize) -> bool {
+fn may_be_array(expr: &Node<'_>, resolver: &Resolver<'_, '_>, types: &TypeMap, depth: usize) -> bool {
     if depth > 8 {
         return false;
     }
@@ -190,15 +185,15 @@ fn may_be_array(expr: &Node<'_>, resolver: &Resolver<'_, '_>, depth: usize) -> b
         Node::ExprBrackets(node) => node
             .expr
             .as_ref()
-            .is_some_and(|inner| may_be_array(inner, resolver, depth + 1)),
+            .is_some_and(|inner| may_be_array(inner, resolver, types, depth + 1)),
         Node::ExprBinaryConcat(_) => false,
         Node::ExprArray(_) | Node::ExprCastArray(_) => true,
         Node::ExprFunctionCall(_) => nativefunction::returns_string_or_array(expr),
         Node::ExprVariable(_) => {
-            resolver.kind(expr) == nativetype::Kind::Array
+            types.kind(expr) == NativeKind::Array
                 || resolver
                     .last_value(expr)
-                    .is_some_and(|value| may_be_array(value, resolver, depth + 1))
+                    .is_some_and(|value| may_be_array(value, resolver, types, depth + 1))
         }
         _ => false,
     }

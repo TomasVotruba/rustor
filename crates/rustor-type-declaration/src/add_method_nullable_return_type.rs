@@ -24,12 +24,11 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr;
 use rustor_base::rule::internal::classscope::has_final_modifier;
 use rustor_base::rule::internal::docclass::ClassHierarchy;
-use rustor_base::rule::internal::flow::{Atom, TypeMap};
+use rustor_base::rule::internal::flow::{Atom, Kind, TypeMap};
 use rustor_base::rule::internal::funccall::is_constant;
 use rustor_base::rule::internal::infer;
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativefunction;
-use rustor_base::rule::internal::nativetype::{self, Kind};
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_return_type_forbidden};
 use rustor_base::rule::internal::nodewalk::inspect;
 use rustor_base::rule::internal::replacecall::returned_replacement_types;
@@ -86,12 +85,6 @@ impl Rule for AddMethodNullableReturnType {
         let mut types = HashMap::new();
         {
             let is_typable = methodreturn::overridable_gate(root, class_registry);
-            let options = nativetype::Options {
-                native_functions: true,
-                typed_properties: true,
-                ..nativetype::Options::default()
-            };
-            let resolver = nativetype::Resolver::cached_with(root, context, nativetype::ByValue::None, options);
             let signatures = class_registry.signatures();
             let flow = context.types(root, signatures);
             let var_tagged = var_tagged_variables(root);
@@ -124,7 +117,7 @@ impl Rule for AddMethodNullableReturnType {
                 if returns.is_empty() || !methodreturn::always_returns(body) {
                     return true;
                 }
-                let type_name = resolve_nullable(&returns, false_type_allowed, &resolver, &|expr| {
+                let type_name = resolve_nullable(&returns, false_type_allowed, &flow, &|expr| {
                     replacements
                         .get(&std::ptr::from_ref(expr).addr())
                         .copied()
@@ -181,7 +174,7 @@ fn nullable_array(returns: &[&StmtReturn<'_>], flow: &TypeMap) -> Option<String>
 fn resolve_nullable(
     returns: &[&StmtReturn<'_>],
     false_type_allowed: bool,
-    resolver: &nativetype::Resolver<'_, '_>,
+    natives: &TypeMap,
     otherwise: &dyn Fn(&Node<'_>) -> Option<&'static str>,
 ) -> Option<String> {
     let mut has_null = false;
@@ -217,7 +210,7 @@ fn resolve_nullable(
             continue;
         }
         let return_type = classify(expr)
-            .or_else(|| kind_name(resolver.kind(expr)))
+            .or_else(|| kind_name(natives.kind(expr)))
             .or_else(|| otherwise(expr))?;
         has_null |= is_null_short_ternary(expr);
         if type_name.is_some_and(|type_name| type_name != return_type) {

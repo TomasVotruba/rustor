@@ -11,10 +11,12 @@ use php_parser::token::Token;
 use php_parser::visitor::walk::for_each_child;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver, is_int_literal};
+use rustor_base::rule::internal::flow::Kind;
+use rustor_base::rule::internal::nodeutil::is_int_literal;
 use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{comment_text, leading_token, replace, set_leading_trivia, token_comments};
 use rustor_base::rule::internal::tokens::{self, whitespace_only};
+use rustor_base::rule::internal::types::Types;
 
 /// Removes additions of zero and multiplications by one.
 #[derive(Default)]
@@ -38,7 +40,7 @@ impl Rule for RemoveDeadZeroAndOneOperation {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut plans = HashMap::new();
         {
-            let resolver = LazyResolver::cached(root, context);
+            let resolver = context.file_object_types(root);
             plan_children(&resolver, root, &mut plans);
         }
         if plans.is_empty() {
@@ -72,11 +74,11 @@ enum Step {
 
 /// Records the reductions of every node under parent, offered in the order
 /// the replacing walk offers them.
-fn plan_children(resolver: &Resolver<'_, '_>, parent: &Node<'_>, plans: &mut HashMap<usize, Vec<Step>>) {
+fn plan_children(resolver: &Types<'_>, parent: &Node<'_>, plans: &mut HashMap<usize, Vec<Step>>) {
     for_each_child(parent, &mut |child| plan_node(resolver, child, plans));
 }
 
-fn plan_node(resolver: &Resolver<'_, '_>, node: &Node<'_>, plans: &mut HashMap<usize, Vec<Step>>) {
+fn plan_node(resolver: &Types<'_>, node: &Node<'_>, plans: &mut HashMap<usize, Vec<Step>>) {
     let mut steps = Vec::new();
     let mut result = node;
     // the kept operand may carry a dead operation of its own, `0 + 5 + 0`
@@ -102,7 +104,7 @@ fn plan_node(resolver: &Resolver<'_, '_>, node: &Node<'_>, plans: &mut HashMap<u
 }
 
 /// What a dead operation stands for, and the node it keeps.
-fn reduce<'t, 'a>(resolver: &Resolver<'_, '_>, node: &'t Node<'a>) -> Option<(Step, &'t Node<'a>)> {
+fn reduce<'t, 'a>(resolver: &Types<'_>, node: &'t Node<'a>) -> Option<(Step, &'t Node<'a>)> {
     if !token_comments(operator_token(node)).is_empty() {
         return None;
     }
@@ -120,7 +122,7 @@ fn reduce<'t, 'a>(resolver: &Resolver<'_, '_>, node: &'t Node<'a>) -> Option<(St
 }
 
 fn plus_or_minus<'t, 'a>(
-    resolver: &Resolver<'_, '_>,
+    resolver: &Types<'_>,
     left: &'t Node<'a>,
     right: &'t Node<'a>,
     is_minus: bool,
@@ -148,7 +150,7 @@ fn plus_or_minus<'t, 'a>(
 }
 
 fn mul_or_div<'t, 'a>(
-    resolver: &Resolver<'_, '_>,
+    resolver: &Types<'_>,
     left: &'t Node<'a>,
     right: &'t Node<'a>,
     is_div: bool,
@@ -171,7 +173,7 @@ fn mul_or_div<'t, 'a>(
 /// Reduces `$x op= literal` to `$x` when the variable is a number, and of the
 /// required kind when one is given.
 fn assign_op<'t, 'a>(
-    resolver: &Resolver<'_, '_>,
+    resolver: &Types<'_>,
     variable: &'t Node<'a>,
     operand: &'t Node<'a>,
     literal: &str,

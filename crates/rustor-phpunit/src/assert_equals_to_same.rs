@@ -388,7 +388,7 @@ impl<'t, 'a> Checker<'t, 'a, '_> {
 
     fn kind(&self, expr: &'t Node<'a>, scope: &Scope<'t, 'a>) -> Kind {
         let Node::ExprClassConstFetch(fetch) = expr else {
-            let kind = self.resolver.kind(expr);
+            let kind = self.flow.kind(expr);
             return match &self.calls {
                 Some(calls) if kind == Kind::Unknown => calls.kind(expr, scope),
                 _ => kind,
@@ -398,7 +398,7 @@ impl<'t, 'a> Checker<'t, 'a, '_> {
             Some(Constant::Local(value))
                 if !matches!(value, Node::StmtEnumCase(_)) && !self.is_constant_bool_or_null(value) =>
             {
-                self.resolver.kind(value)
+                self.flow.kind(value)
             }
             Some(Constant::Project(ProjectConstant::Literal(kind))) => kind,
             _ => Kind::Unknown,
@@ -443,10 +443,8 @@ impl<'t, 'a> Checker<'t, 'a, '_> {
                 }
                 (Node::ExprArray(_), _) | (_, Node::ExprArray(_)) => return false,
                 _ => {
-                    let kind = self.resolver.kind(expected_value);
-                    if !matches!(kind, Kind::Int | Kind::Float | Kind::String)
-                        || self.resolver.kind(actual_value) != kind
-                    {
+                    let kind = self.flow.kind(expected_value);
+                    if !matches!(kind, Kind::Int | Kind::Float | Kind::String) || self.flow.kind(actual_value) != kind {
                         return false;
                     }
                 }

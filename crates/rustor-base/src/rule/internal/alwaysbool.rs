@@ -1,5 +1,5 @@
 //! Decides whether a condition always holds or never holds, from its syntax
-//! and the native types nativetype proves: a true/false literal, `===`/`!==`
+//! and the native types the flow pass proves: a true/false literal, `===`/`!==`
 //! between two such literals, null or two int literals, a type check such as
 //! is_int() on a variable of proven kind, an expression proven to hold an
 //! object, and `!` over any of these. It judges the value only; whether the
@@ -7,9 +7,10 @@
 
 use php_parser::ast::{ExprFunctionCall, Node};
 
+use super::flow::Kind;
 use super::funccall::{is_constant, single_name_part};
-use super::nativetype::{Kind, Resolver};
 use super::nodeutil::text;
+use super::types::Types;
 
 /// What a condition is known to evaluate to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,7 +35,7 @@ impl Value {
 }
 
 /// What a condition always evaluates to, or Unknown.
-pub fn evaluate(resolver: &Resolver<'_, '_>, condition: &Node<'_>) -> Value {
+pub fn evaluate(resolver: &Types<'_>, condition: &Node<'_>) -> Value {
     match condition {
         Node::ExprBrackets(node) => {
             return node
@@ -71,7 +72,7 @@ pub fn evaluate(resolver: &Resolver<'_, '_>, condition: &Node<'_>) -> Value {
 }
 
 /// Compares two literals, or null with a variable of proven kind, which is never null.
-fn compared<'a>(resolver: &Resolver<'_, '_>, left: Option<&Node<'a>>, right: Option<&Node<'a>>) -> Value {
+fn compared<'a>(resolver: &Types<'_>, left: Option<&Node<'a>>, right: Option<&Node<'a>>) -> Value {
     let value = identical(left, right);
     if value != Value::Unknown {
         return value;
@@ -119,7 +120,7 @@ fn literal(expr: &Node<'_>) -> Option<String> {
 }
 
 /// Answers an is_*() call on a variable of proven kind.
-fn type_check(resolver: &Resolver<'_, '_>, call: &ExprFunctionCall<'_>) -> Value {
+fn type_check(resolver: &Types<'_>, call: &ExprFunctionCall<'_>) -> Value {
     let Some(part) = single_name_part(call.function.as_ref()) else {
         return Value::Unknown;
     };
@@ -159,7 +160,7 @@ mod tests {
     use php_parser::ast::Node;
 
     use super::{Value, evaluate};
-    use crate::rule::internal::nativetype::LazyResolver;
+    use crate::rule::internal::types::{FileTypes, Types};
     use crate::testing::with_root;
 
     #[test]
@@ -187,7 +188,7 @@ mod tests {
             ("is_scalar($object)", Value::False),
             ("is_object($maybe)", Value::Unknown),
             ("is_object($items)", Value::Unknown),
-            ("is_object($legacy)", Value::Unknown),
+            ("is_object($legacy)", Value::True),
             ("$number === null", Value::False),
             ("null !== $name", Value::True),
             ("$object !== null", Value::True),
@@ -200,7 +201,7 @@ mod tests {
                 "<?php\nfunction run(int $number, string $name, $untyped, \\stdClass $object, ?Foo $maybe, iterable $items, integer $legacy, int $defaulted = null)\n{{\n    if ({condition}) {{\n    }}\n}}"
             );
             let actual = with_root(&source, |_, root| {
-                let resolver = LazyResolver::new(root);
+                let resolver = Types::new(FileTypes::alone(root), None);
                 let Node::Root(file) = &*root else {
                     panic!("root node");
                 };

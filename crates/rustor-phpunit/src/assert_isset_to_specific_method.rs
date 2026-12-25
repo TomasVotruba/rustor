@@ -11,7 +11,7 @@ use php_parser::ast::{ExprArrayDimFetch, Node};
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
+use rustor_base::rule::internal::flow::Kind;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect;
 use rustor_base::rule::internal::phpunit::{TestClasses, movable};
@@ -52,7 +52,7 @@ impl Rule for AssertIssetToSpecificMethod {
             return false;
         }
         let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
-        let typed = typed_dim_fetches(root, &test_classes);
+        let typed = typed_dim_fetches(root, context);
         let mut changed = false;
         test_classes.inspect_assert_calls(context.arena, root, &mut |call| {
             if !call.is_name(&["assertTrue", "assertFalse"]) {
@@ -121,9 +121,8 @@ fn has_isset(root: &Node<'_>) -> bool {
 }
 
 /// The array dim fetches whose array is known to be neither an array nor unknown.
-fn typed_dim_fetches(root: &Node<'_>, test_classes: &TestClasses) -> HashSet<usize> {
-    let by_value_calls = test_classes.by_value_assert_calls(root);
-    let resolver = Resolver::with_by_value_calls(root, &|node| by_value_calls.contains(node));
+fn typed_dim_fetches<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usize> {
+    let resolver = context.file_object_types(root);
     let mut typed = HashSet::new();
     inspect(root, &mut |node| {
         if let Node::ExprArrayDimFetch(dim_fetch) = node

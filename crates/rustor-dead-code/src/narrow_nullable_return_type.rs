@@ -14,14 +14,15 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::byrefvariable::ByRefVariables;
 use rustor_base::rule::internal::docblock::{self, method_leading_token, method_leading_token_mut};
 use rustor_base::rule::internal::docclass::{self, Imports};
+use rustor_base::rule::internal::flow::Kind;
 use rustor_base::rule::internal::funccall::is_constant;
 use rustor_base::rule::internal::methodreturn::{expression_type, type_text};
 use rustor_base::rule::internal::narrowreturn::{Body, functions, methods_with_return_docblock};
 use rustor_base::rule::internal::nativeclass;
-use rustor_base::rule::internal::nativetype::{self, Kind};
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, node_id};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::tokens::{self, Trivia};
+use rustor_base::rule::internal::types::Types;
 
 /// Narrows nullable and union return types.
 #[derive(Default)]
@@ -60,7 +61,7 @@ impl Rule for NarrowNullableReturnType {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
-            let resolver = nativetype::LazyResolver::cached(root, context);
+            let resolver = context.file_object_types(root);
             let narrower = Narrower {
                 resolver: &resolver,
                 by_ref_variables: ByRefVariables::collect(root),
@@ -112,12 +113,12 @@ impl Rule for NarrowNullableReturnType {
     }
 }
 
-struct Narrower<'r, 't, 'a> {
-    resolver: &'r nativetype::Resolver<'t, 'a>,
+struct Narrower<'r, 't> {
+    resolver: &'r Types<'t>,
     by_ref_variables: ByRefVariables,
 }
 
-impl Narrower<'_, '_, '_> {
+impl Narrower<'_, '_> {
     /// Narrows a return type once every return is accounted for. A body that
     /// can fall off the end counts as returning null, as Rector counts it, so
     /// null is kept there.

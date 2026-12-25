@@ -13,7 +13,7 @@ use php_parser::ast::{
 use php_parser::token::{Token, TokenId};
 
 use super::boolexpr;
-use super::nativetype::{Kind, LazyResolver};
+use super::flow::Kind;
 use super::nodeutil::node_id;
 use super::nodewalk;
 use super::precedence;
@@ -275,7 +275,7 @@ fn invert_int_ordering<'a>(arena: &'a Arena, node: Node<'a>) -> Node<'a> {
 
 /// The ordering comparisons of the tree whose operands are both proven int, by address.
 fn int_orderings<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usize> {
-    let resolver = LazyResolver::cached(root, context);
+    let resolver = context.file_object_types(root);
     let both_int = |left: &Option<Node<'_>>, right: &Option<Node<'_>>| {
         left.as_ref().is_some_and(|left| resolver.kind(left) == Kind::Int)
             && right.as_ref().is_some_and(|right| resolver.kind(right) == Kind::Int)

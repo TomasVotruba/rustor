@@ -14,9 +14,8 @@ use php_parser::version::Version;
 use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::flow::{Atom, TypeMap};
+use rustor_base::rule::internal::flow::{Atom, Kind as NativeKind, TypeMap};
 use rustor_base::rule::internal::methodreturn;
-use rustor_base::rule::internal::nativetype::{self, Resolver};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect;
 
@@ -79,7 +78,7 @@ impl Rule for AddMethodStrictNumericReturnType {
                 &built
             }
         };
-        let native_numbers = native_numbers(root, context, &context.types(root, self.signatures.as_deref()));
+        let native_numbers = native_numbers(root, &context.types(root, self.signatures.as_deref()));
         let empty = HashMap::new();
         let mut changed = false;
         methodreturn::type_overridable_methods(context.arena, root, class_registry, &mut |returns, body| {
@@ -115,13 +114,7 @@ impl Rule for AddMethodStrictNumericReturnType {
 }
 
 /// The returned expressions, by address, whose native type is `int` or `float`, as PHPStan reads it.
-fn native_numbers<'a>(root: &Node<'a>, context: &FileContext<'a>, types: &TypeMap) -> HashMap<usize, &'static str> {
-    let resolver = Resolver::cached_with(
-        root,
-        context,
-        nativetype::ByValue::None,
-        nativetype::Options::STRICT_RETURNS,
-    );
+fn native_numbers(root: &Node<'_>, types: &TypeMap) -> HashMap<usize, &'static str> {
     let mut numbers = HashMap::new();
     inspect(root, &mut |node| {
         if let Node::StmtReturn(statement) = node
@@ -132,9 +125,9 @@ fn native_numbers<'a>(root: &Node<'a>, context: &FileContext<'a>, types: &TypeMa
                 Some(known) if known.is(&Atom::Int) => "int",
                 Some(known) if known.is(&Atom::Float) => "float",
                 _ if is_variable => return true,
-                _ => match resolver.kind(expr) {
-                    nativetype::Kind::Int => "int",
-                    nativetype::Kind::Float => "float",
+                _ => match types.kind(expr) {
+                    NativeKind::Int => "int",
+                    NativeKind::Float => "float",
                     _ => return true,
                 },
             };

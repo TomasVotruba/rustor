@@ -18,11 +18,11 @@ use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::funccall::{self, adopt_leading_trivia};
 use rustor_base::rule::internal::ifunwrap::{self, Branch};
 use rustor_base::rule::internal::methodreturn::is_written;
-use rustor_base::rule::internal::nativetype::{LazyResolver, Resolver};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, token_comments};
 use rustor_base::rule::internal::precedence;
 use rustor_base::rule::internal::sideeffect::pure;
+use rustor_base::rule::internal::types::{FileTypes, Types};
 
 /// Removes if conditions that always hold.
 pub struct RemoveAlwaysTrueIfCondition;
@@ -41,7 +41,7 @@ impl Rule for RemoveAlwaysTrueIfCondition {
         // read before the tree changes
         let mut proven = HashSet::new();
         {
-            let resolver = LazyResolver::cached(root, context);
+            let resolver = context.file_object_types(root);
             let flow = Flow {
                 types: &context.types(root, None),
                 loops: loop_ifs(root),
@@ -77,7 +77,7 @@ impl Rule for RemoveAlwaysTrueIfCondition {
 
         let mut unwrapped = HashSet::new();
         {
-            let resolver = LazyResolver::new(root);
+            let resolver = Types::new(FileTypes::alone(root), None);
             let just_assigned = just_assigned_ifs(root);
             inspect(root, &mut |node| {
                 let Node::StmtIf(if_node) = node else {
@@ -121,7 +121,7 @@ fn address(if_node: &StmtIf<'_>) -> usize {
 }
 
 /// Whether an `if (alwaysTrue && $rest)` may become `if ($rest)`.
-fn has_true_left_operand(resolver: &Resolver<'_, '_>, flow: &Flow<'_, '_, '_>, if_node: &StmtIf<'_>) -> bool {
+fn has_true_left_operand(resolver: &Types<'_>, flow: &Flow<'_, '_, '_>, if_node: &StmtIf<'_>) -> bool {
     let Some(Node::ExprBinaryBooleanAnd(boolean_and)) = &if_node.cond else {
         return false;
     };

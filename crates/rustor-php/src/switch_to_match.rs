@@ -16,12 +16,14 @@ use php_parser::token::{Token, TokenId};
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::{ByValue, Kind as NativeKind, Options, Resolver};
+use rustor_base::rule::internal::flow::Kind as NativeKind;
+use rustor_base::rule::internal::nativetype::Resolver;
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, name_part, text};
 use rustor_base::rule::internal::nodewalk::{
     clone, indentation, inspect, leading_token, reindent, rewrite_statements, set_leading_trivia, token_text,
 };
 use rustor_base::rule::internal::tokens::{self, Trivia};
+use rustor_base::rule::internal::types::Types;
 
 /// The indentation one nesting level adds.
 const INDENT_STEP: &str = "    ";
@@ -968,6 +970,7 @@ fn keyword<'a>(arena: &'a Arena, id: TokenId, value: &str, leading: &str) -> &'a
 /// this file declares. Switches are keyed by address.
 struct TypeResolver<'t, 'a> {
     native: Resolver<'t, 'a>,
+    kinds: Types<'t>,
     /// The class each switch sits in
     class_of: HashMap<usize, &'t StmtClass<'a>>,
     /// The function, method or closure each switch sits in
@@ -1010,15 +1013,8 @@ impl<'t, 'a> TypeResolver<'t, 'a> {
             true
         });
         TypeResolver {
-            native: Resolver::cached_with(
-                root,
-                context,
-                ByValue::All,
-                Options {
-                    native_functions: true,
-                    ..Options::default()
-                },
-            ),
+            native: Resolver::cached(root, context),
+            kinds: context.file_object_types(root),
             class_of,
             function_of,
         }
@@ -1047,7 +1043,7 @@ impl<'t, 'a> TypeResolver<'t, 'a> {
                 _ => "mixed",
             };
         }
-        match self.native.kind(expr) {
+        match self.kinds.kind(expr) {
             NativeKind::Bool => "bool",
             NativeKind::Int => "int",
             NativeKind::Float => "float",
@@ -1078,7 +1074,7 @@ impl<'t, 'a> TypeResolver<'t, 'a> {
     /// parameter typed with a union holding one, or a local seeded from a call
     /// or a ternary.
     fn maybe_string(&self, switch: &StmtSwitch<'_>, expr: &Node<'_>) -> bool {
-        if self.native.kind(expr) != NativeKind::Unknown {
+        if self.kinds.kind(expr) != NativeKind::Unknown {
             return false;
         }
         let Node::ExprVariable(variable) = expr else {
@@ -1122,7 +1118,7 @@ impl<'t, 'a> TypeResolver<'t, 'a> {
         {
             return true;
         }
-        self.native.kind(expr) == NativeKind::Object
+        self.kinds.kind(expr) == NativeKind::Object
     }
 
     fn native_arm(&self, switch: &StmtSwitch<'_>, expr: &Node<'_>) -> NativeArm {
@@ -1141,7 +1137,7 @@ impl<'t, 'a> TypeResolver<'t, 'a> {
             };
         }
         NativeArm {
-            kind: self.native.kind(expr),
+            kind: self.kinds.kind(expr),
             text: String::new(),
             has_constant: false,
         }
@@ -1150,7 +1146,7 @@ impl<'t, 'a> TypeResolver<'t, 'a> {
     /// Ports Rector's check that match's strict comparison picks the arm
     /// switch's loose one does.
     fn is_loose_comparison_changed(&self, switch: &StmtSwitch<'_>, subject: &Node<'_>, arms: &[ArmSpec<'_>]) -> bool {
-        let subject_kind = self.native.kind(subject);
+        let subject_kind = self.kinds.kind(subject);
         let mut string_arms = std::vec::Vec::new();
         let mut has_non_string_arm = false;
         let mut has_int_arm = false;
@@ -1191,7 +1187,7 @@ impl<'t, 'a> TypeResolver<'t, 'a> {
     /// Whether an int subject is compared to string arms, which the match
     /// reads through a `(string)` cast.
     fn casts_to_string(&self, switch: &StmtSwitch<'_>, subject: &Node<'_>, arms: &[ArmSpec<'_>]) -> bool {
-        if self.native.kind(subject) != NativeKind::Int {
+        if self.kinds.kind(subject) != NativeKind::Int {
             return false;
         }
         for arm in arms {

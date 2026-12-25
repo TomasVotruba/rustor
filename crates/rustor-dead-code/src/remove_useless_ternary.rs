@@ -6,7 +6,7 @@ use php_parser::ast::{ExprTernary, Node};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr;
 use rustor_base::rule::internal::flow::Atom;
-use rustor_base::rule::internal::nativetype::is_int_literal;
+use rustor_base::rule::internal::nodeutil::is_int_literal;
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, replace, token_comments, token_text};
 use rustor_base::rule::internal::sideeffect;
 use rustor_base::rule::internal::types::Types;

@@ -10,10 +10,11 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope;
 use rustor_base::rule::internal::docblock;
+use rustor_base::rule::internal::flow::Kind;
 use rustor_base::rule::internal::localcallee::{self, is_this};
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
 use rustor_base::rule::internal::phpunit::{TestClasses, call_name, call_positional_arguments, rename_call};
+use rustor_base::rule::internal::types::Types;
 
 const NEW_NAMES: [(&str, &str); 2] = [
     ("assertcontains", "assertStringContainsString"),
@@ -73,7 +74,7 @@ fn collect_renames<'a>(
     if calls.is_empty() {
         return renames;
     }
-    let resolver = LazyResolver::cached(root, context);
+    let resolver = context.file_object_types(root);
     classscope::walk(root, &mut |node, scope| {
         if !calls.contains(node) {
             return true;
@@ -102,7 +103,7 @@ fn collect_renames<'a>(
     renames
 }
 
-fn is_string(expr: &Node<'_>, resolver: &Resolver<'_, '_>, class: Option<&StmtClass<'_>>) -> bool {
+fn is_string(expr: &Node<'_>, resolver: &Types<'_>, class: Option<&StmtClass<'_>>) -> bool {
     if resolver.kind(expr) == Kind::String || resolver.nullable_kind(expr) == Kind::String {
         return true;
     }
