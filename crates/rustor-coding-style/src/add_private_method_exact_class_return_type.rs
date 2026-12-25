@@ -99,12 +99,13 @@ impl AddPrivateMethodExactClassReturnType {
         body: Body<'_, '_>,
         scopes: &Scopes<'_, '_>,
         imports: &Imports,
+        own_class: Option<&str>,
     ) -> Option<String> {
         // a generator's runtime return type is Generator, not what it returns
         if body.contains_yield() {
             return None;
         }
-        let type_name = self.resolve_exact_class_return(returns, body, scopes)?;
+        let type_name = self.resolve_exact_class_return(returns, body, scopes, own_class)?;
         if returns_parameter_of_type(returns, parameters, &type_name) {
             return Some(type_name);
         }
@@ -116,10 +117,11 @@ impl AddPrivateMethodExactClassReturnType {
         returns: &[&StmtReturn<'_>],
         body: Body<'_, '_>,
         scopes: &Scopes<'_, '_>,
+        own_class: Option<&str>,
     ) -> Option<String> {
         let classes = returns
             .iter()
-            .map(|return_node| self.resolve_returned_class(return_node, body, scopes))
+            .map(|return_node| self.resolve_returned_class(return_node, body, scopes, own_class))
             .collect::<Option<Vec<_>>>()?;
         let first = &classes.first()?.type_name;
         let type_name = if classes.iter().any(|returned| &returned.type_name != first) {
@@ -138,11 +140,18 @@ impl AddPrivateMethodExactClassReturnType {
         return_node: &StmtReturn<'_>,
         body: Body<'_, '_>,
         scopes: &Scopes<'_, '_>,
+        own_class: Option<&str>,
     ) -> Option<ReturnedClass> {
         let expr = return_node.expr.as_ref()?;
         if let Some(type_name) = self.resolve_self_or_static(expr) {
+            // `self` is the enclosing class, so a union does not name it twice
+            let qualified_name = own_class
+                .filter(|_| type_name == "self")
+                .unwrap_or_default()
+                .to_lowercase();
             return Some(ReturnedClass {
                 type_name,
+                qualified_name,
                 ..ReturnedClass::default()
             });
         }
@@ -194,7 +203,7 @@ impl AddPrivateMethodExactClassReturnType {
             return None;
         }
         let mut members = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen = Vec::new();
         for returned in classes {
             let (type_name, qualified_name) = match &returned.parent {
                 Some(parent) => (format!("\\{parent}"), parent.to_lowercase()),
@@ -203,9 +212,19 @@ impl AddPrivateMethodExactClassReturnType {
             if qualified_name.is_empty() {
                 return None;
             }
-            if seen.insert(qualified_name) {
-                members.push(type_name);
+            match seen.iter().position(|seen_name| *seen_name == qualified_name) {
+                // `self` wins over the name of the enclosing class
+                Some(position) if type_name == "self" => members[position] = type_name,
+                Some(_) => {}
+                None => {
+                    seen.push(qualified_name);
+                    members.push(type_name);
+                }
             }
+        }
+        // `self` next to another class is left to the union rule
+        if members.len() > 1 && members.iter().any(|member| member == "self") {
+            return None;
         }
         Some(members.join("|"))
     }
@@ -255,6 +274,7 @@ impl AddPrivateMethodExactClassReturnType {
                     Body::Statements(statements),
                     &scopes,
                     &imports,
+                    None,
                 ) && type_name != "self"
                     && type_name != "static"
                 {
@@ -321,6 +341,7 @@ impl Rule for AddPrivateMethodExactClassReturnType {
                 HashSet::new()
             };
 
+            let own_classes = own_classes(root);
             let mut types = HashMap::new();
             inspect(root, &mut |node| {
                 let Node::StmtClassMethod(method) = node else {
@@ -346,6 +367,7 @@ impl Rule for AddPrivateMethodExactClassReturnType {
                     Body::Statement(body),
                     &scopes,
                     &imports,
+                    own_classes.get(&node_id(node)).copied(),
                 ) && always_returns(body)
                 {
                     types.insert(node_id(node), type_name);
@@ -360,6 +382,22 @@ impl Rule for AddPrivateMethodExactClassReturnType {
         add_types(context.arena, root, &types);
         true
     }
+}
+
+/// The name of the class declaring each method, by node address.
+fn own_classes<'a>(root: &Node<'a>) -> HashMap<usize, &'a str> {
+    let mut classes = HashMap::new();
+    inspect(root, &mut |node| {
+        if let (Node::StmtClass(class), Some(class_fqn)) = (node, resolved_name(node)) {
+            for statement in class.stmts.iter().flatten() {
+                if matches!(statement, Node::StmtClassMethod(_)) {
+                    classes.insert(node_id(statement), class_fqn);
+                }
+            }
+        }
+        true
+    });
+    classes
 }
 
 /// The methods of Symfony controllers, by node address.
@@ -649,6 +687,14 @@ mod tests {
             ": \\Money|\\Coupon",
         );
         check_typed("return new class extends Money implements Countable {};", ": object");
+    }
+
+    #[test]
+    fn names_self_once_next_to_an_anonymous_class_extending_the_class() {
+        check_typed(
+            "if ($x) { return new class extends Repository implements Countable {}; }\n        return new self();",
+            ": self",
+        );
     }
 
     #[test]

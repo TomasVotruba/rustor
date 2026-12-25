@@ -1353,7 +1353,9 @@ pub fn rules(
     // stable, so the other rules keep their order
     rules.sort_by_key(|rule| {
         (
-            rule.name() != "finalize-test-case-class" && !ANNOTATION_TO_ATTRIBUTE_RULES.contains(&rule.name()),
+            rule.name() != "finalize-test-case-class"
+                && !ANNOTATION_TO_ATTRIBUTE_RULES.contains(&rule.name())
+                && rule.name() != OWN_CLASS_NAME_RULE,
             USELESS_TAG_RULES.contains(&rule.name()),
             CALL_REWRITE_RULES.contains(&rule.name()),
             rule.name() == DOCBLOCK_PARAM_TYPE_RULE,
@@ -1367,6 +1369,9 @@ pub fn rules(
 
 /// Runs after the rules narrowing the `@param` docblock it reads, as Rector's next pass over the changed file does.
 const DOCBLOCK_PARAM_TYPE_RULE: &str = "doctrine-collection-setter-param-native-type";
+
+/// Runs first, so the return type rules read the `new self` it leaves, as Rector visits a class before its methods.
+const OWN_CLASS_NAME_RULE: &str = "own-class-name-to-self";
 
 /// Run first, so the other rules read the attributes they add, as Rector visits a node before its attributes.
 const ANNOTATION_TO_ATTRIBUTE_RULES: [&str; 2] = ["annotation-to-attribute", "nested-annotation-to-attribute"];
@@ -1469,6 +1474,30 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn names_the_own_class_self_before_typing_the_return() {
+        let source =
+            "<?php\n\nfinal class Money\n{\n    public function copy()\n    {\n        return new Money();\n    }\n}\n";
+        let mut collector = ProjectCollector::default();
+        crate::testing::with_root(source, |_, root| {
+            collector.collect(std::path::Path::new("test.php"), root)
+        });
+        let data = collector.finish();
+        let rule_names = [
+            "add-public-protected-method-exact-class-return-type".to_string(),
+            "own-class-name-to-self".to_string(),
+        ];
+        let picked = rules(&[], &rule_names, Vec::new(), &data).expect("known rules");
+        let printed = crate::testing::with_root(source, |arena, root| {
+            crate::rector::Rector::new(picked).process(arena, root);
+            crate::testing::print(root)
+        });
+        assert_eq!(
+            printed,
+            "<?php\n\nfinal class Money\n{\n    public function copy(): self\n    {\n        return new self();\n    }\n}\n"
+        );
     }
 
     #[test]
