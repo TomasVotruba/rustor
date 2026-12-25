@@ -135,6 +135,10 @@ impl Rule for AddArrowFunctionReturnType {
                             .expr
                             .as_ref()
                             .is_some_and(|expr| is_proven_array(expr, &flow)),
+                        proven: arrow_function
+                            .expr
+                            .as_ref()
+                            .and_then(|expr| proven_members(expr, &flow, php)),
                     },
                     self.collector.as_deref(),
                 ) && (type_name == "string" || !replacement_callbacks.contains(&address))
@@ -172,6 +176,38 @@ struct KnownVariables<'k> {
     passed: bool,
     /// Set when the flow pass proves the value an array of any kind, which Rector declares as `array`.
     is_array: bool,
+    /// The type the flow pass proves for the expression.
+    proven: Option<Members>,
+}
+
+/// The native type the flow pass proves for an expression, None for one that never completes. A union is taken
+/// only where nothing is called: what a call documents may make one of its types too wide.
+fn proven_members(expr: &Node<'_>, flow: &TypeMap, php: Php) -> Option<Members> {
+    let known = flow.get_defined(expr).filter(|known| !known.is_never())?.base();
+    let mut members = Members::default();
+    for member in known.members() {
+        members.insert(member);
+    }
+    if members.contains("static") && !php.php80 {
+        return None;
+    }
+    if members.len() > 1 {
+        let mut calls = false;
+        inspect(expr, &mut |node| {
+            calls |= matches!(
+                node,
+                Node::ExprFunctionCall(_)
+                    | Node::ExprMethodCall(_)
+                    | Node::ExprNullsafeMethodCall(_)
+                    | Node::ExprStaticCall(_)
+            );
+            !calls
+        });
+        if calls {
+            return None;
+        }
+    }
+    Some(members)
 }
 
 /// Whether the flow pass proves the value is not null.
@@ -241,7 +277,11 @@ fn arrow_function_type(
     if !known.passed && replaces_in_mixed(expr, &resolver) {
         return render(&Members::from(["array".to_string(), "string".to_string()]), php);
     }
-    let Some(mut members) = resolver.resolve(expr) else {
+    let proven = || {
+        let proven = known.proven.clone()?;
+        (relative_allowed || !proven.contains("static")).then_some(proven)
+    };
+    let Some(mut members) = resolver.resolve(expr).or_else(proven) else {
         return known.is_array.then(|| "array".to_string());
     };
     if known.never_null && members.len() > 1 {
@@ -1714,14 +1754,17 @@ class NodeBuilder implements NodeParentInterface
             // first-class callable
             (
                 "fn (Item $item) => $item->name(...)",
-                "fn (Item $item) => $item->name(...)",
+                "fn (Item $item): \\Closure => $item->name(...)",
             ),
             // nullable parameter
-            ("fn (?Item $item) => $item->name()", "fn (?Item $item) => $item->name()"),
+            (
+                "fn (?Item $item) => $item->name()",
+                "fn (?Item $item): string => $item->name()",
+            ),
             // written parameter
             (
                 "fn (Item $item) => ($item = new Item())->name()",
-                "fn (Item $item) => ($item = new Item())->name()",
+                "fn (Item $item): string => ($item = new Item())->name()",
             ),
             // native functions
             (
@@ -1882,7 +1925,7 @@ class NodeBuilder implements NodeParentInterface
             // assigned in the same statement
             (
                 "$f = [$cte = new Item(), fn() => $cte];",
-                "$f = [$cte = new Item(), fn() => $cte];",
+                "$f = [$cte = new Item(), fn(): \\App\\Item => $cte];",
             ),
             // assigned later
             (
@@ -1900,7 +1943,10 @@ class NodeBuilder implements NodeParentInterface
                 "$cte = new Item();\n$cte = $cte->with();\n$f = fn() => $cte;",
             ),
             // a written parameter
-            ("$count++;\n$f = fn() => $count;", "$count++;\n$f = fn() => $count;"),
+            (
+                "$count++;\n$f = fn() => $count;",
+                "$count++;\n$f = fn(): int => $count;",
+            ),
             // shadowed by the arrow function's parameter
             ("$f = fn($set) => $set;", "$f = fn($set) => $set;"),
             // in a closure, which captures only what it uses
@@ -2081,7 +2127,7 @@ class NodeBuilder implements NodeParentInterface
             ("fn ($v, float $f) => $v - $f", "fn ($v, float $f): float => $v - $f"),
             ("fn ($v, $w) => $v * $w", "fn ($v, $w) => $v * $w"),
             ("fn (string $v) => $v * 2", "fn (string $v) => $v * 2"),
-            ("fn (int $n) => $n / 2", "fn (int $n) => $n / 2"),
+            ("fn (int $n) => $n / 2", "fn (int $n): int|float => $n / 2"),
             // boolean constant, its own type from PHP 8.2
             ("fn () => TRUE", "fn (): true => TRUE"),
             ("fn () => false", "fn (): false => false"),
@@ -2236,17 +2282,20 @@ class NodeBuilder implements NodeParentInterface
             // leaves a written parameter
             (
                 "fn (int $value) => $value++ ? 0 : $value",
-                "fn (int $value) => $value++ ? 0 : $value",
+                "fn (int $value): int => $value++ ? 0 : $value",
             ),
             // leaves a by-reference parameter
-            ("fn (int &$value) => $value", "fn (int &$value) => $value"),
+            ("fn (int &$value) => $value", "fn (int &$value): int => $value"),
             // types a variadic parameter as the array it holds
             (
                 "fn (int ...$values) => $values",
                 "fn (int ...$values): array => $values",
             ),
             // leaves an implicitly nullable parameter
-            ("fn (int $value = null) => $value", "fn (int $value = null) => $value"),
+            (
+                "fn (int $value = null) => $value",
+                "fn (int $value = null): ?int => $value",
+            ),
             // leaves a class typed parameter
             ("fn (Item $value) => $value", "fn (Item $value): \\Item => $value"),
             // leaves coalesce of an untyped parameter
@@ -2433,6 +2482,38 @@ class NodeBuilder implements NodeParentInterface
                 &format!("<?php\nfn {parameters} => {expression};"),
                 &format!("<?php\nfn {parameters}: {type_name} => {expression};"),
             );
+        }
+    }
+
+    #[test]
+    fn types_what_only_the_flow_pass_proves() {
+        let cases = [
+            // a variable narrowed by the check around the arrow function
+            (
+                "$name = $_GET['name'];\n$f = is_string($name) ? fn () => $name : $name",
+                "$name = $_GET['name'];\n$f = is_string($name) ? fn (): string => $name : $name",
+            ),
+            ("$f = fn () => static::class", "$f = fn (): string => static::class"),
+            (
+                "$f = fn ($text) => strtr($text, 'a', 'b')",
+                "$f = fn ($text): string => strtr($text, 'a', 'b')",
+            ),
+            (
+                "$f = fn (int|float $part) => $part",
+                "$f = fn (int|float $part): int|float => $part",
+            ),
+            // what a call documents may make one of several types too wide
+            (
+                "$f = fn ($part) => $kept = preg_replace('/a/', '', $part)",
+                "$f = fn ($part) => $kept = preg_replace('/a/', '', $part)",
+            ),
+            (
+                "$f = fn ($m) => $m ? json_encode($m, JSON_THROW_ON_ERROR) : null",
+                "$f = fn ($m) => $m ? json_encode($m, JSON_THROW_ON_ERROR) : null",
+            ),
+        ];
+        for (body, expected) in cases {
+            check_on(None, body, expected);
         }
     }
 
