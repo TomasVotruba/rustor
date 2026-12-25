@@ -163,6 +163,10 @@ impl FromIterator<Atom> for Type {
                 unique.push(atom);
             }
         }
+        // any int holds the ranges of one
+        if unique.contains(&Atom::Int) {
+            unique.retain(|atom| !matches!(atom, Atom::IntRange(..)));
+        }
         Type(unique)
     }
 }
@@ -297,9 +301,22 @@ impl Type {
         self.keep(|atom| *atom != Atom::Null)
     }
 
-    /// What is left once a condition proves the value truthy.
+    /// What is left once a condition proves the value truthy. An int is any but zero, two ranges as in PHPStan.
     pub fn truthy(&self) -> Type {
-        self.keep(|atom| !matches!(atom, Atom::Null | Atom::False))
+        let mut truthy = Vec::new();
+        for atom in &self.0 {
+            match atom {
+                Atom::Null | Atom::False => {}
+                Atom::Int => truthy.extend([Atom::IntRange(None, Some(-1)), Atom::IntRange(Some(1), None)]),
+                atom => truthy.push(atom.clone()),
+            }
+        }
+        Type(truthy)
+    }
+
+    /// Whether the type is an int a condition proved truthy, no longer one int type to PHPStan.
+    pub fn is_truthy_int(&self) -> bool {
+        self.0 == [Atom::IntRange(None, Some(-1)), Atom::IntRange(Some(1), None)]
     }
 
     /// What is left once a condition proves the value falsy.

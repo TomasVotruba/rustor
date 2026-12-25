@@ -908,3 +908,82 @@ fn leaves_out_a_call_php_80_changed_before_it() {
         assert_eq!(returned(&TypeMap::for_php(root, None, true)), [None, int]);
     });
 }
+
+#[test]
+fn types_a_constant_of_a_native_class() {
+    assert_eq!(returned("function run() { return \\PDO::PARAM_INT; }"), ["int"]);
+}
+
+#[test]
+fn types_a_call_through_a_local_holding_native_function_names() {
+    let cases = [
+        ("$name = 'strlen'; return $name($text);", "int"),
+        (
+            "$name = $text ? 'mb_substr' : 'substr'; return $name($text, 1);",
+            "string",
+        ),
+        ("$name = 'strlen'; $name = $text; return $name($text);", "-"),
+        ("$name = $text ? 'strlen' : 'trim'; return $name($text);", "-"),
+        // the names a loop joins stay the same on every pass
+        (
+            "$name = 'trim'; foreach ([1] as $item) { if ($item) { $name = 'ltrim'; } } return $name($text);",
+            "string",
+        ),
+    ];
+    for (body, expected) in cases {
+        assert_eq!(
+            returned(&format!("function run(string $text) {{ {body} }}")),
+            [expected],
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn narrows_an_untyped_variable_by_the_checks_that_failed() {
+    assert_eq!(
+        returned(
+            "function run($value) {
+                if (is_null($value) || is_bool($value)) { return 1; }
+                if (is_numeric($value)) { return 2; }
+                if (is_scalar($value)) { return $value; }
+                return 3;
+            }"
+        ),
+        ["int", "int", "string", "int"]
+    );
+    assert_eq!(
+        returned(
+            "function run(int|float|string|null $value) {
+                if (is_numeric($value)) { return 1; }
+                return $value;
+            }"
+        ),
+        ["int", "string|null"]
+    );
+}
+
+#[test]
+fn narrows_by_a_webmozart_assertion_of_a_scalar() {
+    assert_eq!(
+        returned(
+            "use Webmozart\\Assert\\Assert;
+            function run($limit) { Assert::integer($limit); return $limit; }
+            function other(?int $page) { Assert::notNull($page); return $page; }"
+        ),
+        ["int", "int"]
+    );
+}
+
+#[test]
+fn narrows_a_truthy_int_to_two_ranges() {
+    assert_eq!(
+        returned("function run(int $count) { if ($count) { return $count; } return $count; }"),
+        ["int<min, -1>|int<1, max>", "int"]
+    );
+    // any int again where the paths meet
+    assert_eq!(
+        returned("function run(int $count) { if ($count) { echo 1; } return $count; }"),
+        ["int"]
+    );
+}

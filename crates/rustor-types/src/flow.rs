@@ -22,6 +22,7 @@ mod calls;
 mod conditions;
 mod expressions;
 mod facts;
+mod held;
 mod statements;
 mod types;
 
@@ -115,6 +116,12 @@ struct Env<'a> {
     maybe_undefined: HashSet<&'a str>,
     /// The bounds of the variables of unknown type.
     bounds: HashMap<&'a str, Type>,
+    /// The native function names a variable holds, each one a string literal some path assigned it.
+    names: HashMap<&'a str, Vec<String>>,
+    /// What PHPStan reads a variable of unknown native type as, with the callbacks and the values followed.
+    documented: HashMap<&'a str, Type>,
+    /// What a check proved a variable of unknown type does not hold.
+    excluded: HashMap<&'a str, Vec<Atom>>,
     /// The properties written or checked, by variable and name: `$this->name`. One that is missing is as declared,
     /// one without a type may hold anything.
     properties: HashMap<(&'a str, &'a str), Option<Type>>,
@@ -227,6 +234,7 @@ impl<'a> Flow<'a, '_> {
                 .bound(name)
                 .zip(value.as_ref().or(bound.as_ref()))
                 .map(|(known, value)| known.union(value));
+            thrown.forget_held(name);
             thrown.properties.retain(|(object, _), _| *object != name);
             match (&value, thrown.variables.get_mut(name)) {
                 (Some(value), Some(known)) => {
@@ -244,6 +252,7 @@ impl<'a> Flow<'a, '_> {
         }
         if let Some(env) = &mut self.env {
             env.properties.retain(|(object, _), _| *object != name);
+            env.forget_held(name);
             env.maybe_undefined.remove(name);
             env.set(name, value);
             env.set_bound(name, bound);
@@ -350,6 +359,9 @@ impl<'a> Env<'a> {
         let untracked = self.variables.extract_if(|name, _| !facts.tracks(name));
         self.bounds.extend(untracked.filter(|(_, known)| !known.is_never()));
         self.bounds.retain(|name, _| facts.tracks_bound(name));
+        self.names.retain(|name, _| facts.tracks(name));
+        self.documented.retain(|name, _| facts.tracks(name));
+        self.excluded.retain(|name, _| facts.tracks(name));
     }
 
     /// The type of a variable, the never type included, or its bound.
@@ -377,6 +389,13 @@ impl<'a> Env<'a> {
                 self.properties.insert((object, property), value);
             }
         }
+    }
+
+    /// Stops knowing what a variable held, once it is written.
+    fn forget_held(&mut self, name: &str) {
+        self.names.remove(name);
+        self.documented.remove(name);
+        self.excluded.remove(name);
     }
 
     fn forget_properties(&mut self, object: &str) {
@@ -420,6 +439,36 @@ fn join<'a>(left: Option<Env<'a>>, right: Option<Env<'a>>) -> Option<Env<'a>> {
             .collect(),
         maybe_undefined,
         bounds: HashMap::new(),
+        names: left
+            .names
+            .iter()
+            .filter_map(|(name, held)| {
+                let mut held = held.clone();
+                for other in right.names.get(name)? {
+                    if !held.contains(other) {
+                        held.push(other.clone());
+                    }
+                }
+                Some((*name, held))
+            })
+            .collect(),
+        documented: left
+            .documented
+            .iter()
+            .filter(|(name, item)| right.documented.get(*name) == Some(item))
+            .map(|(name, item)| (*name, item.clone()))
+            .collect(),
+        excluded: left
+            .excluded
+            .iter()
+            .filter_map(|(name, excluded)| {
+                let other = right.excluded.get(name)?;
+                Some((
+                    *name,
+                    excluded.iter().filter(|atom| other.contains(atom)).cloned().collect(),
+                ))
+            })
+            .collect(),
         properties,
     };
     for name in left.bounds.keys().chain(right.bounds.keys()) {

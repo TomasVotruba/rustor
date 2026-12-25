@@ -3,6 +3,7 @@
 use php_parser::ast::{ExprFunctionCall, ExprStaticCall, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 
+use super::held::mapped;
 use super::{Atom, Env, Flow, Place, Type};
 use crate::callarg::{is_first_class_callable, string_value};
 use crate::classsignature::Method;
@@ -21,8 +22,11 @@ impl<'a> Flow<'a, '_> {
             ) {
                 self.optional(call.function.as_ref());
             }
+            let returned = self
+                .held_name_call(call.function.as_ref())
+                .filter(|_| !is_first_class_callable(arguments.unwrap_or_default()));
             self.unknown_arguments(arguments, |_, _| true);
-            return None;
+            return returned;
         };
         let name = text(part.value);
         let kept = self.kept_array(name, arguments);
@@ -47,6 +51,8 @@ impl<'a> Flow<'a, '_> {
                 self.forget_passed(arguments);
             }
         }
+        let documented = self.min_max(name, arguments).or_else(|| mapped(expr));
+        self.document(expr, documented);
         if let Some(kept) = kept {
             self.write(kept, Some(Atom::ARRAY.into()));
         }
@@ -303,8 +309,8 @@ impl<'a> Flow<'a, '_> {
             if atoms.iter().any(|declared| self.is_instance(atom, declared)) {
                 return Some(atom.clone());
             }
-            let is_scalar = matches!(atom, Atom::Int | Atom::Float | Atom::True | Atom::False);
-            if *atom == Atom::Int && atoms.contains(&Atom::Float) {
+            let is_scalar = matches!(atom.base(), Atom::Int | Atom::Float | Atom::True | Atom::False);
+            if atom.base() == Atom::Int && atoms.contains(&Atom::Float) {
                 return Some(Atom::Float);
             }
             (is_scalar && atoms.contains(&Atom::String)).then_some(Atom::String)
@@ -447,8 +453,14 @@ impl<'a> Flow<'a, '_> {
         let bounds: Vec<_> = passed(arguments)
             .filter_map(|name| Some((name, self.env.as_ref()?.bound(name)?.clone())))
             .collect();
+        let held = self.env.clone();
         self.arguments(arguments, takes_reference);
         if let Some(env) = &mut self.env {
+            if let Some(held) = held {
+                env.names = held.names;
+                env.documented = held.documented;
+                env.excluded = held.excluded;
+            }
             for (name, bound) in bounds {
                 env.set_bound(name, Some(bound));
             }

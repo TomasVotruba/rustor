@@ -4,7 +4,7 @@
 use php_parser::ast::{Argument, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 
-use super::Flow;
+use super::{Flow, Place, Type};
 use crate::funccall::single_name_part;
 use crate::nodeutil::{identifier_name, text};
 
@@ -27,6 +27,9 @@ impl<'a> Flow<'a, '_> {
             Node::ExprStaticCall(call) => (call.call.as_ref(), call.args.as_deref()),
             _ => return,
         };
+        if is_webmozart(expr) && self.assert_type(method, arguments) {
+            return;
+        }
         let Some([Node::Argument(first), Node::Argument(second), ..]) = arguments else {
             return;
         };
@@ -39,6 +42,39 @@ impl<'a> Flow<'a, '_> {
             // webmozart takes the value first, then the class
             self.assert_instance(second, first);
         }
+    }
+
+    /// Applies a webmozart assertion of a scalar type, `Assert::integer($value)`; false for another one.
+    fn assert_type(&mut self, method: Option<&Node<'a>>, arguments: Option<&[Node<'a>]>) -> bool {
+        let Some(method) = identifier_name(method) else {
+            return false;
+        };
+        let checked = match method.to_ascii_lowercase().as_str() {
+            "integer" | "positiveinteger" | "natural" => "int",
+            "string" | "stringnotempty" => "string",
+            "float" => "float",
+            "boolean" => "bool",
+            "isarray" => "array",
+            "scalar" => "int|float|string|bool",
+            "null" | "notnull" => "null",
+            _ => return false,
+        };
+        let Some([Node::Argument(value), ..]) = arguments else {
+            return true;
+        };
+        if value.name.is_some() || value.variadic_tkn.is_some() {
+            return true;
+        }
+        let place = value.expr.as_ref().and_then(Place::of);
+        if let (Some(place), Some(checked), Some(env)) = (place, Type::parse(checked), self.env.clone()) {
+            let (holds, fails) = self.narrow_to(env, place, &checked, &checked, false);
+            self.env = if method.eq_ignore_ascii_case("notNull") {
+                fails
+            } else {
+                holds
+            };
+        }
+        true
     }
 
     fn assert_instance(&mut self, expected: &Argument<'a>, actual: &Argument<'a>) {

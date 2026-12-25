@@ -688,6 +688,7 @@ fn declared_scalar_kind(type_name: &str) -> Option<Kind> {
 /// The scalar every member of a flow type is.
 fn flow_kind(known: &Type) -> Kind {
     match known.atoms() {
+        _ if known.is_truthy_int() => Kind::Int,
         [Atom::Int] => Kind::Int,
         [Atom::Float] => Kind::Float,
         [Atom::String] => Kind::String,
