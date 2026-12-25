@@ -1,6 +1,6 @@
 //! Collects, across files, what makes a property written out of the class's
-//! sight: reflection lookups, bound closures, trait writes, by-reference
-//! functions and classes a serializer hydrates.
+//! sight: reflection lookups, bound closures, by-reference functions and
+//! classes a serializer hydrates.
 
 use std::collections::HashSet;
 
@@ -14,14 +14,12 @@ use rustor_base::rule::internal::nodewalk::inspect;
 
 /// Gathers the property names reached by `->getProperty('name')`,
 /// `new ReflectionProperty($class, 'name')` or written in a closure bound to
-/// another scope, the properties a trait body writes, the lower-cased names of
-/// functions declaring a by-reference parameter, and the classes passed as
+/// another scope, the lower-cased names of functions declaring a by-reference parameter, and the classes passed as
 /// `X::class` to `denormalize()` or `deserialize()`.
 /// Names match by property name alone, which errs towards writable.
 #[derive(Debug, Default)]
 pub struct ReflectionWriteCollector {
     names: HashSet<String>,
-    trait_written: HashSet<String>,
     by_reference_functions: HashSet<String>,
     hydrated_classes: HashSet<String>,
 }
@@ -31,7 +29,7 @@ impl ReflectionWriteCollector {
         Self::default()
     }
 
-    /// Records every reflected and trait-written property name, and every
+    /// Records every reflected property name, and every
     /// by-reference function, under root.
     pub fn collect(&mut self, root: &Node<'_>) {
         inspect(root, &mut |node| {
@@ -45,10 +43,6 @@ impl ReflectionWriteCollector {
                     if by_reference && let Some(name) = identifier_name(function.name.as_ref()) {
                         self.by_reference_functions.insert(name.to_lowercase());
                     }
-                }
-                Node::StmtTrait(_) => {
-                    let writes = scan_writes(node, &ClassMethods::new(), &ReferenceSites::default());
-                    self.trait_written.extend(writes.total.into_keys());
                 }
                 Node::ExprMethodCall(call) => {
                     let arguments = call.args.as_deref().unwrap_or_default();
@@ -83,7 +77,6 @@ impl ReflectionWriteCollector {
     /// Folds in a collector of other files.
     pub fn merge(&mut self, other: ReflectionWriteCollector) {
         self.names.extend(other.names);
-        self.trait_written.extend(other.trait_written);
         self.by_reference_functions.extend(other.by_reference_functions);
         self.hydrated_classes.extend(other.hydrated_classes);
     }
@@ -91,11 +84,6 @@ impl ReflectionWriteCollector {
     /// The names written through reflection.
     pub fn names(&self) -> &HashSet<String> {
         &self.names
-    }
-
-    /// The properties some trait body writes.
-    pub fn trait_written_names(&self) -> &HashSet<String> {
-        &self.trait_written
     }
 
     /// The lower-cased short names of the functions declaring a by-reference

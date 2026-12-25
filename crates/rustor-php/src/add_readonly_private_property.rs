@@ -25,6 +25,7 @@ use rustor_base::rule::internal::doctrine;
 use rustor_base::rule::internal::nodeutil::{identifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::privatize::has_modifier;
+use rustor_base::rule::internal::propertyinit::this_property_name;
 use rustor_base::rule::internal::tokens;
 use writes::{ClassMethods, ReferenceSites, node_id, scan_nested_scopes, scan_writes};
 
@@ -35,7 +36,6 @@ pub struct AddReadonlyPrivateProperty {
     class_registry: Option<Arc<Registry>>,
     collector: Option<Arc<Collector>>,
     reflected_properties: HashSet<String>,
-    trait_written: HashSet<String>,
     by_reference_functions: HashSet<String>,
     hydrated_classes: HashSet<String>,
 }
@@ -68,12 +68,6 @@ impl AddReadonlyPrivateProperty {
     /// by-reference parameter.
     pub fn with_by_reference_functions(mut self, by_reference_functions: HashSet<String>) -> Self {
         self.by_reference_functions = by_reference_functions;
-        self
-    }
-
-    /// The properties a trait method writes across the project.
-    pub fn with_trait_written_properties(mut self, trait_written: HashSet<String>) -> Self {
-        self.trait_written = trait_written;
         self
     }
 
@@ -116,14 +110,13 @@ impl Rule for AddReadonlyPrivateProperty {
                 }
             };
 
-            // a trait or function sharing the file is seen even without the project-wide sets
+            // a function sharing the file is seen even without the project-wide sets
             let mut local = ReflectionWriteCollector::new();
             local.collect(root);
             let marker = Marker {
                 class_registry,
                 reflected_properties: &self.reflected_properties,
                 hydrated_classes: &self.hydrated_classes,
-                trait_written: self.trait_written.union(local.trait_written_names()).cloned().collect(),
                 references: ReferenceSites {
                     functions: self
                         .by_reference_functions
@@ -179,7 +172,6 @@ struct Marker<'r> {
     class_registry: &'r Registry,
     reflected_properties: &'r HashSet<String>,
     hydrated_classes: &'r HashSet<String>,
-    trait_written: HashSet<String>,
     references: ReferenceSites,
 }
 
@@ -212,6 +204,16 @@ impl Marker<'_> {
             return;
         }
 
+        // as in Rector, a used trait may write any property
+        if class
+            .stmts
+            .iter()
+            .flatten()
+            .any(|statement| matches!(statement, Node::StmtTraitUse(_)))
+        {
+            return;
+        }
+
         let class_methods = methods_by_name(class);
         let class_writes = scan_writes(node, &class_methods, &self.references);
         if class_writes.dynamic {
@@ -221,15 +223,8 @@ impl Marker<'_> {
         let always_assigned = always_assigned_names(constructor);
         let narrowed = narrowing::narrowed_names(node, constructor);
         let nested_writes = scan_nested_scopes(node, &class_methods, &self.references);
-        let uses_trait = class
-            .stmts
-            .iter()
-            .flatten()
-            .any(|statement| matches!(statement, Node::StmtTraitUse(_)));
+        let indexed = indexed_properties(node);
         let api_params = api_tagged_params(constructor);
-        let trait_declares = |name: &str| {
-            class_fqn.is_some_and(|class_fqn| self.class_registry.trait_declares_property(class_fqn, name))
-        };
 
         let mut eligible = std::vec::Vec::new();
         for statement in class.stmts.iter().flatten() {
@@ -245,14 +240,13 @@ impl Marker<'_> {
             let names = declared_names(property_list);
             let eligible_names = !names.is_empty()
                 && !names.iter().any(|name| self.reflected_properties.contains(*name))
-                && (!uses_trait || !names.iter().any(|name| self.trait_written.contains(*name)))
                 && names.iter().all(|name| {
                     !nested_writes.contains(*name)
+                        && !indexed.contains(*name)
                         && count(&class_writes.total, name) == 1
                         && count(&constructor_writes.plain_this_assign, name) == 1
                         && always_assigned.contains(*name)
                         && !narrowed.contains(*name)
-                        && !trait_declares(name)
                 });
             if eligible_names {
                 eligible.push(node_id(statement));
@@ -278,10 +272,9 @@ impl Marker<'_> {
             };
             if api_params.contains(name)
                 || self.reflected_properties.contains(name)
-                || (uses_trait && self.trait_written.contains(name))
                 || count(&class_writes.total, name) > 0
                 || nested_writes.contains(name)
-                || trait_declares(name)
+                || indexed.contains(name)
             {
                 continue;
             }
@@ -290,6 +283,21 @@ impl Marker<'_> {
 
         marked.extend(eligible);
     }
+}
+
+/// The properties the class indexes as `$this->name[...]`, read or written: Rector counts any such fetch as a
+/// change.
+fn indexed_properties<'a>(class: &Node<'a>) -> HashSet<&'a str> {
+    let mut names = HashSet::new();
+    inspect(class, &mut |node| {
+        if let Node::ExprArrayDimFetch(fetch) = node
+            && let Some(name) = this_property_name(fetch.var.as_ref())
+        {
+            names.insert(name);
+        }
+        true
+    });
+    names
 }
 
 fn count(counts: &HashMap<String, usize>, name: &str) -> usize {
@@ -1513,9 +1521,8 @@ class Notification
     }
 
     #[test]
-    fn marks_a_property_when_the_used_trait_declares_a_different_one() {
-        check(
-            r#"<?php
+    fn leaves_a_class_using_a_trait_untouched() {
+        let source = r#"<?php
 trait HasLogger
 {
     private LoggerInterface $logger;
@@ -1530,21 +1537,35 @@ class Repository
     {
         $this->name = $name;
     }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_a_property_the_class_indexes_untouched() {
+        check(
+            r#"<?php
+final class Tokens
+{
+    public function __construct(private array $tokens, private array $items)
+    {
+    }
+
+    public function has(int $position): bool
+    {
+        return isset($this->tokens[$position]) && $this->items !== [];
+    }
 }"#,
             r#"<?php
-trait HasLogger
+final class Tokens
 {
-    private LoggerInterface $logger;
-}
-class Repository
-{
-    use HasLogger;
-
-    private readonly string $name;
-
-    public function __construct(string $name)
+    public function __construct(private array $tokens, private readonly array $items)
     {
-        $this->name = $name;
+    }
+
+    public function has(int $position): bool
+    {
+        return isset($this->tokens[$position]) && $this->items !== [];
     }
 }"#,
         );
@@ -2098,41 +2119,6 @@ class Repository
     }
 
     #[test]
-    fn leaves_class_readonly_when_trait_declares_property() {
-        let trait_source = r#"<?php
-trait HasCache
-{
-    private array $cache = [];
-}"#;
-        let class_source = r#"<?php
-final class Service
-{
-    use HasCache;
-
-    public function __construct(private int $id)
-    {
-    }
-}"#;
-        let rule = AddReadonlyPrivateProperty::with_registry(
-            Some(Version::new(8, 2)),
-            registry(&[trait_source, class_source]),
-        );
-        assert_rule(
-            &rule,
-            class_source,
-            r#"<?php
-final class Service
-{
-    use HasCache;
-
-    public function __construct(private readonly int $id)
-    {
-    }
-}"#,
-        );
-    }
-
-    #[test]
     fn skips_promoted_parameter_when_used_trait_is_unscanned() {
         let class_source = r#"<?php
 class PageHitNotification
@@ -2475,39 +2461,6 @@ final class Command extends BaseCommand
             r#"<?php
 final class Command extends BaseCommand
 {
-    public function __construct(private readonly int $id)
-    {
-    }
-}"#,
-        );
-    }
-
-    #[test]
-    fn with_readonly_class_leaves_a_class_using_a_trait_with_a_property_marking_each_property() {
-        check_with_readonly_class(
-            Version::new(8, 2),
-            r#"<?php
-trait HasCache
-{
-    private array $cache = [];
-}
-final class Service
-{
-    use HasCache;
-
-    public function __construct(private int $id)
-    {
-    }
-}"#,
-            r#"<?php
-trait HasCache
-{
-    private array $cache = [];
-}
-final class Service
-{
-    use HasCache;
-
     public function __construct(private readonly int $id)
     {
     }
