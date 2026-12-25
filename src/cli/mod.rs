@@ -146,12 +146,30 @@ fn run_sets(
     table: bool,
     paths: &[PathBuf],
 ) -> Result<(), String> {
+    let project_root = paths.first().and_then(|path| importnames::project_root(path));
+    // without a config, root/rector.php still configures and skips the rules
+    let rector_php = match config {
+        Some(_) => None,
+        None => project_root
+            .as_deref()
+            .and_then(|root| rectorphp::read(&root.join("rector.php"))),
+    };
+
     let mut files = Vec::new();
     for path in paths {
         collect_php_files(path, &mut files).map_err(|error| format!("{}: {error}", path.display()))?;
     }
     files.sort();
     files.dedup();
+    // as in Rector, a skipped path is never read, so it holds no project-wide data either
+    let skipped_paths = match config {
+        Some(config) => config.skips.resolve(&[]),
+        None => rector_php
+            .as_ref()
+            .map(|rector_php| rector_php.skips.resolve(&[]))
+            .unwrap_or_default(),
+    };
+    files.retain(|file| !skipped_paths.skips_file(file));
 
     let sources: Vec<(PathBuf, Vec<u8>)> = files
         .into_par_iter()
@@ -162,7 +180,6 @@ fn run_sets(
         })
         .collect::<Result<_, _>>()?;
 
-    let project_root = paths.first().and_then(|path| importnames::project_root(path));
     let (php_version, php_version_source) = match config {
         Some(config) => (config.php_version, config.php_version_source),
         None => php_version_root(paths)
@@ -190,13 +207,6 @@ fn run_sets(
 
     let service_map = config.and_then(|config| config.service_map.clone());
     let treats_classes_as_final = config.is_some_and(|config| config.treat_classes_as_final);
-    // without a config, root/rector.php still configures and skips the rules
-    let rector_php = match config {
-        Some(_) => None,
-        None => project_root
-            .as_deref()
-            .and_then(|root| rectorphp::read(&root.join("rector.php"))),
-    };
 
     // the rules built from empty data first, to learn which data they hold
     let needs = {
@@ -689,9 +699,6 @@ const IMPORT_RULES: [&str; 2] = ["import-fully-qualified-names", "remove-unused-
 /// Applies the rules to the source of the file at path, but those rector.php skips, then imports the names they added
 /// as decided, unless rector.php skips importing in the file.
 pub fn process(rector: &Rector, path: &Path, source: &[u8], decision: &ImportNames, skips: &RuleSkips) -> Outcome {
-    if skips.skips_file(path) {
-        return Outcome::Unchanged;
-    }
     let arena = Arena::new();
     let Some(mut root) = parse_source(&arena, source) else {
         return Outcome::Skipped("parse error");

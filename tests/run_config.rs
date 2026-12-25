@@ -69,6 +69,35 @@ fn runs_the_config_and_lets_paths_replace_its_paths() {
 }
 
 #[test]
+fn reads_no_project_data_from_skipped_paths() {
+    let service =
+        "<?php\n\nfinal class Service\n{\n    public function __construct(private bool $enabled)\n    {\n    }\n}\n";
+    let root = project(
+        "skipped-data",
+        &[
+            (
+                "rector.php",
+                "<?php\nreturn \\Rector\\Config\\RectorConfig::configure()\n    ->withPaths([__DIR__ . '/src'])\n    \
+                 ->withSkip(['*/Tests/*'])\n    \
+                 ->withRules([\\Rector\\Php81\\Rector\\Property\\ReadOnlyPropertyRector::class]);\n",
+            ),
+            ("src/Service.php", service),
+            (
+                "src/Tests/ServiceTest.php",
+                "<?php\n\n$enabled = new \\ReflectionProperty(Service::class, 'enabled');\n$enabled->setValue($service, false);\n",
+            ),
+        ],
+    );
+    let output = rustor(&root, &[]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_eq!(
+        fs::read_to_string(root.join("src/Service.php")).expect("read file"),
+        service.replace("private bool", "private readonly bool")
+    );
+    fs::remove_dir_all(&root).expect("remove directory");
+}
+
+#[test]
 fn warns_about_a_configured_rule_and_runs_the_others() {
     let root = project(
         "configured",
