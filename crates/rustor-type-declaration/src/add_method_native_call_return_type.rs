@@ -22,6 +22,7 @@ use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::funccall::{self, single_name_part};
+use rustor_base::rule::internal::infer;
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
@@ -88,6 +89,7 @@ impl Rule for AddMethodNativeCallReturnType {
         let mut replacement_types = returned_replacement_types(root, context, signatures, Some(&flow));
         replacement_types.extend(getenv_types(root, &flow));
         replacement_types.extend(get_class_types(root, &flow));
+        replacement_types.extend(base64_decode_types(root, &flow));
         let mut changed = false;
         methodreturn::type_overridable_methods(context.arena, root, class_registry, &mut |returns, body| {
             let type_name = resolve_native_call_return(returns, body, &method_call_types, &replacement_types);
@@ -159,6 +161,18 @@ fn getenv_types(root: &Node<'_>, flow: &TypeMap) -> HashMap<usize, &'static str>
             .is_some_and(|name_type| !name_type.is_never() && !name_type.atoms().contains(&Atom::Null));
         if not_null {
             types.insert(std::ptr::from_ref(node).addr(), "string|false");
+        }
+        true
+    });
+    types
+}
+
+/// The type of each `base64_decode()` call returned on its own, by call address.
+fn base64_decode_types(root: &Node<'_>, flow: &TypeMap) -> HashMap<usize, &'static str> {
+    let mut types = HashMap::new();
+    inspect(root, &mut |node| {
+        if let Some(type_name) = infer::base64_decode_alone(node, flow) {
+            types.insert(std::ptr::from_ref(node).addr(), type_name);
         }
         true
     });
@@ -430,6 +444,24 @@ mod tests {
     }
 
     #[test]
+    fn types_base64_decode_by_its_strict_flag() {
+        for (body, return_type) in [
+            ("return base64_decode($field);", ": string"),
+            ("return base64_decode($field, false);", ": string"),
+            ("return base64_decode($field, true);", ": string|false"),
+            ("return base64_decode($field, $strict);", ": string|false"),
+            ("$strict = 1;\n        return base64_decode($field, $strict);", ""),
+        ] {
+            let source = |return_type: &str| {
+                format!(
+                    "<?php\nfinal class Decoder\n{{\n    public function decode($field, $strict = false){return_type}\n    {{\n        {body}\n    }}\n}}"
+                )
+            };
+            check(&source(""), &source(return_type));
+        }
+    }
+
+    #[test]
     fn skips_getenv_of_a_name_that_may_be_null() {
         let source = "<?php
 final class Env
@@ -492,7 +524,7 @@ final class Env
     fn leaves_calls_typed_by_their_arguments_or_mixed_with_others() {
         for body in [
             "return max($field, 1);",
-            "return base64_decode($field, $field);",
+            "return base64_decode($field, 1);",
             "return call_user_func($field);",
             "return strtr(...);",
             "if ($field) {\n            return unserialize($field);\n        }\n        return strlen($field);",

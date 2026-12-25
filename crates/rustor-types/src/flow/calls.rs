@@ -4,7 +4,7 @@ use php_parser::ast::{ExprFunctionCall, ExprStaticCall, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 
 use super::{Atom, Env, Flow, Place, Type};
-use crate::callarg::is_first_class_callable;
+use crate::callarg::{is_first_class_callable, string_value};
 use crate::classsignature::Method;
 use crate::funccall::single_name_part;
 use crate::nativeclass;
@@ -56,6 +56,12 @@ impl<'a> Flow<'a, '_> {
         // a check of the same call does not narrow it
         if let Some(replacing) = nativefunction::replacing_return_type(expr) {
             return Type::parse(replacing);
+        }
+        // in a local or a union PHPStan reads the native signature, whatever the strict flag is
+        if name.eq_ignore_ascii_case("base64_decode")
+            && !matches!(arguments, Some([Node::Argument(subject), ..]) if subject.expr.as_ref().is_some_and(|subject| string_value(subject).is_some()))
+        {
+            return self.called(name, Type::parse("string|false")?);
         }
         let known = nativefunction::return_type(expr)
             .or_else(|| nativefunction::union_return_type(expr))

@@ -84,6 +84,9 @@ fn infer_returned<'a>(
                         .infer(expr, scope)
                         .or_else(|| types.get(expr).map(Type::members))
                 }
+                // returned on its own, PHPStan reads a call that is not strict as `string` for the rules of one type
+                // and by its native `string|false` in a union: left to the rule that knows which it is
+                _ if base64_decode_alone(expr, &types) == Some("string") => None,
                 // the flow pass first, but for the subject types a replacing call returned on its own
                 _ => match nativefunction::replacing_return_type(expr) {
                     Some(_) => replacements
@@ -383,6 +386,26 @@ enum Operand {
     Scalar,
     Array,
     Mixed,
+}
+
+/// The type PHPStan gives a `base64_decode()` call returned on its own: `string` when it is not strict,
+/// `string|false` when the flag may be true. A local, a ternary or a union holds its native `string|false`.
+pub fn base64_decode_alone(expr: &Node<'_>, types: &TypeMap) -> Option<&'static str> {
+    if super::funccall::named(expr, "base64_decode", 1).is_some() {
+        return Some("string");
+    }
+    let call = super::funccall::named(expr, "base64_decode", 2)?;
+    let [_, Node::Argument(strict)] = call.args.as_deref()? else {
+        return None;
+    };
+    let strict = strict.expr.as_ref()?;
+    match types.get_defined(strict).map(Type::atoms) {
+        // a literal `true` is left to the string PHPStan may decode
+        _ if super::funccall::is_constant(strict, "true") => nativefunction::union_return_type(expr),
+        Some([super::flow::Atom::False]) => Some("string"),
+        Some(atoms) if !atoms.contains(&super::flow::Atom::True) => None,
+        _ => Some("string|false"),
+    }
 }
 
 /// The members of both branches in the order PHPStan keeps: an array both hold comes last, unless they hold the same.

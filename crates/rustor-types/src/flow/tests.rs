@@ -51,6 +51,20 @@ fn types_a_long_concat_chain() {
 }
 
 #[test]
+fn reads_base64_decode_by_its_native_signature() {
+    assert_eq!(
+        returned(
+            "function run(string $key, $flag) { if ($flag) { $key = base64_decode(substr($key, 7)); } return $key; }"
+        ),
+        ["string|false"]
+    );
+    assert_eq!(
+        returned("function run() { $key = base64_decode('a2V5', true); return $key; }"),
+        ["-"]
+    );
+}
+
+#[test]
 fn joins_branches() {
     assert_eq!(
         returned("function run($flag) { if ($flag) { $value = 1; } else { $value = 'one'; } return $value; }"),
