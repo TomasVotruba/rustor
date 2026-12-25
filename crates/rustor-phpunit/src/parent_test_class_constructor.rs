@@ -9,14 +9,18 @@ use php_parser::ast::{Node, StmtClass, Vec};
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::parse_members;
-use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier_name, text};
+use rustor_base::rule::internal::docblock::{class_leading_token, count_tags, doc_comment};
+use rustor_base::rule::internal::nodeutil::{has_attribute, has_modifier_in, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{indentation, inspect_mut};
 use rustor_base::rule::internal::phpunit::{TestClasses, is_test_method};
+
+const GROUP_ATTRIBUTE: &str = "PHPUnit\\Framework\\Attributes\\Group";
 
 /// Adds `public function __construct() { parent::__construct(static::class); }`
 /// to a concrete class extending a test case. A `*Test` or `*TestCase` class,
 /// a class with a test method, as PHPUnit passes its name to the constructor,
-/// and a class with a constructor of its own are left alone.
+/// a class in a group, as PHPUnit runs it, and a class with a constructor of
+/// its own are left alone.
 #[derive(Default)]
 pub struct ParentTestClassConstructor {
     class_registry: Option<Arc<Registry>>,
@@ -81,11 +85,20 @@ fn should_skip(class: &StmtClass<'_>) -> bool {
     if is_abstract {
         return true;
     }
+    if has_group(class) {
+        return true;
+    }
     class.stmts.iter().flatten().any(|statement| {
         matches!(statement, Node::StmtClassMethod(method)
             if is_test_method(method)
                 || identifier_name(method.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("__construct")))
     })
+}
+
+/// Whether the class is marked `#[Group]` or tagged `@group`.
+fn has_group(class: &StmtClass<'_>) -> bool {
+    has_attribute(class.attr_groups.as_deref().unwrap_or_default(), GROUP_ATTRIBUTE)
+        || doc_comment(class_leading_token(class)).is_some_and(|(_, comment)| count_tags(comment, "@group") > 0)
 }
 
 #[cfg(test)]
@@ -187,6 +200,24 @@ final class AttributeCheck extends \PHPUnit\Framework\TestCase
     public function total()
     {
     }
+}";
+        assert_rule(&ParentTestClassConstructor::default(), source, source);
+    }
+
+    #[test]
+    fn leaves_a_class_in_a_group_untouched() {
+        let source = r"<?php
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\TestCase;
+#[Group('unit')]
+final class UnitGroupFixture extends TestCase
+{
+}
+/**
+ * @group unit
+ */
+final class AnnotatedGroupFixture extends TestCase
+{
 }";
         assert_rule(&ParentTestClassConstructor::default(), source, source);
     }
