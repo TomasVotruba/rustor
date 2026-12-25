@@ -88,6 +88,7 @@ const CODE_QUALITY: &[&str] = &[
     "safe-declare-strict-types",
     "dirname-dir-concat-to-direct-path",
     "array-filter-preg-match-to-bool",
+    "remove-return-from-magic-set",
 ];
 
 /// Rector set `coding-style`.

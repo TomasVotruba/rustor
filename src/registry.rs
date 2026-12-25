@@ -1900,6 +1900,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(remove_reflection_set_accessible::RemoveReflectionSetAccessible::new(
             data.php_version,
         )),
+        Box::new(remove_return_from_magic_set::RemoveReturnFromMagicSet),
         Box::new(remove_sole_value_sprintf::RemoveSoleValueSprintf),
         Box::new(remove_unnecessary_ternary::RemoveUnnecessaryTernary),
         Box::new(remove_unused_variable_in_catch::RemoveUnusedVariableInCatch::new(
