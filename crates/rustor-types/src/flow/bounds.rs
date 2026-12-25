@@ -4,6 +4,7 @@
 use php_parser::ast::Node;
 
 use super::{Atom, Flow, Type};
+use crate::boolexpr;
 use crate::callarg::is_first_class_callable;
 use crate::nativefunction;
 use crate::nodeutil::{identifier_name, node_id};
@@ -78,6 +79,8 @@ impl<'a> Flow<'a, '_> {
                 let class = self.class_atom(call.class.as_ref()?)?;
                 self.returned(&class.into(), call.call.as_ref(), call.args.as_deref())
             }
+            // a check PHPStan may read as `true` or `false` alone
+            Node::ExprFunctionCall(_) if boolexpr::is_bool(expr) => Some(Type::bool()),
             _ => None,
         }
     }

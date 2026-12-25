@@ -665,3 +665,37 @@ fn reads_an_item_of_a_list_of_strings_as_a_string() {
         ["string", "string|null", "string", "-"]
     );
 }
+
+#[test]
+fn bounds_a_type_check_call_by_bool() {
+    with_root("<?php\nfunction run($value) { return is_int($value); }", |_, root| {
+        let types = TypeMap::of(root, None);
+        inspect(root, &mut |node| {
+            if let Node::StmtReturn(statement) = node
+                && let Some(expr) = &statement.expr
+            {
+                assert_eq!(types.get(expr), None);
+                assert_eq!(types.bound(expr), Some(&super::Type::bool()));
+            }
+            true
+        });
+    });
+}
+
+#[test]
+fn bounds_a_ternary_branch_no_path_reaches() {
+    let source = "<?php\nclass A { function run() { return $unset ? $this->ask() : false; } function ask(): bool {} }";
+    with_root(source, |_, root| {
+        let mut signatures = Collector::new();
+        signatures.collect(root);
+        let types = TypeMap::of(root, Some(&signatures));
+        let mut bounds = Vec::new();
+        inspect(root, &mut |node| {
+            if let Node::ExprMethodCall(_) = node {
+                bounds.push((types.get(node).is_some(), types.bound(node).cloned()));
+            }
+            true
+        });
+        assert_eq!(bounds, [(false, Some(super::Type::bool()))]);
+    });
+}

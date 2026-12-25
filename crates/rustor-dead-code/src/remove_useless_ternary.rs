@@ -5,9 +5,11 @@ use php_parser::ast::{ExprTernary, Node};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::boolexpr;
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver, Resolver, is_int_literal};
+use rustor_base::rule::internal::flow::Atom;
+use rustor_base::rule::internal::nativetype::is_int_literal;
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, replace, token_comments, token_text};
 use rustor_base::rule::internal::sideeffect;
+use rustor_base::rule::internal::types::Types;
 
 /// Removes ternaries that yield their own condition.
 pub struct RemoveUselessTernary;
@@ -20,10 +22,10 @@ impl Rule for RemoveUselessTernary {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut useless = std::collections::HashSet::new();
         {
-            let resolver = LazyResolver::cached(root, context);
+            let types = context.file_object_types(root);
             inspect(root, &mut |node| {
                 if let Node::ExprTernary(ternary) = node
-                    && is_useless(ternary, &resolver)
+                    && is_useless(ternary, &types)
                     && !has_comment(ternary)
                 {
                     useless.insert(&**ternary as *const ExprTernary<'_> as usize);
@@ -47,7 +49,7 @@ impl Rule for RemoveUselessTernary {
     }
 }
 
-fn is_useless(ternary: &ExprTernary<'_>, resolver: &Resolver<'_, '_>) -> bool {
+fn is_useless(ternary: &ExprTernary<'_>, types: &Types<'_>) -> bool {
     let Some(condition) = ternary.cond.as_ref() else {
         return false;
     };
@@ -57,8 +59,10 @@ fn is_useless(ternary: &ExprTernary<'_>, resolver: &Resolver<'_, '_>) -> bool {
     if matches!(condition, Node::ExprBooleanNot(_)) {
         return false;
     }
-    let kind = resolver.kind(condition);
-    if kind == Kind::Bool && ternary.if_true.as_ref().is_some_and(boolexpr::is_true) && boolexpr::is_false(if_false) {
+    let Some(known) = types.bound(condition) else {
+        return false;
+    };
+    if known.is_bool() && ternary.if_true.as_ref().is_some_and(boolexpr::is_true) && boolexpr::is_false(if_false) {
         return true;
     }
     if let Some(if_true) = ternary.if_true.as_ref() {
@@ -67,13 +71,12 @@ fn is_useless(ternary: &ExprTernary<'_>, resolver: &Resolver<'_, '_>) -> bool {
             return false;
         }
     }
-    match kind {
-        Kind::Bool => boolexpr::is_false(if_false),
-        Kind::Array => {
-            matches!(if_false, Node::ExprArray(array) if array.items.as_ref().is_none_or(|items| items.is_empty()))
-        }
-        Kind::Int => is_int_literal(if_false, "0"),
-        _ => false,
+    if known.is_bool() {
+        boolexpr::is_false(if_false)
+    } else if known.is(&Atom::ARRAY) {
+        matches!(if_false, Node::ExprArray(array) if array.items.as_ref().is_none_or(|items| items.is_empty()))
+    } else {
+        known.is_int() && is_int_literal(if_false, "0")
     }
 }
 

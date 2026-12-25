@@ -9,10 +9,11 @@ use php_parser::token::{Token, TokenId};
 use php_parser::visitor::walk::for_each_child;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::{self, Kind};
+use rustor_base::rule::internal::flow::Type;
 use rustor_base::rule::internal::nodewalk;
 use rustor_base::rule::internal::precedence;
 use rustor_base::rule::internal::tokens;
+use rustor_base::rule::internal::types::Types;
 
 /// Replaces a negated `===` between bools with `!==`.
 #[derive(Default)]
@@ -36,9 +37,9 @@ impl Rule for BooleanNotIdenticalToNotIdentical {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut actions = HashMap::new();
         {
-            let resolver = nativetype::LazyResolver::cached(root, context);
+            let types = context.file_object_types(root);
             let tree: &Node<'a> = root;
-            for_each_child(tree, &mut |child| decide(child, tree, &resolver, &mut actions));
+            for_each_child(tree, &mut |child| decide(child, tree, &types, &mut actions));
         }
         if actions.is_empty() {
             return false;
@@ -60,19 +61,14 @@ fn address(node: &Node<'_>) -> usize {
     }
 }
 
-fn decide<'t, 'a>(
-    node: &'t Node<'a>,
-    parent: &'t Node<'a>,
-    resolver: &nativetype::Resolver<'_, '_>,
-    actions: &mut HashMap<usize, Action>,
-) {
-    if let Some(action) = action(node, parent, resolver) {
+fn decide<'t, 'a>(node: &'t Node<'a>, parent: &'t Node<'a>, types: &Types<'_>, actions: &mut HashMap<usize, Action>) {
+    if let Some(action) = action(node, parent, types) {
         actions.insert(address(node), action);
     }
-    for_each_child(node, &mut |child| decide(child, node, resolver, actions));
+    for_each_child(node, &mut |child| decide(child, node, types, actions));
 }
 
-fn action(node: &Node<'_>, parent: &Node<'_>, resolver: &nativetype::Resolver<'_, '_>) -> Option<Action> {
+fn action(node: &Node<'_>, parent: &Node<'_>, types: &Types<'_>) -> Option<Action> {
     match node {
         Node::ExprBinaryIdentical(identical) => {
             let Some(Node::ExprBooleanNot(not)) = identical.left.as_ref() else {
@@ -80,7 +76,7 @@ fn action(node: &Node<'_>, parent: &Node<'_>, resolver: &nativetype::Resolver<'_
             };
             let operand = not.expr.as_ref()?;
             let right = identical.right.as_ref()?;
-            (are_bools(operand, right, resolver)
+            (are_bools(operand, right, types)
                 && precedence::binds_tighter(operand, precedence::EQUALITY)
                 && can_take_over_trivia(operand))
             .then_some(Action::NegatedLeft)
@@ -93,7 +89,7 @@ fn action(node: &Node<'_>, parent: &Node<'_>, resolver: &nativetype::Resolver<'_
                 return None;
             };
             let left = identical.left.as_ref()?;
-            if !are_bools(left, identical.right.as_ref()?, resolver) {
+            if !are_bools(left, identical.right.as_ref()?, types) {
                 return None;
             }
             let open_comments = nodewalk::token_comments(brackets.open_parenthesis_tkn);
@@ -109,8 +105,8 @@ fn action(node: &Node<'_>, parent: &Node<'_>, resolver: &nativetype::Resolver<'_
     }
 }
 
-fn are_bools(left: &Node<'_>, right: &Node<'_>, resolver: &nativetype::Resolver<'_, '_>) -> bool {
-    resolver.kind(left) == Kind::Bool && resolver.kind(right) == Kind::Bool
+fn are_bools(left: &Node<'_>, right: &Node<'_>, types: &Types<'_>) -> bool {
+    types.bound(left).is_some_and(Type::is_bool) && types.bound(right).is_some_and(Type::is_bool)
 }
 
 /// Whether the operand can take over the dropped `!` trivia: its own leading trivia holds no comment.
