@@ -3,8 +3,7 @@
 //!
 //! [`AddPrivateMethodStringReturnType::new_public_protected`] builds the
 //! add-public-protected-method-string-return-type sibling, which types public
-//! and protected methods unless a subclass overrides one or its hierarchy
-//! cannot be proven.
+//! and protected methods unless its hierarchy cannot be proven.
 
 use std::sync::Arc;
 
@@ -221,9 +220,9 @@ mod tests {
     }
 
     #[test]
-    fn leaves_a_method_a_subclass_overrides_untouched() {
+    fn types_a_method_a_subclass_overrides() {
         let source = "<?php\nclass Repository\n{\n    public function name()\n    {\n        return 'total';\n    }\n}\n\nfinal class ChildRepository extends Repository\n{\n    public function name()\n    {\n        return 5;\n    }\n}";
-        check_public_protected(source, source);
+        check_public_protected(source, &source.replacen("name()", "name(): string", 1));
     }
 
     #[test]
@@ -254,12 +253,12 @@ mod tests {
     }
 
     #[test]
-    fn leaves_a_method_a_subclass_in_another_file_overrides_untouched() {
+    fn types_a_method_a_subclass_in_another_file_overrides() {
         let source = "<?php\nclass Repository\n{\n    public function name()\n    {\n        return 'total';\n    }\n}";
         check_with_other_file(
             "<?php\nclass ChildRepository extends Repository\n{\n    public function name()\n    {\n        return 5;\n    }\n}",
             source,
-            source,
+            &source.replacen("name()", "name(): string", 1),
         );
     }
 

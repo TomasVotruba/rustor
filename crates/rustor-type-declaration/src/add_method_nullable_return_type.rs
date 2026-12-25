@@ -6,12 +6,12 @@
 //! `$local[...] = ...`, an array. On PHP 8.2+,
 //! `null` next to only `false` gives `?false`. Requires PHP 7.1+.
 //!
-//! A public or protected method is held back when a subclass overrides it or
-//! its hierarchy cannot be proven.
+//! A public or protected method is held back when its hierarchy cannot be
+//! proven; as in Rector, an override in a subclass holds nothing back.
 
 use std::sync::Arc;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use php_parser::ast::{Node, StmtReturn};
 use php_parser::version::Version;
@@ -31,6 +31,8 @@ use rustor_base::rule::internal::nodewalk::inspect;
 use rustor_base::rule::internal::replacecall::returned_replacement_types;
 use rustor_base::rule::internal::variablescope::{count_variable, has_hidden_access};
 
+use crate::add_closure_return_type::{proven_scalar, reads_var_tagged, var_tagged_variables};
+
 /// Types methods returning null or one other syntax-fixed type.
 #[derive(Default)]
 pub struct AddMethodNullableReturnType {
@@ -39,8 +41,8 @@ pub struct AddMethodNullableReturnType {
 }
 
 impl AddMethodNullableReturnType {
-    /// Resolves subclasses against project-wide data, so an override declared
-    /// in another file blocks the change.
+    /// Resolves the hierarchy against project-wide data, so a parent declared
+    /// in another file is read.
     pub fn with_registry(php_version: Option<Version>, class_registry: Option<Arc<Registry>>) -> Self {
         AddMethodNullableReturnType {
             php_version,
@@ -87,6 +89,7 @@ impl Rule for AddMethodNullableReturnType {
             let resolver = nativetype::Resolver::cached_with(root, context, nativetype::ByValue::None, options);
             let signatures = class_registry.signatures();
             let flow = context.types(root, signatures);
+            let var_tagged = var_tagged_variables(root);
             // `?string` of a `preg_*()` call joins the null returns
             let replacements: HashMap<usize, &'static str> =
                 returned_replacement_types(root, context, signatures, Some(&flow))
@@ -115,9 +118,15 @@ impl Rule for AddMethodNullableReturnType {
                     return true;
                 }
                 let resolved = resolve_nullable(&returns, false_type_allowed, &resolver, &|expr| {
-                    replacements.get(&std::ptr::from_ref(expr).addr()).copied().or_else(|| {
-                        dim_written_array(expr, body, method.params.as_deref().unwrap_or_default()).then_some("array")
-                    })
+                    replacements
+                        .get(&std::ptr::from_ref(expr).addr())
+                        .copied()
+                        .or_else(|| {
+                            dim_written_array(expr, body, method.params.as_deref().unwrap_or_default())
+                                .then_some("array")
+                        })
+                        .or_else(|| proven_scalar(expr, &flow, &var_tagged))
+                        .or_else(|| short_ternary_scalar(expr, &flow, &var_tagged))
                 });
                 if let Some(type_name) = resolved.or_else(|| nullable_array(&returns, &flow)) {
                     types.insert(std::ptr::from_ref(node.attributes()) as usize, type_name);
@@ -196,6 +205,7 @@ fn resolve_nullable(
         let return_type = classify(expr)
             .or_else(|| kind_name(resolver.kind(expr)))
             .or_else(|| otherwise(expr))?;
+        has_null |= is_null_short_ternary(expr);
         if type_name.is_some_and(|type_name| type_name != return_type) {
             return None;
         }
@@ -207,6 +217,30 @@ fn resolve_nullable(
         return Some("?false".to_string());
     }
     Some(format!("?{type_name}"))
+}
+
+/// Whether the expression is `$value ?: null` or `$value ?? null`.
+fn is_null_short_ternary(expr: &Node<'_>) -> bool {
+    let fallback = match expr {
+        Node::ExprTernary(ternary) if ternary.if_true.is_none() => &ternary.if_false,
+        Node::ExprBinaryCoalesce(coalesce) => &coalesce.right,
+        _ => return false,
+    };
+    fallback.as_ref().is_some_and(|other| is_constant(other, "null"))
+}
+
+/// The one scalar or array type `$value ?: null` or `$value ?? null` holds besides null, as the flow pass proves it.
+fn short_ternary_scalar(expr: &Node<'_>, flow: &TypeMap, var_tagged: &HashSet<String>) -> Option<&'static str> {
+    if !is_null_short_ternary(expr) || reads_var_tagged(expr, var_tagged) {
+        return None;
+    }
+    let known = flow.get_defined(expr)?.without_null().base().members();
+    let [member] = &known[..] else {
+        return None;
+    };
+    ["string", "int", "float", "array"]
+        .into_iter()
+        .find(|scalar| scalar == member)
 }
 
 /// The type an expression's syntax fixes.
@@ -320,6 +354,31 @@ mod tests {
     }
 
     #[test]
+    fn types_a_return_only_the_flow_pass_proves() {
+        // a local passed to a call that takes it by value
+        let body =
+            "$view = 'errors::' . $value;\n        if (file_exists($view)) { return $view; }\n        return null;";
+        check(
+            &method("public ", "$value", "", body),
+            &method("public ", "$value", ": ?string", body),
+            None,
+        );
+        let body = "if ($value) { return null; }\n        return md5_file($value) ?: null;";
+        check(
+            &method("public ", "$value", "", body),
+            &method("public ", "$value", ": ?string", body),
+            None,
+        );
+        // an item of the strings a native call returns, or null
+        let body = "if ($value) { return 'none'; }\n        return explode(' ', $value)[2] ?? null;";
+        check(
+            &method("public ", "$value", "", body),
+            &method("public ", "$value", ": ?string", body),
+            None,
+        );
+    }
+
+    #[test]
     fn types_int_from_null_and_an_int_literal() {
         check(
             &method(
@@ -430,24 +489,28 @@ mod tests {
     }
 
     #[test]
-    fn leaves_a_public_method_a_subclass_overrides_untouched() {
-        let source = r#"<?php
+    fn types_a_public_method_a_subclass_overrides() {
+        let source = |return_type: &str| {
+            format!(
+                r#"<?php
 class Repository
-{
-    public function handle($value)
-    {
-        if ($value) { return null; }
+{{
+    public function handle($value){return_type}
+    {{
+        if ($value) {{ return null; }}
         return 1;
-    }
-}
+    }}
+}}
 class SpecialRepository extends Repository
-{
+{{
     public function handle($value)
-    {
+    {{
         return 'x';
-    }
-}"#;
-        check(source, source, None);
+    }}
+}}"#
+            )
+        };
+        check(&source(""), &source(": ?int"), None);
     }
 
     #[test]

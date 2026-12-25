@@ -4,8 +4,8 @@
 //! a literal. A `@return bool` tag the native type now restates is removed.
 //! Requires PHP 7.0+.
 //!
-//! A public or protected method is held back when a subclass overrides it or
-//! its hierarchy cannot be proven.
+//! A public or protected method is held back when its hierarchy cannot be
+//! proven; as in Rector, an override in a subclass holds nothing back.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -42,8 +42,8 @@ impl AddMethodNativeBoolCallReturnType {
         }
     }
 
-    /// Resolves subclasses against project-wide data, so an override declared
-    /// in another file blocks the change.
+    /// Resolves the hierarchy against project-wide data, so a parent declared
+    /// in another file is read.
     pub fn with_registry(php_version: Option<Version>, class_registry: Option<Arc<Registry>>) -> Self {
         AddMethodNativeBoolCallReturnType {
             php_version,
@@ -516,7 +516,7 @@ class Repository
     }
 
     #[test]
-    fn leaves_a_public_method_a_same_file_subclass_overrides_untouched() {
+    fn types_a_public_method_a_same_file_subclass_overrides() {
         check(
             r#"<?php
 class Repository
@@ -536,7 +536,7 @@ class SpecialRepository extends Repository
             r#"<?php
 class Repository
 {
-    public function has($field)
+    public function has($field): bool
     {
         return is_string($field);
     }

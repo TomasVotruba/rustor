@@ -4,8 +4,8 @@
 //! `new static()` are typed `self` in a final or anonymous class, an enum, and
 //! below PHP 8.0, which lacks `static`. Requires PHP 7.0+.
 //!
-//! A public or protected method is held back when a subclass overrides it or
-//! its hierarchy cannot be proven.
+//! A public or protected method is held back when its hierarchy cannot be
+//! proven; as in Rector, an override in a subclass holds nothing back.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -44,8 +44,8 @@ impl AddMethodFluentReturnType {
         }
     }
 
-    /// Resolves subclasses against project-wide data, so an override declared
-    /// in another file blocks the change.
+    /// Resolves the hierarchy against project-wide data, so a parent declared
+    /// in another file is read.
     pub fn with_registry(php_version: Option<Version>, class_registry: Arc<Registry>) -> Self {
         AddMethodFluentReturnType {
             php_version,
@@ -390,7 +390,7 @@ $object = new class {
 };"#
                 .to_string(),
             ),
-            // leaves a public method a subclass overrides untouched
+            // types a public method a subclass overrides, as Rector
             (
                 r#"<?php
 class Repository
@@ -411,7 +411,7 @@ class SpecialRepository extends Repository
                 r#"<?php
 class Repository
 {
-    public function handle()
+    public function handle(): static
     {
         return $this;
     }

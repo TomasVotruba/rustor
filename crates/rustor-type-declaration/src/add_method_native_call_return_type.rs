@@ -6,8 +6,8 @@
 //! `getenv()` of a name that cannot be null returns `string|false`, as PHPStan
 //! types it.
 //!
-//! A public or protected method is held back when a subclass overrides it or
-//! its hierarchy cannot be proven.
+//! A public or protected method is held back when its hierarchy cannot be
+//! proven; as in Rector, an override in a subclass holds nothing back.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -46,8 +46,8 @@ impl AddMethodNativeCallReturnType {
         }
     }
 
-    /// Resolves subclasses against project-wide data, so an override declared
-    /// in another file blocks the change.
+    /// Resolves the hierarchy against project-wide data, so a parent declared
+    /// in another file is read.
     pub fn with_registry(php_version: Option<Version>, class_registry: Option<Arc<Registry>>) -> Self {
         AddMethodNativeCallReturnType {
             php_version,
@@ -767,7 +767,7 @@ final class Finder
     }
 
     #[test]
-    fn leaves_a_public_method_a_same_file_subclass_overrides_apart_untouched() {
+    fn types_a_public_method_a_same_file_subclass_overrides_apart() {
         check(
             r#"<?php
 class Repository
@@ -788,7 +788,7 @@ class ChildRepository extends Repository
             r#"<?php
 class Repository
 {
-    public function handle($field)
+    public function handle($field): int
     {
         return strlen($field);
     }

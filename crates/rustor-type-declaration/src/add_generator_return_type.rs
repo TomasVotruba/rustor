@@ -1,7 +1,6 @@
 //! Adds a `\Generator` return type to a method or function whose own body
 //! yields: calling it always returns a Generator. Requires PHP 7.0+. A public
-//! or protected method a subclass overrides, or whose hierarchy cannot be
-//! proven, is held back to avoid a fatal incompatible-declaration error.
+//! or protected method whose hierarchy cannot be proven is held back.
 
 use std::sync::Arc;
 
@@ -35,8 +34,8 @@ impl AddGeneratorReturnType {
         }
     }
 
-    /// Resolves subclasses against project-wide data, so an override declared
-    /// in another file blocks the change.
+    /// Resolves the hierarchy against project-wide data, so a parent declared
+    /// in another file is read.
     pub fn with_registry(php_version: Option<Version>, class_registry: Arc<Registry>) -> Self {
         AddGeneratorReturnType {
             php_version,
@@ -232,7 +231,7 @@ final class Repository
     }
 
     #[test]
-    fn leaves_a_public_method_a_subclass_overrides_untouched() {
+    fn types_a_public_method_a_subclass_overrides() {
         assert_rule(
             &AddGeneratorReturnType::new(),
             r#"<?php
@@ -253,7 +252,7 @@ class SpecialRepository extends Repository
             r#"<?php
 class Repository
 {
-    public function handle()
+    public function handle(): \Generator
     {
         yield 1;
     }

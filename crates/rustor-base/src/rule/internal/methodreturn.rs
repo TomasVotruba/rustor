@@ -2,7 +2,7 @@
 //! own returns, the always-returns guard, syntax-fixed expression types and
 //! override safety.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use php_parser::ast::{Arena, ExprNew, Identifier, IntoNode, Node, StmtClassMethod, StmtReturn, StmtSwitch};
 use php_parser::token::TokenId;
@@ -595,45 +595,33 @@ pub fn type_overridable_methods<'a>(
     class_registry: &crate::classresolver::Registry,
     resolve: &mut dyn FnMut(&[&StmtReturn<'a>], &Node<'a>) -> Option<String>,
 ) {
-    let check = OverrideCheck::new(root, class_registry);
-    let gate = gate(root, class_registry, check.excused());
+    let gate = gate(root, class_registry);
     type_methods_checked(
         arena,
         root,
         &mut |method| {
             !super::nodeutil::is_return_type_forbidden(method) && (has_modifier(method, "private") || gate(method))
         },
-        &|method, type_name| check.fits(method, type_name, class_registry),
         resolve,
     );
 }
 
-/// [`type_methods_matching`] through [`public_protected_gate`], typing a method a subclass overrides too when
-/// every override takes a type that fits.
-/// Returns whether it typed any.
+/// [`type_methods_matching`] through [`public_protected_gate`]. Returns whether it typed any.
 pub fn type_public_protected_methods<'a>(
     arena: &'a Arena,
     root: &mut Node<'a>,
     class_registry: &crate::classresolver::Registry,
     resolve: &mut dyn FnMut(&[&StmtReturn<'a>], &Node<'a>) -> Option<String>,
 ) -> bool {
-    let check = OverrideCheck::new(root, class_registry);
-    let gate = gate(root, class_registry, check.excused());
-    type_methods_checked(
-        arena,
-        root,
-        &mut |method| gate(method),
-        &|method, type_name| check.fits(method, type_name, class_registry),
-        resolve,
-    )
+    let gate = gate(root, class_registry);
+    type_methods_checked(arena, root, &mut |method| gate(method), resolve)
 }
 
-/// [`type_methods_matching`], typing only where `fits` agrees. Returns whether it typed any.
+/// [`type_methods_matching`], telling whether it typed any.
 pub fn type_methods_checked<'a>(
     arena: &'a Arena,
     root: &mut Node<'a>,
     accept: &mut dyn FnMut(&StmtClassMethod<'a>) -> bool,
-    fits: &dyn Fn(&StmtClassMethod<'a>, &str) -> bool,
     resolve: &mut dyn FnMut(&[&StmtReturn<'a>], &Node<'a>) -> Option<String>,
 ) -> bool {
     let mut typed = false;
@@ -656,70 +644,13 @@ pub fn type_methods_checked<'a>(
             return true;
         };
         // a method that can fall off the end returns null implicitly
-        if always_returns(body) && fits(method, &type_name) {
+        if always_returns(body) {
             add_type(arena, method, &type_name);
             typed = true;
         }
         true
     });
     typed
-}
-
-/// The public and protected class methods that subclasses override, each with the return types of the
-/// overrides, when every subclass is known. Such a method can take a type the overrides all fit.
-pub struct OverrideCheck<'a> {
-    types: HashMap<*const StmtClassMethod<'a>, Vec<Option<String>>>,
-}
-
-impl<'a> OverrideCheck<'a> {
-    pub fn new(root: &Node<'a>, class_registry: &crate::classresolver::Registry) -> Self {
-        let mut types = HashMap::new();
-        inspect(root, &mut |node| {
-            if let Node::StmtClass(node) = node
-                && node.name.is_some()
-                && let Some(class_fqn) = attributes_resolved_name(&node.attributes)
-                && !class_registry.uses_unresolved_trait(class_fqn)
-            {
-                for method in public_methods(node.stmts.as_deref()) {
-                    if let Some(method_name) = identifier_name(method.name.as_ref())
-                        && let Some(overrides) = class_registry.descendant_overrides(class_fqn, method_name)
-                        && !overrides.is_empty()
-                    {
-                        types.insert(
-                            std::ptr::from_ref(method),
-                            overrides.iter().map(|other| other.return_type.clone()).collect(),
-                        );
-                    }
-                }
-            }
-            true
-        });
-        OverrideCheck { types }
-    }
-
-    /// The methods to let through the gate, for [`OverrideCheck::fits`] to decide.
-    pub fn excused(&self) -> HashSet<*const StmtClassMethod<'a>> {
-        self.types.keys().copied().collect()
-    }
-
-    /// Whether every override of the method takes the type, or a subclass of it.
-    pub fn fits(
-        &self,
-        method: &StmtClassMethod<'a>,
-        type_name: &str,
-        class_registry: &crate::classresolver::Registry,
-    ) -> bool {
-        let Some(types) = self.types.get(&std::ptr::from_ref(method)) else {
-            return true;
-        };
-        let type_name = type_name.trim_start_matches('\\');
-        types.iter().all(|other| {
-            other.as_deref().is_some_and(|other| {
-                let other = other.trim_start_matches('\\');
-                other.eq_ignore_ascii_case(type_name) || class_registry.is_subtype_of(other, type_name)
-            })
-        })
-    }
 }
 
 /// The registry of the classes declared under root, for a rule given none.
@@ -735,6 +666,16 @@ pub fn overridden_methods_in<'a>(
     root: &Node<'a>,
     class_registry: &crate::classresolver::Registry,
 ) -> HashSet<*const StmtClassMethod<'a>> {
+    held_back_methods(root, class_registry, true)
+}
+
+/// [`overridden_methods_in`]; without `by_descendants` an override below holds no method back, as in Rector's
+/// return type override guard, which reads the parents only.
+fn held_back_methods<'a>(
+    root: &Node<'a>,
+    class_registry: &crate::classresolver::Registry,
+    by_descendants: bool,
+) -> HashSet<*const StmtClassMethod<'a>> {
     let mut overridden = HashSet::new();
     inspect(root, &mut |node| {
         match node {
@@ -745,7 +686,7 @@ pub fn overridden_methods_in<'a>(
                         && (is_magic_besides_invoke(method)
                             || returns_untyped_this(method)
                             || is_trait_locked(method, trait_fqn, class_registry)
-                            || is_overridden_below_trait_users(method, trait_fqn, class_registry))
+                            || by_descendants && is_overridden_below_trait_users(method, trait_fqn, class_registry))
                     {
                         overridden.insert(std::ptr::from_ref(&**method));
                     }
@@ -756,9 +697,10 @@ pub fn overridden_methods_in<'a>(
                 for method in public_methods(node.stmts.as_deref()) {
                     let resolvable = match (class_fqn, identifier_name(method.name.as_ref())) {
                         (Some(class_fqn), Some(method_name)) if !class_registry.uses_unresolved_trait(class_fqn) => {
-                            class_registry
-                                .descendant_overrides(class_fqn, method_name)
-                                .is_some_and(|overrides| overrides.is_empty())
+                            !by_descendants
+                                || class_registry
+                                    .descendant_overrides(class_fqn, method_name)
+                                    .is_some_and(|overrides| overrides.is_empty())
                         }
                         _ => false,
                     };
@@ -774,12 +716,6 @@ pub fn overridden_methods_in<'a>(
     overridden
 }
 
-/// Whether PHP calls the method by itself. Rector adds no return type to one, except `__invoke()`.
-pub fn is_magic_besides_invoke(method: &StmtClassMethod<'_>) -> bool {
-    identifier_name(method.name.as_ref())
-        .is_some_and(|name| name.starts_with("__") && !name.eq_ignore_ascii_case("__invoke"))
-}
-
 /// Whether a subclass of a class using the trait overrides the method, which a return type would break.
 fn is_overridden_below_trait_users(
     method: &StmtClassMethod<'_>,
@@ -790,6 +726,12 @@ fn is_overridden_below_trait_users(
         && trait_fqn
             .zip(identifier_name(method.name.as_ref()))
             .is_some_and(|(trait_fqn, name)| class_registry.overridden_below_trait_users(trait_fqn, name))
+}
+
+/// Whether PHP calls the method by itself. Rector adds no return type to one, except `__invoke()`.
+pub fn is_magic_besides_invoke(method: &StmtClassMethod<'_>) -> bool {
+    identifier_name(method.name.as_ref())
+        .is_some_and(|name| name.starts_with("__") && !name.eq_ignore_ascii_case("__invoke"))
 }
 
 /// Whether a used trait declares the method abstract with a native return type, which Rector leaves alone.
@@ -874,8 +816,8 @@ struct MethodOwner {
 }
 
 /// The method gate of a rule typing public and protected class methods.
-/// As Rector, beyond [`overridden_methods_in`] it holds back magic methods but
-/// `__invoke()`, methods of an abstract class, methods a native parent declares, methods of a class with a
+/// As Rector, it reads the parents only, so an override in a subclass holds nothing back. It holds back magic
+/// methods but `__invoke()`, methods of a class using a trait that cannot be read, methods of an abstract class, methods a native parent declares, methods of a class with a
 /// parent that cannot be read, and methods outside a class.
 pub fn public_protected_gate<'a, 'r>(
     root: &Node<'a>,
@@ -884,32 +826,7 @@ pub fn public_protected_gate<'a, 'r>(
 where
     'a: 'r,
 {
-    gate(root, class_registry, HashSet::new())
-}
-
-/// [`overridable_gate`] letting through the methods of [`OverrideCheck::excused`].
-pub fn overridable_gate_excusing<'a, 'r>(
-    root: &Node<'a>,
-    class_registry: &'r crate::classresolver::Registry,
-    check: &OverrideCheck<'a>,
-) -> impl Fn(&StmtClassMethod<'a>) -> bool + use<'a, 'r>
-where
-    'a: 'r,
-{
-    let gate = gate(root, class_registry, check.excused());
-    move |method| has_modifier(method, "private") || gate(method)
-}
-
-/// [`public_protected_gate`] letting through the methods of [`OverrideCheck::excused`].
-pub fn public_protected_gate_excusing<'a, 'r>(
-    root: &Node<'a>,
-    class_registry: &'r crate::classresolver::Registry,
-    check: &OverrideCheck<'a>,
-) -> impl Fn(&StmtClassMethod<'a>) -> bool + use<'a, 'r>
-where
-    'a: 'r,
-{
-    gate(root, class_registry, check.excused())
+    gate(root, class_registry)
 }
 
 /// [`public_protected_gate`] letting private methods through.
@@ -920,20 +837,18 @@ pub fn overridable_gate<'a, 'r>(
 where
     'a: 'r,
 {
-    let gate = gate(root, class_registry, HashSet::new());
+    let gate = gate(root, class_registry);
     move |method| has_modifier(method, "private") || gate(method)
 }
 
 fn gate<'a, 'r>(
     root: &Node<'a>,
     class_registry: &'r crate::classresolver::Registry,
-    excused: HashSet<*const StmtClassMethod<'a>>,
 ) -> impl Fn(&StmtClassMethod<'a>) -> bool + use<'a, 'r>
 where
     'a: 'r,
 {
-    let mut overridden = overridden_methods_in(root, class_registry);
-    overridden.retain(|method| !excused.contains(method));
+    let overridden = held_back_methods(root, class_registry, false);
     let mut owners = std::collections::HashMap::new();
     inspect(root, &mut |node| {
         if let Node::StmtTrait(declaration) = node {
@@ -1564,7 +1479,7 @@ mod tests {
             let mut class_registry = file_registry(root);
             assert_eq!(
                 passing(&class_registry),
-                ["drawn", "declared", "own", "besideNative", "anonymous"]
+                ["drawn", "drawn", "declared", "own", "besideNative", "anonymous"]
             );
 
             let mut signatures = crate::classsignature::Collector::new();
@@ -1574,7 +1489,15 @@ mod tests {
             class_registry.set_signatures(std::sync::Arc::new(signatures));
             assert_eq!(
                 passing(&class_registry),
-                ["drawn", "declared", "own", "besideNative", "besideVendor", "anonymous"]
+                [
+                    "drawn",
+                    "drawn",
+                    "declared",
+                    "own",
+                    "besideNative",
+                    "besideVendor",
+                    "anonymous"
+                ]
             );
         });
     }

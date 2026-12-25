@@ -87,7 +87,8 @@ impl<'a> Flow<'a, '_> {
             Node::ExprErrorSuppress(suppress) => self.optional(suppress.expr.as_ref()),
             Node::ExprVariable(variable) => match identifier_name(variable.name.as_ref())? {
                 "$this" => self.class.has_this.then(|| Atom::Static.into()),
-                name => self.read(name),
+                // an array of known items tells its item reads only: PHPStan may know more of the array itself
+                name => self.read(name).filter(|known| !known.has_items()),
             },
             Node::ScalarLnumber(_) => Some(Atom::Int.into()),
             Node::ScalarDnumber(_) => Some(Atom::Float.into()),
@@ -436,6 +437,15 @@ impl<'a> Flow<'a, '_> {
                 })
             }
             Node::ExprStaticCall(call) => self.static_call(call),
+            Node::ExprArrayDimFetch(fetch) if fetch.dim.is_some() && self.item_type(fetch.var.as_ref()).is_some() => {
+                let item = self.item_type(fetch.var.as_ref())?;
+                self.children(expr, item)
+            }
+            Node::ExprArrayDimFetch(fetch) if fetch.dim.is_some() && matches!(fetch.var, Some(Node::ExprArray(_))) => {
+                let item = self.literal_item_type(fetch.var.as_ref()?);
+                self.optional(fetch.dim.as_ref());
+                item
+            }
             // PHPStan reads an item of a list of strings as a string, whether the key exists or not
             Node::ExprArrayDimFetch(fetch)
                 if fetch.dim.is_some() && fetch.var.as_ref().is_some_and(nativefunction::returns_string_list) =>
@@ -450,6 +460,47 @@ impl<'a> Flow<'a, '_> {
                 self.children(expr, Type::never());
                 None
             }
+        }
+    }
+
+    /// Walks an array literal and gives the one type all its items share, which any item read of it has.
+    fn literal_item_type(&mut self, literal: &Node<'a>) -> Option<Type> {
+        let Node::ExprArray(array) = literal else {
+            return None;
+        };
+        let mut shared: Option<Option<Type>> = None;
+        for item in array.items.iter().flatten() {
+            let Node::ExprArrayItem(item) = item else {
+                continue;
+            };
+            // the slot after a trailing comma
+            if item.val.is_none() {
+                continue;
+            }
+            self.optional(item.key.as_ref());
+            let value = self.optional(item.val.as_ref());
+            let plain = item.ellipsis_tkn.is_none() && item.ampersand_tkn.is_none();
+            shared = Some(match shared {
+                None => value.filter(|_| plain),
+                Some(known) => known
+                    .zip(value)
+                    .filter(|(known, value)| plain && known == value)
+                    .map(|(known, _)| known),
+            });
+        }
+        self.record(literal, Some(Atom::ARRAY.into()));
+        shared.flatten()
+    }
+
+    /// The type of every item of the array a variable holds, as `preg_match()` fills one.
+    fn item_type(&self, array: Option<&Node<'a>>) -> Option<Type> {
+        let Some(Node::ExprVariable(variable)) = array else {
+            return None;
+        };
+        let known = self.read(identifier_name(variable.name.as_ref())?)?;
+        match known.atoms() {
+            [Atom::Array(Some(items))] => items.value.clone(),
+            _ => None,
         }
     }
 

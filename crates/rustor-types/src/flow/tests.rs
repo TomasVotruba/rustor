@@ -759,3 +759,78 @@ fn reads_the_declared_type_of_a_parameter_taking_a_variable_by_reference() {
         ["array"]
     );
 }
+
+#[test]
+fn reads_an_item_of_the_matches_of_preg_match_as_a_string() {
+    assert_eq!(
+        returned(
+            "function first($text) { preg_match('/a/', $text, $matches); return $matches[0]; }
+            function either($text) { preg_match('/(a)/', $text, $matches); return $matches[1] ?? $matches[0]; }
+            function found($text) { if (! preg_match('/a/', $text, $matches)) { throw new Exception(); } return $matches[0]; }"
+        ),
+        ["string", "string", "string"]
+    );
+    // a flag changes what the items hold, no match leaves no item, and PHPStan may know more of the array itself
+    assert_eq!(
+        returned(
+            "function flagged($text) { preg_match('/a/', $text, $matches, PREG_OFFSET_CAPTURE); return $matches[0]; }
+            function missed($text) { if (! preg_match('/a/', $text, $matches)) { return $matches[0]; } return 'a'; }
+            function written($text) { preg_match('/a/', $text, $matches); $matches[0] = 1; return $matches[0]; }
+            function whole($text) { preg_match('/a/', $text, $matches); return $matches; }
+            function all($text) { preg_match_all('/a/', $text, $matches); return $matches[0]; }
+            function shifted($text) { preg_match('/a/', $text, $matches); array_shift($matches); return $matches; }"
+        ),
+        ["-", "-", "string", "-", "-", "-", "-"]
+    );
+}
+
+#[test]
+fn narrows_a_callable_or_an_iterable_by_a_string_or_array_check() {
+    assert_eq!(
+        returned(
+            "function name(callable|string|null $value) { if (is_string($value)) { return $value; } return $value; }
+            function items(iterable|int $value) { return is_array($value) ? $value : []; }
+            function count(callable|int $value) { if (is_int($value)) { return $value; } return 1; }"
+        ),
+        ["string", "-", "array", "-", "int"]
+    );
+}
+
+#[test]
+fn reads_an_item_of_an_array_literal_by_the_type_its_items_share() {
+    assert_eq!(
+        returned(
+            "function name($key) { return ['a' => 'first', 'b' => 'second',][$key]; }
+            function count($key) { return [1, 2, 3][$key]; }
+            function mixed($key) { return ['a' => 'first', 'b' => 2][$key]; }
+            function unknown($key, $value) { return ['a' => 'first', 'b' => $value][$key]; }
+            function spread($key, array $more) { return ['a', ...$more][$key]; }
+            function none($key) { return [][$key]; }"
+        ),
+        ["string", "int", "-", "-", "-", "-"]
+    );
+}
+
+#[test]
+fn narrows_what_names_an_existing_class_to_a_string() {
+    assert_eq!(
+        returned(
+            "function name($class) { if (class_exists($class)) { return $class; } return $class; }
+            function contract(?string $name) { return interface_exists($name) ? $name : $name; }"
+        ),
+        ["string", "-", "string|null"]
+    );
+}
+
+#[test]
+fn narrows_an_object_check() {
+    assert_eq!(
+        returned(
+            "function name($value) { if (is_object($value)) { return $value::class; } return $value; }
+            function named($value) { if (is_object($value)) { return get_class($value); } return get_class($value); }
+            function item(Item|string $value) { if (is_object($value)) { return $value; } return $value; }
+            function call(callable|string $value) { if (is_object($value)) { return $value; } return $value; }"
+        ),
+        ["string", "-", "string", "-", "\\Item", "string", "-", "-"]
+    );
+}

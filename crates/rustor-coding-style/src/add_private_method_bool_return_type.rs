@@ -487,7 +487,7 @@ final class Validator
     }
 
     #[test]
-    fn public_protected_leaves_a_method_a_subclass_overrides_untouched() {
+    fn public_protected_types_a_method_a_subclass_overrides() {
         assert_rule(
             &AddPrivateMethodBoolReturnType::public_protected(None, None),
             r#"<?php
@@ -508,7 +508,7 @@ class Child extends Validator
             r#"<?php
 class Validator
 {
-    public function isValid()
+    public function isValid(): bool
     {
         return true;
     }

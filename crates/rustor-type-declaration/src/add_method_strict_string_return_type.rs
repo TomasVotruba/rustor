@@ -6,8 +6,8 @@
 //! declaring `string`. Returns all of one kind a sibling rule covers are left
 //! to it. Requires PHP 7.0+.
 //!
-//! A public or protected method is held back when a subclass overrides it or
-//! its hierarchy cannot be proven.
+//! A public or protected method is held back when its hierarchy cannot be
+//! proven; as in Rector, an override in a subclass holds nothing back.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -52,8 +52,8 @@ impl AddMethodStrictStringReturnType {
         }
     }
 
-    /// Resolves subclasses against project-wide data, so an override declared
-    /// in another file blocks the change.
+    /// Resolves the hierarchy against project-wide data, so a parent declared
+    /// in another file is read.
     pub fn with_registry(php_version: Option<Version>, class_registry: Arc<Registry>) -> Self {
         AddMethodStrictStringReturnType {
             php_version,
@@ -460,7 +460,7 @@ mod tests {
                 method("public ", "$value", "", "yield 1;\n        return $value . 'x';"),
                 method("public ", "$value", "", "yield 1;\n        return $value . 'x';"),
             ),
-            // leaves a public method a subclass overrides untouched
+            // types a public method a subclass overrides, as Rector
             (
                 r#"<?php
 class Repository
@@ -481,7 +481,7 @@ class SpecialRepository extends Repository
                 r#"<?php
 class Repository
 {
-    public function handle($value)
+    public function handle($value): string
     {
         return $value . 'x';
     }
@@ -530,7 +530,7 @@ class SpecialRepository extends Repository
 }"#
                 .to_string(),
             ),
-            // leaves a trait method a subclass of its user overrides untouched
+            // types a trait method a subclass of its user overrides, as Rector
             (
                 r#"<?php
 trait FormatsNames
@@ -555,7 +555,7 @@ class SpecialRepository extends Repository
                 r#"<?php
 trait FormatsNames
 {
-    public function handle($value)
+    public function handle($value): string
     {
         return $value . 'x';
     }
@@ -573,7 +573,7 @@ class SpecialRepository extends Repository
 }"#
                 .to_string(),
             ),
-            // leaves a public method a subclass draws in from a trait untouched
+            // types a public method a subclass draws in from a trait, as Rector
             (
                 r#"<?php
 class Repository
@@ -598,7 +598,7 @@ class SpecialRepository extends Repository
                 r#"<?php
 class Repository
 {
-    public function handle($value)
+    public function handle($value): string
     {
         return $value . 'x';
     }

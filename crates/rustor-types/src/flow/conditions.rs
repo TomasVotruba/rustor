@@ -294,6 +294,14 @@ impl<'a> Flow<'a, '_> {
 
     /// `is_string($value)` and alike.
     fn narrow_check(&self, condition: &Node<'a>, call: &ExprFunctionCall<'a>, env: Env<'a>) -> Split<'a> {
+        // without a match the array is empty, and PHPStan reads no item of it
+        if let Some(matches) = super::calls::preg_matches(call) {
+            let (holds, mut fails) = self.unclear(condition, env);
+            if let Some(fails) = &mut fails {
+                fails.narrow(Place::Variable(matches), Some(Atom::ARRAY.into()));
+            }
+            return (holds, fails);
+        }
         let checked = single_name_part(call.function.as_ref()).and_then(|part| {
             Some(match text(part.value).to_ascii_lowercase().as_str() {
                 "is_string" => Type::from(Atom::String),
@@ -303,6 +311,9 @@ impl<'a> Flow<'a, '_> {
                 // a list on success, any value still on failure
                 "is_array" | "array_is_list" => Atom::ARRAY.into(),
                 "is_null" => Atom::Null.into(),
+                "is_object" => Atom::Object.into(),
+                // a class-string on success, any value still on failure
+                "class_exists" | "interface_exists" | "trait_exists" | "enum_exists" => Atom::String.into(),
                 _ => return None,
             })
         });
@@ -312,10 +323,29 @@ impl<'a> Flow<'a, '_> {
         let Some(place) = argument.expr.as_ref().and_then(subject) else {
             return both(env);
         };
-        let is_list_check = single_name_part(call.function.as_ref())
-            .is_some_and(|part| text(part.value).eq_ignore_ascii_case("array_is_list"));
+        let holds_only = single_name_part(call.function.as_ref()).is_some_and(|part| {
+            let name = text(part.value).to_ascii_lowercase();
+            name == "array_is_list" || name.ends_with("_exists")
+        });
         self.split(env, place, |known| {
-            if is_list_check {
+            if checked.is(&Atom::Object) {
+                return match known {
+                    None => (Some(checked.clone()), None),
+                    Some(known)
+                        if known
+                            .atoms()
+                            .iter()
+                            .any(|atom| matches!(atom, Atom::Iterable(_) | Atom::Callable)) =>
+                    {
+                        (None, None)
+                    }
+                    Some(known) => (
+                        Some(known.keep(Atom::is_object)),
+                        Some(known.keep(|atom| !atom.is_object())),
+                    ),
+                };
+            }
+            if holds_only {
                 return (Some(checked.clone()), known.cloned());
             }
             let Some(known) = known else {
@@ -325,13 +355,14 @@ impl<'a> Flow<'a, '_> {
             if checked.atoms() == [Atom::ARRAY] && known.atoms() == [Atom::ITERABLE] {
                 return (Some(checked.clone()), Some(Atom::class("Traversable").into()));
             }
-            // an iterable or a callable may be an array or a string too
+            // an iterable or a callable may be an array or a string too: the check tells which, a failed one little
             if known
                 .atoms()
                 .iter()
                 .any(|atom| matches!(atom, Atom::Iterable(_) | Atom::Callable))
             {
-                return (None, None);
+                let narrowed = checked.is(&Atom::String) || checked.is(&Atom::ARRAY);
+                return (narrowed.then(|| checked.clone()), None);
             }
             (
                 Some(known.keep(|atom| checked.atoms().contains(&atom.base()))),

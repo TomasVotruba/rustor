@@ -27,8 +27,8 @@ impl AddPublicProtectedMethodArrayLiteralReturnType {
         Self::default()
     }
 
-    /// Resolves subclasses against project-wide data, so an override declared
-    /// in another file blocks the change.
+    /// Resolves the hierarchy against project-wide data, so a parent declared
+    /// in another file is read.
     pub fn with_registry(php_version: Option<Version>, class_registry: Arc<Registry>) -> Self {
         AddPublicProtectedMethodArrayLiteralReturnType {
             php_version,
@@ -57,8 +57,7 @@ impl Rule for AddPublicProtectedMethodArrayLiteralReturnType {
                 &built
             }
         };
-        let check = methodreturn::OverrideCheck::new(root, class_registry);
-        let is_typable = methodreturn::overridable_gate_excusing(root, class_registry, &check);
+        let is_typable = methodreturn::overridable_gate(root, class_registry);
         let signatures = ClassHierarchy::signatures(class_registry);
         let flow = context.types(root, signatures);
         let mut resolve = methodreturn::direct_array_return(flow);
@@ -67,7 +66,6 @@ impl Rule for AddPublicProtectedMethodArrayLiteralReturnType {
             root,
             // no visibility modifier means public; the constructor family cannot carry a return type
             &mut |method| !has_modifier(method, "private") && !is_return_type_forbidden(method) && is_typable(method),
-            &|method, type_name| check.fits(method, type_name, class_registry),
             &mut resolve,
         )
     }
@@ -347,7 +345,7 @@ class Repository
     }
 
     #[test]
-    fn leaves_a_public_method_a_same_file_subclass_overrides_untouched() {
+    fn types_a_public_method_a_same_file_subclass_overrides() {
         assert_rule(
             &AddPublicProtectedMethodArrayLiteralReturnType::new(),
             r#"<?php
@@ -369,7 +367,7 @@ class ChildRepository extends Repository
             r#"<?php
 class Repository
 {
-    public function items()
+    public function items(): array
     {
         return [1];
     }
