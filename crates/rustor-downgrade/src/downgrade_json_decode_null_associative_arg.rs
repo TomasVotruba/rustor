@@ -11,7 +11,6 @@ use rustor_base::rule::internal::boolexpr::is_bool;
 use rustor_base::rule::internal::downgrade::{bool_properties, node_id, replace_expression, replace_with_parent};
 use rustor_base::rule::internal::flow::{Type, TypeMap};
 use rustor_base::rule::internal::funccall::{is_constant, single_name_part};
-use rustor_base::rule::internal::nativetype::{Kind, Resolver};
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::inspect;
 use rustor_base::rule::internal::propertyinit::{this_property_name, variable_name};
@@ -52,7 +51,6 @@ impl Rule for DowngradeJsonDecodeNullAssociativeArg {
 /// The code each associative argument to rewrite becomes, by node id.
 fn replacements<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize, String> {
     let mut found = HashMap::new();
-    let mut resolver = None;
     let mut types = None;
     let not_null = not_null_arguments(root);
     inspect(root, &mut |node| {
@@ -91,10 +89,9 @@ fn replacements<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize
             found.insert(node_id(expr), "true".to_string());
             return true;
         }
-        let resolver = resolver.get_or_insert_with(|| Resolver::cached(root, context));
         let types = types.get_or_insert_with(|| context.file_types_alone(root));
         if not_null.contains(&node_id(expr))
-            || resolver.kind(expr) == Kind::Bool
+            || types.bound(expr).is_some_and(Type::is_bool)
             || is_documented_bool(types, expr)
             || !sideeffect::free(expr)
         {

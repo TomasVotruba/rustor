@@ -18,8 +18,7 @@ use php_parser::visitor::walk_mut::for_each_child_mut;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope;
-use rustor_base::rule::internal::flow::{Atom, TypeMap};
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
+use rustor_base::rule::internal::flow::{Atom, Type, TypeMap};
 use rustor_base::rule::internal::nodeutil::{identifier_name, node_id};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, expression_statements, inspect, leading_token, remove_statements, rewrite_statements,
@@ -52,7 +51,7 @@ impl Rule for RemoveDeadStatement {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let analysis = Analysis::new(root, context, context.types(root, self.signatures.as_deref()));
+        let analysis = Analysis::new(root, context.types(root, self.signatures.as_deref()));
         let arena = context.arena;
         let mut changed = false;
         rewrite_statements(root, &mut |statements| changed |= analysis.clean(arena, statements));
@@ -70,13 +69,12 @@ struct Analysis {
 }
 
 impl Analysis {
-    fn new<'a>(root: &Node<'a>, context: &FileContext<'a>, types: Rc<TypeMap>) -> Self {
-        let resolver = LazyResolver::cached(root, context);
+    fn new(root: &Node<'_>, types: Rc<TypeMap>) -> Self {
         let mut objects = HashSet::new();
         inspect(root, &mut |node| {
             if let Node::ExprArrayDimFetch(dim_fetch) = node
                 && let Some(var) = &dim_fetch.var
-                && resolver.kind(var) == Kind::Object
+                && types.bound(var).is_some_and(Type::is_object)
             {
                 objects.insert(node_id(var));
             }

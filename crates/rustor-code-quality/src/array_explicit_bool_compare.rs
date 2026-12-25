@@ -12,7 +12,6 @@ use php_parser::token::TokenId;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia, token_comments};
 use rustor_base::rule::internal::tokens;
 
@@ -36,7 +35,7 @@ impl Rule for ArrayExplicitBoolCompare {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let arrays = array_conditions(root, context, &context.types(root, self.signatures.as_deref()));
+        let arrays = array_conditions(root, &context.types(root, self.signatures.as_deref()));
         if arrays.is_empty() {
             return false;
         }
@@ -56,8 +55,7 @@ impl Rule for ArrayExplicitBoolCompare {
 }
 
 /// The variables, bare or negated in a condition, that hold an array.
-fn array_conditions<'a>(root: &Node<'a>, context: &FileContext<'a>, types: &TypeMap) -> HashSet<*const ()> {
-    let resolver = LazyResolver::cached(root, context);
+fn array_conditions(root: &Node<'_>, types: &TypeMap) -> HashSet<*const ()> {
     let mut arrays = HashSet::new();
     inspect(root, &mut |node| {
         let condition = match node {
@@ -71,8 +69,7 @@ fn array_conditions<'a>(root: &Node<'a>, context: &FileContext<'a>, types: &Type
             other => other,
         };
         if let Some(variable @ Node::ExprVariable(own)) = variable
-            && (resolver.kind(variable) == Kind::Array
-                || types.get_defined(variable).is_some_and(|known| known.is(&Atom::ARRAY)))
+            && types.get_defined(variable).is_some_and(|known| known.is(&Atom::ARRAY))
         {
             arrays.insert(address(own));
         }

@@ -9,7 +9,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::doctrine::{
     COLLECTION_CLASS, each_method, is_name, new_array_collection, node_address,
 };
-use rustor_base::rule::internal::nativetype::{self, Kind};
+use rustor_base::rule::internal::flow::Atom;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 
 /// Wraps the returned arrays.
@@ -26,7 +26,7 @@ impl Rule for ReturnArrayToNewArrayCollection {
         let mut wrapped = HashSet::new();
         {
             let tree: &Node<'a> = root;
-            let mut resolver = None;
+            let types = context.file_object_types(tree);
             each_method(tree, &mut |_, method| {
                 let Some(body) = method.stmt.as_ref() else {
                     return;
@@ -34,7 +34,6 @@ impl Rule for ReturnArrayToNewArrayCollection {
                 if !is_name(method.return_type.as_ref(), COLLECTION_CLASS) {
                     return;
                 }
-                let resolver = resolver.get_or_insert_with(|| nativetype::Resolver::cached(tree, context));
                 inspect(body, &mut |node| match node {
                     Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => {
                         false
@@ -43,7 +42,7 @@ impl Rule for ReturnArrayToNewArrayCollection {
                         if statement
                             .expr
                             .as_ref()
-                            .is_some_and(|expr| resolver.kind(expr) == Kind::Array)
+                            .is_some_and(|expr| types.bound(expr).is_some_and(|known| known.is(&Atom::ARRAY)))
                         {
                             wrapped.insert(node_address(node));
                         }
