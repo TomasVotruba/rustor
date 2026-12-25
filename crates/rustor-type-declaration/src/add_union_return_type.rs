@@ -940,6 +940,38 @@ mod tests {
     }
 
     #[test]
+    fn puts_the_array_both_branches_hold_last() {
+        check(
+            &method(
+                "public function run($value)",
+                "return $value ? preg_split('/,/', $value) : [$value];",
+            ),
+            &method(
+                "public function run($value): false|array",
+                "return $value ? preg_split('/,/', $value) : [$value];",
+            ),
+        );
+    }
+
+    #[test]
+    fn types_a_string_parameter_a_branch_decodes() {
+        let body = "if ($value) {\n            $key = base64_decode($key);\n        }\n        return $key;";
+        check(
+            &method("public function run(string $key, $value)", body),
+            &method("public function run(string $key, $value): string|false", body),
+        );
+    }
+
+    #[test]
+    fn leaves_a_decoded_string_returned_on_its_own_untouched() {
+        let body = "if ($value) {\n            return base64_decode($value);\n        }\n        return 1;";
+        check(
+            &method("public function run($value)", body),
+            &method("public function run($value)", body),
+        );
+    }
+
+    #[test]
     fn widens_true_to_bool_before_php_8_2() {
         check(
             &method(

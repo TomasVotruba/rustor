@@ -329,8 +329,12 @@ pub fn returns_string_list(expr: &Node<'_>) -> bool {
 fn union_return_type_of(name: &str) -> Option<&'static str> {
     let type_name = match name {
         "abs" => "float|int",
-        "file_get_contents" | "json_encode" | "ob_get_clean" | "ob_get_contents" | "realpath" => "string|false",
+        "apcu_dec" | "apcu_inc" => "false|int",
+        "file_get_contents" | "json_encode" | "ob_get_clean" | "ob_get_contents" | "realpath" | "zstd_compress" => {
+            "string|false"
+        }
         "pathinfo" => "array|string",
+        "preg_split" => "array|false",
         "strpos" | "strrpos" => "int|false",
         "time_nanosleep" => "array|bool",
         _ => return None,

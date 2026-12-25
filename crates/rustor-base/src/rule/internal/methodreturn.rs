@@ -95,8 +95,9 @@ pub fn type_identifier<'a>(arena: &'a Arena, type_name: &str) -> Node<'a> {
 }
 
 /// Whether a statement is guaranteed to return or throw on every path, so
-/// control never falls through to an implicit `return null`. Loops may run
-/// zero times, so they never count.
+/// control never falls through to an implicit `return null`. A loop may run
+/// zero times, so it counts only as `while (true)` or `do` without a break,
+/// continue or goto, as Rector reads it.
 pub fn always_returns(stmt: &Node<'_>) -> bool {
     match stmt {
         Node::StmtReturn(node) => node.expr.is_some(),
@@ -115,8 +116,27 @@ pub fn always_returns(stmt: &Node<'_>) -> bool {
         }
         Node::StmtCatch(node) => last_always_returns(node.stmts.as_deref()),
         Node::StmtSwitch(node) => switch_always_returns(stmt, node),
+        Node::StmtWhile(node) => {
+            node.cond.as_ref().is_some_and(super::boolexpr::is_true) && !has_loop_control(node.stmt.as_ref())
+        }
+        Node::StmtDo(node) => {
+            (node.cond.as_ref().is_some_and(super::boolexpr::is_true) || node.stmt.as_ref().is_some_and(always_returns))
+                && !has_loop_control(node.stmt.as_ref())
+        }
         _ => false,
     }
+}
+
+/// Whether a loop body holds a break, continue or goto of its own, one of a nested loop included.
+fn has_loop_control(body: Option<&Node<'_>>) -> bool {
+    let mut found = false;
+    if let Some(body) = body {
+        inspect(body, &mut |node| {
+            found |= matches!(node, Node::StmtBreak(_) | Node::StmtContinue(_) | Node::StmtGoto(_));
+            !found && !matches!(node, Node::StmtClass(_) | Node::StmtFunction(_) | Node::ExprClosure(_))
+        });
+    }
+    found
 }
 
 /// A switch returns on every path when a default case catches every unmatched
@@ -1366,6 +1386,16 @@ mod tests {
             ("switch ($a) { case 1: return 1; }", false),
             ("switch ($a) { case 1: break; default: return 2; }", false),
             ("exit;", false),
+            ("while (true) { if ($a) { return 1; } }", true),
+            ("while (true) { if ($a) { break; } return 1; }", false),
+            (
+                "while (true) { $f = function () { foreach ([] as $b) { break; } }; return 1; }",
+                true,
+            ),
+            ("while ($a) { return 1; }", false),
+            ("do { return 1; } while ($a);", true),
+            ("do { if ($a) { continue; } return 1; } while ($a);", false),
+            ("do { $a++; } while (true);", true),
         ] {
             let source = format!("<?php class A {{ function f() {{ {body} }} }}");
             method_body(&source, |stmt| assert_eq!(always_returns(stmt), expected, "{body}"));
