@@ -17,7 +17,7 @@ use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::Kind as NativeKind;
-use rustor_base::rule::internal::nativetype::Resolver;
+use rustor_base::rule::internal::localvalue::Values;
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, name_part, text};
 use rustor_base::rule::internal::nodewalk::{
     clone, indentation, inspect, leading_token, reindent, rewrite_statements, set_leading_trivia, token_text,
@@ -969,7 +969,7 @@ fn keyword<'a>(arena: &'a Arena, id: TokenId, value: &str, leading: &str) -> &'a
 /// literal, a typed parameter or a local, and the value of a class constant
 /// this file declares. Switches are keyed by address.
 struct TypeResolver<'t, 'a> {
-    native: Resolver<'t, 'a>,
+    native: Values<'t, 'a>,
     kinds: Types<'t>,
     /// The class each switch sits in
     class_of: HashMap<usize, &'t StmtClass<'a>>,
@@ -986,7 +986,7 @@ struct NativeArm {
 }
 
 impl<'t, 'a> TypeResolver<'t, 'a> {
-    fn new(root: &'t Node<'a>, context: &FileContext<'a>) -> Self {
+    fn new(root: &'t Node<'a>, context: &'t FileContext<'a>) -> Self {
         let mut class_of = HashMap::new();
         let mut function_of = HashMap::new();
         inspect(root, &mut |node| {
@@ -1013,7 +1013,7 @@ impl<'t, 'a> TypeResolver<'t, 'a> {
             true
         });
         TypeResolver {
-            native: Resolver::cached(root, context),
+            native: Values::new(root, context),
             kinds: context.file_object_types(root),
             class_of,
             function_of,
@@ -1089,7 +1089,7 @@ impl<'t, 'a> TypeResolver<'t, 'a> {
             return type_text.contains("string") || type_text.contains("scalar");
         }
         matches!(
-            self.native.value(expr),
+            self.native.get(expr),
             Some(Node::ExprTernary(_) | Node::ExprBinaryCoalesce(_) | Node::ExprFunctionCall(_))
         )
     }

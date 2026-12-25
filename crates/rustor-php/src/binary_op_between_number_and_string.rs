@@ -16,7 +16,7 @@ use php_parser::version::Version;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::Kind;
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::nativetype::{LazyResolver, Resolver};
+use rustor_base::rule::internal::localvalue::Values;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token};
 use rustor_base::rule::internal::phpstring;
@@ -56,7 +56,7 @@ impl Rule for BinaryOpBetweenNumberAndString {
         }
         let mut zeros = HashMap::new();
         {
-            let resolver = LazyResolver::cached(root, context);
+            let resolver = Values::new(root, context);
             let kinds = context.file_object_types(root);
             walk(root, &(&resolver, &kinds), &HashSet::new(), &mut zeros);
         }
@@ -84,7 +84,7 @@ impl Rule for BinaryOpBetweenNumberAndString {
 /// Collects the operations under node to rewrite, non_null naming the
 /// variables a guard around them has proven not null.
 /// The values the locals were assigned and the types of the flow pass.
-type Sources<'r, 't, 'a> = (&'r Resolver<'t, 'a>, &'r Types<'t>);
+type Sources<'r, 't, 'a> = (&'r Values<'t, 'a>, &'r Types<'t>);
 
 fn walk(node: &Node<'_>, resolver: &Sources<'_, '_, '_>, non_null: &HashSet<String>, zeros: &mut HashMap<usize, Zero>) {
     inspect(node, &mut |child| {
@@ -273,7 +273,7 @@ fn zero_literal<'a>(arena: &'a Arena, kind: Kind, trivia: tokens::Trivia<'a>) ->
 /// is_numeric() rejects.
 fn is_non_numeric_string(resolver: &Sources<'_, '_, '_>, operand: &Node<'_>) -> bool {
     match operand {
-        Node::ExprVariable(_) => resolver.0.value(operand).is_some_and(is_non_numeric_literal),
+        Node::ExprVariable(_) => resolver.0.get(operand).is_some_and(is_non_numeric_literal),
         _ => is_non_numeric_literal(operand),
     }
 }
@@ -461,9 +461,11 @@ final class SkipLeadingNumber
     }
 
     #[test]
-    fn keeps_a_local_reassigned_later() {
-        let source = "<?php\nfunction run() {\n    $name = 'Tom';\n    $value = 5 * $name;\n    $name = '7';\n}\n";
-        assert_default(source, source);
+    fn rewrites_a_local_reassigned_later() {
+        assert_default(
+            "<?php\nfunction run() {\n    $name = 'Tom';\n    $value = 5 * $name;\n    $name = '7';\n}\n",
+            "<?php\nfunction run() {\n    $name = 'Tom';\n    $value = 5 * 0;\n    $name = '7';\n}\n",
+        );
     }
 
     #[test]

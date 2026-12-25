@@ -9,6 +9,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprFunctionCall, ExprPropertyFetch, Node};
@@ -20,13 +21,14 @@ use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::{Collector, Method};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::positional_arguments;
+use rustor_base::rule::internal::docitemkind::non_empty_item_kind;
+use rustor_base::rule::internal::flow::Kind;
 use rustor_base::rule::internal::flow::Type;
 use rustor_base::rule::internal::funccall::single_name_part;
+use rustor_base::rule::internal::localvalue::Values;
 use rustor_base::rule::internal::nativefunction;
-use rustor_base::rule::internal::nativetype::{Kind, Options, Resolver, non_empty_item_kind};
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_text, node_id, text};
 use rustor_base::rule::internal::nodewalk::{self, comment_text, leading_token, set_leading_trivia, token_comments};
-use rustor_base::rule::internal::phpunit::TestClasses;
 use rustor_base::rule::internal::precedence;
 use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::truthycall::truthy_repeated_calls;
@@ -70,28 +72,17 @@ impl RemoveRecasting {
 
     /// The casts, by address, whose operand provably has the cast's type.
     fn redundant_casts(&self, root: &Node<'_>, context: &FileContext<'_>) -> HashSet<usize> {
-        // a variable passed to a PHPUnit assert or to a method taking every argument by value keeps its type
-        let by_value_asserts =
-            TestClasses::with_class_registry(root, self.class_registry.as_deref()).by_value_assert_calls(root);
-        let by_value_calls = self.by_value_member_calls(root, context);
         // php 8.0 changed the return type of some native functions, e.g. substr() returned false before
         let before_php80 = self
             .php_version
             .is_some_and(|version| version.less(&Version::new(8, 0)));
-        let by_value_call =
-            |call: &Node<'_>| by_value_asserts.contains(call) || by_value_calls.contains(&node_id(call));
-        let options = Options {
-            native_functions: true,
-            before_php80,
-            typed_properties: true,
-            full_types: false,
-            class_constants: false,
-            merged_writes: false,
-        };
-        let resolver = Resolver::with_options(root, &by_value_call, options).with_narrowing(root);
         let project = match self.signatures.as_deref() {
             Some(signatures) if !before_php80 => Some(context.types(root, Some(signatures))),
             _ => None,
+        };
+        let resolver = match &project {
+            Some(project) => Values::of(root, Rc::clone(project)),
+            None => Values::new(root, context),
         };
         let file = if before_php80 {
             context.file_object_types_before_php80(root)
@@ -188,7 +179,7 @@ impl RemoveRecasting {
     /// The kind `end()`, `reset()` or `current()` returns on a local holding the result of a project function whose
     /// docblock gives a non-empty array of items of one kind. Rector asks PHPStan for the type of a native function
     /// call with the docblocks read, not just the native type.
-    fn pointer_kind(&self, operand: &Node<'_>, resolver: &Resolver<'_, '_>, namespace: &str) -> Kind {
+    fn pointer_kind(&self, operand: &Node<'_>, resolver: &Values<'_, '_>, namespace: &str) -> Kind {
         let (Some(signatures), Node::ExprFunctionCall(call)) = (self.signatures.as_deref(), operand) else {
             return Kind::Unknown;
         };
@@ -207,64 +198,12 @@ impl RemoveRecasting {
         let Some([argument]) = arguments.as_deref() else {
             return Kind::Unknown;
         };
-        let Some(Node::ExprFunctionCall(source)) = argument.expr.as_ref().and_then(|expr| resolver.last_value(expr))
-        else {
+        let Some(Node::ExprFunctionCall(source)) = argument.expr.as_ref().and_then(|expr| resolver.get(expr)) else {
             return Kind::Unknown;
         };
         project_function(source, signatures, namespace).map_or(Kind::Unknown, |function| {
             non_empty_item_kind(&function.raw_doc_return_type)
         })
-    }
-
-    /// The method and static calls, by address, whose object or class is proven and every method they may reach
-    /// takes the passed arguments by value. An override must take the same parameters by reference, so it holds
-    /// for any subclass; an argument past the declared parameters could bind an extra one of an override.
-    fn by_value_member_calls(&self, root: &Node<'_>, context: &FileContext<'_>) -> HashSet<usize> {
-        let mut calls = HashSet::new();
-        let Some(signatures) = self.signatures.as_deref() else {
-            return calls;
-        };
-        let objects = context.object_types(root, Some(signatures));
-        scope::walk(root, &mut |node, scope| {
-            let (class_names, method, arguments) = match node {
-                Node::ExprMethodCall(call) => (
-                    call.var.as_ref().and_then(|object| objects.object_types(object, scope)),
-                    call.method.as_ref(),
-                    &call.args,
-                ),
-                Node::ExprStaticCall(call) => (
-                    call.class.as_ref().and_then(|class| objects.class_types(class, scope)),
-                    call.call.as_ref(),
-                    &call.args,
-                ),
-                _ => return,
-            };
-            let (Some(class_names), Some(method_name)) = (class_names, identifier_name(method)) else {
-                return;
-            };
-            let arguments: Vec<_> = arguments.iter().flatten().collect();
-            let positional = arguments.iter().all(|argument| {
-                matches!(argument, Node::Argument(argument) if argument.name.is_none() && argument.variadic_tkn.is_none())
-            });
-            if class_names.is_empty() || !positional {
-                return;
-            }
-            let by_value = class_names.iter().all(|class_name| {
-                signatures
-                    .declared_method(class_name, method_name)
-                    .is_some_and(|method| {
-                        arguments.len() <= method.params.len()
-                            && method
-                                .params
-                                .iter()
-                                .all(|parameter| !parameter.by_reference && !parameter.variadic)
-                    })
-            });
-            if by_value {
-                calls.insert(node_id(node));
-            }
-        });
-        calls
     }
 
     /// Types, by address, each method call whose object is proven to be of classes that all declare the method

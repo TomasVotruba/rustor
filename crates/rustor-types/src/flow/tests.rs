@@ -987,3 +987,43 @@ fn narrows_a_truthy_int_to_two_ranges() {
         ["int"]
     );
 }
+
+/// Whether the variable each `return` reads still holds the expression it was assigned.
+fn holds_value(source: &str) -> Vec<bool> {
+    with_root(&format!("<?php\n{source}"), |_, root| {
+        let types = TypeMap::of(root, None);
+        let mut found = Vec::new();
+        inspect(root, &mut |node| {
+            if let Node::StmtReturn(statement) = node
+                && let Some(expr) = &statement.expr
+            {
+                found.push(types.value_id(expr).is_some());
+            }
+            true
+        });
+        found
+    })
+}
+
+#[test]
+fn follows_the_expression_a_variable_was_assigned() {
+    let cases = [
+        ("$a = find(); return $a;", true),
+        ("$a = find(); $a = other(); return ($a);", true),
+        ("$a = find(); log($a); return $a;", true),
+        ("$a = find(); end($a); return $a;", true),
+        ("$a = find(); sort($a); return $a;", false),
+        ("$a = find(); $a .= 'x'; return $a;", false),
+        ("$a = find(); if ($b) { $a = other(); } return $a;", false),
+        ("$a = find(); foreach ($b as $item) { $a = other(); } return $a;", false),
+        ("$a = find(); $c = &$a; return $a;", false),
+        ("return $b;", false),
+    ];
+    for (body, expected) in cases {
+        assert_eq!(
+            holds_value(&format!("function run($b) {{ {body} }}")),
+            [expected],
+            "{body}"
+        );
+    }
+}

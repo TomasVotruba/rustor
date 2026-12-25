@@ -11,7 +11,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::downgrade::{self, Parent, node_id};
 use rustor_base::rule::internal::flow::Kind;
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::nativetype::Resolver;
+use rustor_base::rule::internal::localvalue::Values;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::sideeffect;
 use rustor_base::rule::internal::snippet::parse_expression;
@@ -67,7 +67,7 @@ impl Rule for DowngradeArrayFilterNullableCallback {
 /// whose callback may be null.
 fn changes<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize, Change> {
     let mut changes = HashMap::new();
-    let mut resolver: Option<Resolver<'_, '_>> = None;
+    let mut resolver: Option<Values<'_, '_>> = None;
     let kinds = context.file_object_types(root);
     inspect(root, &mut |node| {
         let Some(call) = array_filter_call(node) else {
@@ -80,7 +80,7 @@ fn changes<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usize, Cha
             changes.insert(node_id(node), Change::DropCallback);
             return true;
         }
-        let resolver = resolver.get_or_insert_with(|| Resolver::cached(root, context));
+        let resolver = resolver.get_or_insert_with(|| Values::new(root, context));
         if !may_be_null(callback, resolver, &kinds) {
             return true;
         }
@@ -110,7 +110,7 @@ fn argument_expr<'t, 'a>(call: &'t ExprFunctionCall<'a>, index: usize) -> Option
 /// effects that nothing proves non-null: not a literal callable, a typed
 /// parameter or a local seeded with one, nor a callback a ternary already
 /// guards.
-fn may_be_null(callback: &Node<'_>, resolver: &Resolver<'_, '_>, kinds: &Types<'_>) -> bool {
+fn may_be_null(callback: &Node<'_>, resolver: &Values<'_, '_>, kinds: &Types<'_>) -> bool {
     if !sideeffect::free(callback) {
         return false;
     }
@@ -120,7 +120,7 @@ fn may_be_null(callback: &Node<'_>, resolver: &Resolver<'_, '_>, kinds: &Types<'
     if kinds.kind(callback) != Kind::Unknown {
         return false;
     }
-    !resolver.value(callback).is_some_and(is_literal_callable)
+    !resolver.get(callback).is_some_and(is_literal_callable)
 }
 
 fn is_literal_callable(node: &Node<'_>) -> bool {

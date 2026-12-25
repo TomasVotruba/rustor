@@ -25,7 +25,7 @@ use rustor_base::rule::internal::literalvalue::is_non_numeric_string;
 use rustor_base::classsignature::ConstantLookup;
 use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::flow::{Atom, Kind, Type, TypeMap};
-use rustor_base::rule::internal::nativetype::Resolver;
+use rustor_base::rule::internal::localvalue::Values;
 use rustor_base::rule::internal::nodeutil::{identifier_name, node_id, text};
 use rustor_base::rule::internal::types;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
@@ -156,7 +156,7 @@ fn same_typed_comparisons<'a>(
     collector: Option<&Collector>,
 ) -> HashSet<usize> {
     let types = Types {
-        resolver: Resolver::cached(root, context),
+        resolver: Values::new(root, context),
         kinds: if native_functions {
             context.file_object_types(root)
         } else {
@@ -202,7 +202,7 @@ fn have_same_type(left: &Node<'_>, right: &Node<'_>, types: &Types<'_, '_, '_>) 
 /// The types of the flow pass, extended for this rule.
 struct Types<'t, 'a, 'l> {
     /// Reads the value a local was assigned
-    resolver: Resolver<'t, 'a>,
+    resolver: Values<'t, 'a>,
     kinds: types::Types<'t>,
     /// Whether native functions are typed by their PHP 8.0+ signatures
     native_functions: bool,
@@ -276,7 +276,7 @@ impl Types<'_, '_, '_> {
             return kind;
         }
         if matches!(expr, Node::ExprVariable(_))
-            && let Some(value) = self.resolver.value(expr)
+            && let Some(value) = self.resolver.get(expr)
         {
             return self.kind(Some(value));
         }
