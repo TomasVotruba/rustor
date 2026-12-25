@@ -22,11 +22,11 @@ use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::methodreturn::{
     contains_yield, file_registry, is_written, method_parameter_types, type_overridable_methods,
 };
+use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nativetype::{self, Resolver};
-use rustor_base::rule::internal::nodeutil::{identifier_name, text};
+use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::inspect;
 use rustor_base::rule::internal::replacecall::returned_replacement_types;
-use rustor_base::rule::internal::{funccall, nativefunction};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Kind {
@@ -129,18 +129,6 @@ impl Rule for AddMethodStrictStringReturnType {
     }
 }
 
-/// Native functions, lowercased, whose PHP 8 return type holds both string and array.
-const STRING_OR_ARRAY_FUNCTIONS: &[&str] = &[
-    "mb_convert_encoding",
-    "parse_url",
-    "preg_replace",
-    "preg_replace_callback",
-    "preg_replace_callback_array",
-    "str_ireplace",
-    "str_replace",
-    "substr_replace",
-];
-
 /// The returned expressions, by address, whose native type is `string`, as
 /// PHPStan reads it with the PHP 8 signatures of native functions; and the
 /// returned concatenations of a value that may be an array, which PHPStan
@@ -205,11 +193,7 @@ fn may_be_array(expr: &Node<'_>, resolver: &Resolver<'_, '_>, depth: usize) -> b
             .is_some_and(|inner| may_be_array(inner, resolver, depth + 1)),
         Node::ExprBinaryConcat(_) => false,
         Node::ExprArray(_) | Node::ExprCastArray(_) => true,
-        Node::ExprFunctionCall(call) => funccall::single_name_part(call.function.as_ref()).is_some_and(|part| {
-            let name = text(part.value).to_ascii_lowercase();
-            STRING_OR_ARRAY_FUNCTIONS.contains(&name.as_str())
-                || (name == "pathinfo" && nativefunction::return_type(expr).is_none())
-        }),
+        Node::ExprFunctionCall(_) => nativefunction::returns_string_or_array(expr),
         Node::ExprVariable(_) => {
             resolver.kind(expr) == nativetype::Kind::Array
                 || resolver

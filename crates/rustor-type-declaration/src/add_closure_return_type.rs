@@ -2408,6 +2408,16 @@ class Child extends Factory {}
     }
 
     #[test]
+    fn leaves_a_string_joined_to_a_call_that_may_return_an_array() {
+        let source = "<?php\n$a = function ($value) { return 'a' . str_replace('a', 'b', $value); };";
+        check(source, source);
+        check(
+            "<?php\n$a = function ($value) { return 'a' . $value; };",
+            "<?php\n$a = function ($value): string { return 'a' . $value; };",
+        );
+    }
+
+    #[test]
     fn types_a_static_call_by_the_declared_return_type() {
         check(
             &format!(
