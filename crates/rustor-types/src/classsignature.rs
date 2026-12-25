@@ -2184,6 +2184,17 @@ impl Collector {
         }
         Some(ancestry)
     }
+
+    /// Whether an object of the class or interface is callable, as PHPStan reads it: it or a class or interface
+    /// above it declares `__invoke()`. False when one of them is unknown.
+    pub fn is_invokable(&self, class_fqn: &str) -> bool {
+        self.ancestry(class_fqn).is_some_and(|ancestry| {
+            ancestry.iter().any(|name| match self.ancestor_class(name) {
+                Some(declaration) => declaration.methods.contains_key("__invoke"),
+                None => nativeclass::lookup_method(name, "__invoke").is_some(),
+            })
+        })
+    }
 }
 
 /// The lowercased fully qualified names of a list of class names; one the

@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use php_parser::ast::{
     Arena, ExprFunctionCall, Identifier, IntoNode, Node, Nullable, ScalarEncapsedStringBrackets, StmtClass,
-    StmtClassMethod, Union, Vec,
+    StmtClassMethod, StmtPropertyList, Union, Vec,
 };
 use php_parser::token::{Token, TokenId};
 use php_parser::version::Version;
@@ -24,6 +24,7 @@ use serde_json::Value;
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{
@@ -103,10 +104,11 @@ impl Rule for ConstructorPropertyPromotion {
         {
             return false;
         }
+        let imports = docclass::collect(root);
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             if matches!(node, Node::StmtClass(_))
-                && let Some(plan) = self.plan(node)
+                && let Some(plan) = self.plan(node, &imports)
             {
                 promote_class(context.arena, node, plan);
                 changed = true;
@@ -164,7 +166,7 @@ struct Plan {
 }
 
 impl ConstructorPropertyPromotion {
-    fn plan(&self, node: &Node<'_>) -> Option<Plan> {
+    fn plan(&self, node: &Node<'_>, imports: &Imports) -> Option<Plan> {
         let Node::StmtClass(class) = node else {
             return None;
         };
@@ -176,7 +178,13 @@ impl ConstructorPropertyPromotion {
             return None;
         };
         let statements = slice(&body.stmts);
-        let promotions = self.planned_promotions(node, class, &slice(&class.stmts)[constructor_index], statements)?;
+        let promotions = self.planned_promotions(
+            node,
+            class,
+            &slice(&class.stmts)[constructor_index],
+            statements,
+            imports,
+        )?;
         if !keeps_property_order(slice(&class.stmts), constructor_index, &promotions) {
             return None;
         }
@@ -231,6 +239,37 @@ impl ConstructorPropertyPromotion {
     }
 
     /// Whether no parent declares the property, which its constructor could write.
+    /// Whether the property's native or `@var` type holds an object PHPStan reads as callable, one of a class or
+    /// interface declaring or inheriting `__invoke()` but `Closure`: Rector leaves such a property alone.
+    fn types_invokable(
+        &self,
+        property_list: &StmtPropertyList<'_>,
+        comments: &[(TokenId, String)],
+        imports: &Imports,
+    ) -> bool {
+        let Some(collector) = &self.collector else {
+            return false;
+        };
+        let mut classes = std::vec::Vec::new();
+        if let Some(type_node) = &property_list.r#type {
+            inspect(type_node, &mut |node| {
+                classes.extend(resolved_name(node).map(str::to_string));
+                true
+            });
+        }
+        for var_type in var_types(comments) {
+            classes.extend(
+                var_type
+                    .split(['|', '&', '?', '(', ')'])
+                    .filter_map(|member| imports.resolve(member.trim())),
+            );
+        }
+        classes.iter().any(|class| {
+            let class = class.trim_start_matches('\\');
+            !class.eq_ignore_ascii_case("closure") && collector.is_invokable(class)
+        })
+    }
+
     fn parent_leaves_property(&self, class: &StmtClass<'_>, name: &str) -> bool {
         class.extends.as_ref().and_then(resolved_name).is_some_and(|parent| {
             self.collector
@@ -341,6 +380,7 @@ impl ConstructorPropertyPromotion {
         class: &StmtClass<'_>,
         constructor_node: &Node<'_>,
         statements: &[Node<'_>],
+        imports: &Imports,
     ) -> Option<std::vec::Vec<Promotion>> {
         let Node::StmtClassMethod(constructor) = constructor_node else {
             return None;
@@ -396,6 +436,9 @@ impl ConstructorPropertyPromotion {
             )?;
             // a property cannot be typed as callable
             if property_list.r#type.is_none() && var_types(&comments).iter().any(|var_type| names_callable(var_type)) {
+                return None;
+            }
+            if self.types_invokable(property_list, &comments, imports) {
                 return None;
             }
             if has_serializer_type(&class_statements[property_index]) {
@@ -2705,6 +2748,68 @@ class Child extends Base
             &ConstructorPropertyPromotion::with_collector(None, Arc::new(collector)),
             source,
             source,
+        );
+    }
+
+    #[test]
+    fn leaves_a_property_of_an_invokable_type_untouched() {
+        let head = r#"<?php
+
+namespace App;
+
+interface Invokable
+{
+    public function __invoke();
+}
+
+interface Rule extends Invokable
+{
+}
+
+final class Rules
+{
+    /**
+     * @var Rule|string
+     */
+    private $rule;
+
+    private Invokable $handler;
+"#;
+        let source = format!(
+            r#"{head}
+    /**
+     * @var \Closure|string
+     */
+    private $fallback;
+
+    public function __construct($rule, Invokable $handler, $fallback)
+    {{
+        $this->rule = $rule;
+        $this->handler = $handler;
+        $this->fallback = $fallback;
+    }}
+}}
+"#
+        );
+        let expected = format!(
+            r#"{head}
+    /**
+     * @param \Closure|string $fallback
+     */
+    public function __construct($rule, Invokable $handler, private $fallback)
+    {{
+        $this->rule = $rule;
+        $this->handler = $handler;
+    }}
+}}
+"#
+        );
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(&source, |_, root| collector.collect(root));
+        assert_rule(
+            &ConstructorPropertyPromotion::with_collector(None, Arc::new(collector)),
+            &source,
+            &expected,
         );
     }
 
