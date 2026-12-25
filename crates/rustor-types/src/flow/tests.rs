@@ -743,7 +743,10 @@ fn reads_the_declared_type_of_a_parameter_taking_a_variable_by_reference() {
             "class Box { function fill(array &$items) {} function run() { $this->fill($value); return $value; } }"
         ),
         ["array"]
+    );
+}
 
+#[test]
 fn reads_an_item_of_the_matches_of_preg_match_as_a_string() {
     assert_eq!(
         returned(
@@ -763,5 +766,17 @@ fn reads_an_item_of_the_matches_of_preg_match_as_a_string() {
             function all($text) { preg_match_all('/a/', $text, $matches); return $matches[0]; }"
         ),
         ["-", "-", "string", "-", "-", "-"]
+    );
+}
+
+#[test]
+fn narrows_a_callable_or_an_iterable_by_a_string_or_array_check() {
+    assert_eq!(
+        returned(
+            "function name(callable|string|null $value) { if (is_string($value)) { return $value; } return $value; }
+            function items(iterable|int $value) { return is_array($value) ? $value : []; }
+            function count(callable|int $value) { if (is_int($value)) { return $value; } return 1; }"
+        ),
+        ["string", "-", "array", "-", "int"]
     );
 }

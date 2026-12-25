@@ -333,13 +333,14 @@ impl<'a> Flow<'a, '_> {
             if checked.atoms() == [Atom::ARRAY] && known.atoms() == [Atom::ITERABLE] {
                 return (Some(checked.clone()), Some(Atom::class("Traversable").into()));
             }
-            // an iterable or a callable may be an array or a string too
+            // an iterable or a callable may be an array or a string too: the check tells which, a failed one little
             if known
                 .atoms()
                 .iter()
                 .any(|atom| matches!(atom, Atom::Iterable(_) | Atom::Callable))
             {
-                return (None, None);
+                let narrowed = checked.is(&Atom::String) || checked.is(&Atom::ARRAY);
+                return (narrowed.then(|| checked.clone()), None);
             }
             (
                 Some(known.keep(|atom| checked.atoms().contains(&atom.base()))),
