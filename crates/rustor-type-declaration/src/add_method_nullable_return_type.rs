@@ -219,13 +219,17 @@ fn resolve_nullable(
     Some(format!("?{type_name}"))
 }
 
-/// Whether the expression is `$value ?: null`.
+/// Whether the expression is `$value ?: null` or `$value ?? null`.
 fn is_null_short_ternary(expr: &Node<'_>) -> bool {
-    matches!(expr, Node::ExprTernary(ternary)
-        if ternary.if_true.is_none() && ternary.if_false.as_ref().is_some_and(|other| is_constant(other, "null")))
+    let fallback = match expr {
+        Node::ExprTernary(ternary) if ternary.if_true.is_none() => &ternary.if_false,
+        Node::ExprBinaryCoalesce(coalesce) => &coalesce.right,
+        _ => return false,
+    };
+    fallback.as_ref().is_some_and(|other| is_constant(other, "null"))
 }
 
-/// The one scalar or array type `$value ?: null` holds besides null, as the flow pass proves it.
+/// The one scalar or array type `$value ?: null` or `$value ?? null` holds besides null, as the flow pass proves it.
 fn short_ternary_scalar(expr: &Node<'_>, flow: &TypeMap, var_tagged: &HashSet<String>) -> Option<&'static str> {
     if !is_null_short_ternary(expr) || reads_var_tagged(expr, var_tagged) {
         return None;
@@ -360,6 +364,13 @@ mod tests {
             None,
         );
         let body = "if ($value) { return null; }\n        return md5_file($value) ?: null;";
+        check(
+            &method("public ", "$value", "", body),
+            &method("public ", "$value", ": ?string", body),
+            None,
+        );
+        // an item of the strings a native call returns, or null
+        let body = "if ($value) { return 'none'; }\n        return explode(' ', $value)[2] ?? null;";
         check(
             &method("public ", "$value", "", body),
             &method("public ", "$value", ": ?string", body),
