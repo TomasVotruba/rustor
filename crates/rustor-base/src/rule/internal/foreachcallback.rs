@@ -12,8 +12,9 @@ use php_parser::ast::{
     Arena, ExprArrowFunction, ExprBooleanNot, ExprBrackets, IntoNode, Node, Parameter, StmtForeach, StmtIf,
     Vec as ArenaVec,
 };
-use php_parser::token::TokenId;
+use php_parser::token::{Token, TokenId};
 
+use super::flow::{Atom, TypeMap};
 use super::nodeutil::{identifier_name, node_id, text};
 use super::nodewalk::{self, comment_text, indentation, leading_token, set_leading_trivia, token_comments};
 use super::{arrayvariable, funccall, methodreturn, tokens, variablescope};
@@ -41,6 +42,12 @@ pub struct Shape {
     pub early_return: &'static str,
 }
 
+/// What a loop is checked with.
+struct Checks<'c> {
+    types: &'c TypeMap,
+    shape: &'c Shape,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pattern {
     Assign,
@@ -48,9 +55,9 @@ enum Pattern {
 }
 
 /// Folds every matching loop in root.
-pub fn rewrite<'a>(arena: &'a Arena, root: &mut Node<'a>, shape: &Shape) {
+pub fn rewrite<'a>(arena: &'a Arena, root: &mut Node<'a>, types: &TypeMap, shape: &Shape) {
     let mut decisions = HashMap::new();
-    collect(root, None, shape, &mut decisions);
+    collect(root, None, &Checks { types, shape }, &mut decisions);
     if decisions.is_empty() {
         return;
     }
@@ -100,7 +107,7 @@ pub fn rewrite<'a>(arena: &'a Arena, root: &mut Node<'a>, shape: &Shape) {
 fn collect<'t, 'a>(
     node: &'t Node<'a>,
     function: Option<&'t Node<'a>>,
-    shape: &Shape,
+    checks: &Checks<'_>,
     decisions: &mut HashMap<usize, Pattern>,
 ) {
     nodewalk::inspect(node, &mut |child| {
@@ -111,17 +118,18 @@ fn collect<'t, 'a>(
                 Node::StmtFunction(_) | Node::StmtClassMethod(_) | Node::ExprClosure(_) | Node::ExprArrowFunction(_)
             )
         {
-            collect(child, Some(child), shape, decisions);
+            collect(child, Some(child), checks, decisions);
             return false;
         }
         if let (Some(function), Some(statements)) = (function, statements(child)) {
-            decide(statements, function, shape, decisions);
+            decide(statements, function, checks, decisions);
         }
         true
     });
 }
 
-fn decide(statements: &[Node<'_>], function: &Node<'_>, shape: &Shape, decisions: &mut HashMap<usize, Pattern>) {
+fn decide(statements: &[Node<'_>], function: &Node<'_>, checks: &Checks<'_>, decisions: &mut HashMap<usize, Pattern>) {
+    let shape = checks.shape;
     let mut index = 0;
     while index < statements.len() {
         let foreach_node = &statements[index];
@@ -129,14 +137,14 @@ fn decide(statements: &[Node<'_>], function: &Node<'_>, shape: &Shape, decisions
             index += 1;
             continue;
         }
-        if index > 0 && assign_pattern(&statements[index - 1], foreach_node, function, shape) {
+        if index > 0 && assign_pattern(&statements[index - 1], foreach_node, function, checks) {
             decisions.insert(node_id(foreach_node), Pattern::Assign);
             index += 1;
             continue;
         }
         if !shape.early_return.is_empty()
             && let Some(next) = statements.get(index + 1)
-            && return_pattern(foreach_node, next, function, shape)
+            && return_pattern(foreach_node, next, function, checks)
         {
             decisions.insert(node_id(foreach_node), Pattern::Return);
             index += 2;
@@ -227,7 +235,8 @@ fn read_loop<'t, 'a>(foreach_node: &'t Node<'a>) -> Option<Loop<'t, 'a>> {
 }
 
 /// Matches `$result = INITIAL; foreach (...) { if (cond) { $result = FOUND; break; } }`.
-fn assign_pattern(previous: &Node<'_>, foreach_node: &Node<'_>, function: &Node<'_>, shape: &Shape) -> bool {
+fn assign_pattern(previous: &Node<'_>, foreach_node: &Node<'_>, function: &Node<'_>, checks: &Checks<'_>) -> bool {
+    let shape = checks.shape;
     let Node::StmtExpression(initial_statement) = previous else {
         return false;
     };
@@ -274,14 +283,15 @@ fn assign_pattern(previous: &Node<'_>, foreach_node: &Node<'_>, function: &Node<
         return false;
     }
 
-    if !can_fold(&parts, function) {
+    if !can_fold(&parts, function, checks.types) {
         return false;
     }
     comment_text(foreach_node).is_empty() && comment_text(previous) == token_comments(leading_token(previous))
 }
 
 /// Matches `foreach (...) { if (cond) { return X; } } return !X;`.
-fn return_pattern(foreach_node: &Node<'_>, next: &Node<'_>, function: &Node<'_>, shape: &Shape) -> bool {
+fn return_pattern(foreach_node: &Node<'_>, next: &Node<'_>, function: &Node<'_>, checks: &Checks<'_>) -> bool {
+    let shape = checks.shape;
     let Node::StmtReturn(final_return) = next else {
         return false;
     };
@@ -309,7 +319,7 @@ fn return_pattern(foreach_node: &Node<'_>, next: &Node<'_>, function: &Node<'_>,
         return false;
     }
 
-    if !can_fold(&parts, function) {
+    if !can_fold(&parts, function, checks.types) {
         return false;
     }
     comment_text(foreach_node) == token_comments(parts.foreach.foreach_tkn) && comment_text(next).is_empty()
@@ -333,21 +343,32 @@ fn opposite_bool(constant: &str) -> &'static str {
 
 /// The checks both patterns share: the loop iterates a provable array, its variables are not read
 /// outside it, and the condition reads and writes the same things inside an arrow function.
-fn can_fold(parts: &Loop<'_, '_>, function: &Node<'_>) -> bool {
+fn can_fold(parts: &Loop<'_, '_>, function: &Node<'_>, types: &TypeMap) -> bool {
     if variablescope::has_hidden_access(function) {
         return false;
     }
-    let Some(iterated_name) = variable_name(parts.foreach.expr.as_ref()) else {
-        return false;
-    };
-    if parts.is_loop_variable(iterated_name) {
-        return false;
-    }
-    if !holds_array(iterated_name, function) {
-        return false;
+    match variable_name(parts.foreach.expr.as_ref()) {
+        Some(iterated_name) => {
+            if parts.is_loop_variable(iterated_name) || !holds_array(iterated_name, function) {
+                return false;
+            }
+        }
+        // a property the flow pass types array
+        None => {
+            let is_array = matches!(parts.foreach.expr, Some(Node::ExprPropertyFetch(_)))
+                && parts
+                    .foreach
+                    .expr
+                    .as_ref()
+                    .and_then(|iterated| types.get(iterated))
+                    .is_some_and(|known| !known.is_never() && known.atoms().iter().all(Atom::is_array));
+            if !is_array {
+                return false;
+            }
+        }
     }
     for name in [Some(parts.value_name), parts.key_name].into_iter().flatten() {
-        if variablescope::count_variable(function, name) != variablescope::count_variable(parts.foreach_node, name) {
+        if count_own_variable(function, name) != variablescope::count_variable(parts.foreach_node, name) {
             return false;
         }
     }
@@ -356,6 +377,28 @@ fn can_fold(parts: &Loop<'_, '_>, function: &Node<'_>) -> bool {
         .cond
         .as_ref()
         .is_some_and(|condition| condition_isolated(condition, parts, function))
+}
+
+/// The mentions of a variable in the function, those of a nested closure or arrow function taking it as a
+/// parameter left out: that one is another variable.
+fn count_own_variable(function: &Node<'_>, name: &str) -> usize {
+    let mut shadowed = 0;
+    nodewalk::inspect(function, &mut |node| {
+        let parameters = match node {
+            _ if std::ptr::eq(node, function) => return true,
+            Node::ExprClosure(closure) => closure.params.as_deref(),
+            Node::ExprArrowFunction(arrow) => arrow.params.as_deref(),
+            _ => return true,
+        };
+        let takes = parameters.unwrap_or_default().iter().any(
+            |parameter| matches!(parameter, Node::Parameter(parameter) if variable_name(parameter.var.as_ref()) == Some(name)),
+        );
+        if takes {
+            shadowed += variablescope::count_variable(node, name);
+        }
+        !takes
+    });
+    variablescope::count_variable(function, name) - shadowed
 }
 
 /// Whether a variable is provably an array: a parameter typed `array`, or a local only ever assigned
@@ -589,10 +632,16 @@ fn fold_assign<'a>(arena: &'a Arena, initial: &mut Node<'a>, foreach_node: &mut 
 
 /// Puts the folded call in the final `return`, which takes over the loop's leading trivia.
 fn fold_return<'a>(arena: &'a Arena, foreach_node: &mut Node<'a>, next: &mut Node<'a>, shape: &Shape) -> bool {
+    let foreach_indent = indentation(foreach_node);
     let Node::StmtForeach(foreach) = &*foreach_node else {
         return false;
     };
-    let trivia = foreach.foreach_tkn.and_then(|token| token.free_floating);
+    let mut trivia = foreach.foreach_tkn.and_then(|token| token.free_floating);
+    // Rector prints the new return right below the statement before it
+    let newlines = |token: &Token<'_>| token.bytes().iter().filter(|byte| **byte == b'\n').count();
+    if tokens::whitespace_only(trivia) && trivia.unwrap_or_default().iter().map(newlines).sum::<usize>() > 1 {
+        trivia = tokens::whitespace(arena, &format!("\n{foreach_indent}"));
+    }
     let Node::StmtReturn(final_return) = next else {
         return false;
     };

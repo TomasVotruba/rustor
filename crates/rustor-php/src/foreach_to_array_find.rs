@@ -40,9 +40,11 @@ impl Rule for ForeachToArrayFind {
         {
             return false;
         }
+        let types = context.file_types_alone(root);
         foreachcallback::rewrite(
             context.arena,
             root,
+            &types,
             &Shape {
                 function: "array_find",
                 initial: "null",
