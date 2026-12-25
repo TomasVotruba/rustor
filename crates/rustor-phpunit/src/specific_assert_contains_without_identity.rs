@@ -9,8 +9,8 @@ use php_parser::ast::Node;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::Type;
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::paramremove::remove_items;
 use rustor_base::rule::internal::phpunit::{TestClasses, call_name, call_of, call_positional_arguments, rename_call};
@@ -45,7 +45,7 @@ impl Rule for SpecificAssertContainsWithoutIdentity {
         }
         let mut renames: HashMap<usize, &'static str> = HashMap::new();
         {
-            let resolver = LazyResolver::cached(root, context);
+            let types = context.file_object_types(root);
             inspect(root, &mut |node| {
                 if !calls.contains(node) {
                     return true;
@@ -59,7 +59,7 @@ impl Rule for SpecificAssertContainsWithoutIdentity {
                 let (Some(haystack), Some(identity)) = (&arguments[1].expr, &arguments[4].expr) else {
                     return true;
                 };
-                if resolver.kind(haystack) == Kind::String || funccall::is_constant(identity, "true") {
+                if types.bound(haystack).is_some_and(Type::is_string) || funccall::is_constant(identity, "true") {
                     return true;
                 }
                 if let Some(key) = call_key(node) {

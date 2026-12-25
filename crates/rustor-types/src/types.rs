@@ -128,7 +128,7 @@ impl<'r> Types<'r> {
     }
 
     /// The type of an expression, or the widest one it may hold; the pass looks through the brackets of a condition.
-    fn bound(&self, expr: &Node<'_>) -> Option<&Type> {
+    pub fn bound(&self, expr: &Node<'_>) -> Option<&Type> {
         self.file.flow().bound(expr).or_else(|| match expr {
             Node::ExprBrackets(brackets) => self.bound(brackets.expr.as_ref()?),
             _ => None,

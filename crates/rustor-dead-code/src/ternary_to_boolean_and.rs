@@ -7,7 +7,7 @@ use php_parser::ast::{ExprBinaryBooleanAnd, IntoNode, Node};
 use php_parser::token::TokenId;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
+use rustor_base::rule::internal::flow::Type;
 use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::{boolexpr, nodewalk, tokens};
 
@@ -76,7 +76,7 @@ impl Rule for TernaryToBooleanAnd {
 
 /// The ternaries, by address, whose middle operand is provably a bool.
 fn bool_ternaries<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usize> {
-    let resolver = LazyResolver::cached(root, context);
+    let types = context.file_object_types(root);
     let mut found = HashSet::new();
     nodewalk::inspect(root, &mut |node| {
         if let Node::ExprTernary(ternary) = node
@@ -84,7 +84,7 @@ fn bool_ternaries<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usi
             && ternary
                 .if_true
                 .as_ref()
-                .is_some_and(|if_true| resolver.kind(if_true) == Kind::Bool)
+                .is_some_and(|if_true| types.bound(if_true).is_some_and(Type::is_bool))
         {
             found.insert(node_id(node));
         }

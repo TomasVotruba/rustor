@@ -269,7 +269,19 @@ impl<'a> Flow<'a, '_> {
             Node::ExprPostDec(step) => self.step(step.var.as_ref()).0,
             Node::ExprTernary(ternary) => {
                 let condition = ternary.cond.as_ref()?;
+                let before = self.env.clone();
                 let (holds, fails) = self.condition(condition);
+                for (branch, dead) in [
+                    (&ternary.if_true, holds.is_none()),
+                    (&ternary.if_false, fails.is_none()),
+                ] {
+                    if dead && before.is_some() {
+                        self.last.clone_from(&before);
+                        self.unreachable(|flow| {
+                            flow.optional(branch.as_ref());
+                        });
+                    }
+                }
                 self.env = holds;
                 let chosen = match &ternary.if_true {
                     Some(if_true) => self.value(Some(if_true)),

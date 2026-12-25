@@ -7,11 +7,12 @@ use std::collections::HashSet;
 use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nativetype::{self, Kind};
+use rustor_base::rule::internal::flow::Type;
 use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, leading_token, replace, set_leading_trivia, token_comments, token_text,
 };
+use rustor_base::rule::internal::types::Types;
 use rustor_base::rule::internal::{funccall, sideeffect};
 
 /// Replaces a max-picking ternary over ints with `max()`.
@@ -32,9 +33,9 @@ impl Rule for NumberCompareToMax {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut picked = HashSet::new();
         {
-            let resolver = nativetype::LazyResolver::cached(root, context);
+            let types = context.file_object_types(root);
             inspect(root, &mut |node| {
-                if is_max_ternary(&resolver, node) {
+                if is_max_ternary(&types, node) {
                     picked.insert(node_id(node));
                 }
                 true
@@ -63,7 +64,7 @@ impl Rule for NumberCompareToMax {
     }
 }
 
-fn is_max_ternary(resolver: &nativetype::Resolver<'_, '_>, node: &Node<'_>) -> bool {
+fn is_max_ternary(types: &Types<'_>, node: &Node<'_>) -> bool {
     let Node::ExprTernary(ternary) = node else {
         return false;
     };
@@ -78,7 +79,7 @@ fn is_max_ternary(resolver: &nativetype::Resolver<'_, '_>, node: &Node<'_>) -> b
     }
     if [larger, smaller]
         .iter()
-        .any(|operand| resolver.kind(operand) != Kind::Int || !sideeffect::pure(Some(operand)))
+        .any(|operand| !types.bound(operand).is_some_and(Type::is_int) || !sideeffect::pure(Some(operand)))
     {
         return false;
     }

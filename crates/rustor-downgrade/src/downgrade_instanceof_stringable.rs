@@ -8,7 +8,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::downgrade::{node_id, replace_expression, replace_with_parent, source};
-use rustor_base::rule::internal::nativetype::{Kind, LazyResolver};
+use rustor_base::rule::internal::flow::{Atom, Type};
 use rustor_base::rule::internal::nodewalk::inspect;
 use rustor_base::rule::internal::sideeffect;
 
@@ -72,7 +72,7 @@ fn typed_objects<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usiz
     if checks.is_empty() {
         return HashMap::new();
     }
-    let resolver = LazyResolver::cached(root, context);
+    let types = context.file_object_types(root);
     checks
         .into_iter()
         .filter_map(|node| {
@@ -80,9 +80,14 @@ fn typed_objects<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashMap<usiz
                 return None;
             };
             let expr = instance_of.expr.as_ref()?;
-            Some((node_id(node), resolver.kind(expr) == Kind::Object))
+            Some((node_id(node), types.bound(expr).is_some_and(is_object)))
         })
         .collect()
+}
+
+/// Whether every value of the type is an object.
+fn is_object(known: &Type) -> bool {
+    !known.is_never() && known.atoms().iter().all(Atom::is_object)
 }
 
 fn is_stringable(instance_of: &ExprInstanceOf<'_>) -> bool {
