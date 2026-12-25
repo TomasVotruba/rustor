@@ -20,6 +20,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::{Collector, Method};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::positional_arguments;
+use rustor_base::rule::internal::flow::Type;
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nativetype::{Kind, Options, Resolver, non_empty_item_kind};
@@ -88,13 +89,36 @@ impl RemoveRecasting {
             merged_writes: false,
         };
         let resolver = Resolver::with_options(root, &by_value_call, options).with_narrowing(root);
-        // Rector asks PHPStan for the type of a native function call with the docblocks read, not just the native type
-        let full_types = {
-            let options = Options {
-                full_types: true,
-                ..options
+        let project = match self.signatures.as_deref() {
+            Some(signatures) if !before_php80 => Some(context.types(root, Some(signatures))),
+            _ => None,
+        };
+        let file = if before_php80 {
+            context.file_object_types_before_php80(root)
+        } else {
+            context.file_object_types(root)
+        };
+        let exact = |expr: &Node<'_>| {
+            let known = match &project {
+                Some(project) => project.get(expr),
+                None => file.get(expr),
             };
-            Resolver::with_options(root, &by_value_call, options)
+            known.map_or(Kind::Unknown, Type::kind)
+        };
+        let truthy_int = |expr: &Node<'_>| {
+            let known = match &project {
+                Some(project) => project.get(expr),
+                None => file.get(expr),
+            };
+            known.is_some_and(Type::is_truthy_int)
+        };
+        // Rector asks PHPStan for the type of a native function call with the docblocks read, not just the native type
+        let documented = |expr: &Node<'_>| {
+            let known = match &project {
+                Some(project) => project.documented(expr),
+                None => file.documented(expr),
+            };
+            known.map_or(Kind::Unknown, Type::kind)
         };
         let member_kinds = self.member_kinds(root, context);
         let namespaces = namespaces(root);
@@ -105,23 +129,23 @@ impl RemoveRecasting {
             };
             let member_kind = member_kinds.get(&node_id(operand)).copied().unwrap_or_default();
             let full_kind = if self.is_native_call(operand) {
-                full_types.kind(operand)
+                documented(operand)
             } else {
                 Kind::Unknown
             };
-            if resolver.kind(operand) != kind
+            if exact(operand) != kind
                 && full_kind != kind
                 && self.pointer_kind(operand, &resolver, namespace_at(&namespaces, operand)) != kind
                 && ((before_php80 && nativefunction::call_return_changed_in_php80(operand))
                     || native_kind(operand) != kind)
                 && member_kind != kind
                 && (kind != Kind::String || !is_throwing_json_encode(operand))
-                && (kind != Kind::String || !is_string_replace(operand, &resolver))
+                && (kind != Kind::String || !is_string_replace(operand, &exact))
             {
                 return true;
             }
             // Rector reads the native type, and PHPStan narrows a truthy int to a union of two int ranges
-            if kind == Kind::Int && resolver.is_truthy_int(operand) {
+            if kind == Kind::Int && truthy_int(operand) {
                 return true;
             }
             match operand {
@@ -562,7 +586,7 @@ fn is_throwing_json_encode(operand: &Node<'_>) -> bool {
 
 /// Whether the node is a `str_replace()` or `str_ireplace()` call on a string subject, so it returns a string -
 /// like PHPStan's ReplaceFunctionsDynamicReturnTypeExtension.
-fn is_string_replace(operand: &Node<'_>, resolver: &Resolver<'_, '_>) -> bool {
+fn is_string_replace(operand: &Node<'_>, kind: &dyn Fn(&Node<'_>) -> Kind) -> bool {
     let Node::ExprFunctionCall(call) = operand else {
         return false;
     };
@@ -588,7 +612,7 @@ fn is_string_replace(operand: &Node<'_>, resolver: &Resolver<'_, '_>) -> bool {
             subject = argument.expr.as_ref();
         }
     }
-    subject.is_some_and(|subject| resolver.kind(subject) == Kind::String)
+    subject.is_some_and(|subject| kind(subject) == Kind::String)
 }
 
 /// Whether the flags are `JSON_THROW_ON_ERROR`, or a bitwise or of flags including it.
@@ -719,7 +743,12 @@ mod tests {
     #[test]
     fn keeps_a_cast_of_a_call_through_a_local_maybe_holding_another_callable() {
         let source = "<?php\nfunction run(string $text, array $options, $param)\n{\n    $a = $options['trimWidth'] ? 'mb_substr' : 'substr';\n    $b = 'mb_substr';\n    $b = $options['callback'];\n    $c = 'strpos';\n    $d = 'my_substr';\n    $e = 'mb_substr';\n    foo($e);\n    $param = 'mb_substr';\n    $f = 'substr';\n    return [(string)$a($text, 1), (string)$b($text, 1), (int)$c($text, 'a'), (string)$d($text, 1), (string)$e($text, 1), (string)$param($text, 1), (array)$f(...)];\n}";
-        check(source, source);
+        // a ternary of names, a local passed to an unknown function and a rewritten parameter still hold a name
+        let expected = source
+            .replace("(string)$a(", "$a(")
+            .replace("(string)$e(", "$e(")
+            .replace("(string)$param(", "$param(");
+        check(source, &expected);
         assert_rule(
             &RemoveRecasting::with_version(Version::new(7, 4)),
             "<?php\nfunction run(string $text)\n{\n    $substr = 'substr';\n    return (string)$substr($text, 1);\n}",
@@ -813,9 +842,11 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_cast_of_a_parameter_passed_to_an_own_assert_helper() {
-        let source = "<?php\nclass SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test(int $code): void\n    {\n        $value = (int)$code;\n        $this->assertCode($code);\n    }\n\n    private function assertCode(&$code): void\n    {\n    }\n}";
-        check(source, source);
+    fn removes_a_cast_of_a_parameter_ahead_of_its_by_reference_call() {
+        check(
+            "<?php\nclass SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test(int $code): void\n    {\n        $value = (int)$code;\n        $this->assertCode($code);\n    }\n\n    private function assertCode(&$code): void\n    {\n    }\n}",
+            "<?php\nclass SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test(int $code): void\n    {\n        $value = $code;\n        $this->assertCode($code);\n    }\n\n    private function assertCode(&$code): void\n    {\n    }\n}",
+        );
     }
 
     #[test]
@@ -1021,22 +1052,25 @@ mod tests {
 
     #[test]
     fn signatures_keeps_a_cast_of_a_parameter_passed_to_a_by_reference_method() {
-        for call in [
-            "static::clean($count);",
-            "static::clean(1, $count);",
-            "static::other($count);",
-        ] {
-            let source = format!(
-                "<?php\nclass Text\n{{\n    public static function insert(int $count): int\n    {{\n        {call}\n        return (int) $count;\n    }}\n\n    public static function clean(&$count): void\n    {{\n    }}\n}}"
-            );
-            check_own_signatures(&source, &source);
+        let text = |call: &str, cast: &str| {
+            format!(
+                "<?php\nclass Text\n{{\n    public static function insert(int $count): int\n    {{\n        {call}\n        return {cast}$count;\n    }}\n\n    public static function clean(&$count): void\n    {{\n    }}\n}}"
+            )
+        };
+        let source = text("static::clean($count);", "(int) ");
+        check_own_signatures(&source, &source);
+        // the reference binds another argument, or PHPStan knows no such method
+        for call in ["static::clean(1, $count);", "static::other($count);"] {
+            check_own_signatures(&text(call, "(int) "), &text(call, ""));
         }
     }
 
     #[test]
-    fn signatures_keeps_a_cast_of_a_parameter_passed_past_the_declared_parameters() {
-        let source = "<?php\nclass Text\n{\n    public function insert(int $count): int\n    {\n        $this->clean(1, $count);\n        return (int) $count;\n    }\n\n    public function clean(int $count): void\n    {\n    }\n}";
-        check_own_signatures(source, source);
+    fn signatures_removes_a_cast_of_a_parameter_passed_past_the_declared_parameters() {
+        check_own_signatures(
+            "<?php\nclass Text\n{\n    public function insert(int $count): int\n    {\n        $this->clean(1, $count);\n        return (int) $count;\n    }\n\n    public function clean(int $count): void\n    {\n    }\n}",
+            "<?php\nclass Text\n{\n    public function insert(int $count): int\n    {\n        $this->clean(1, $count);\n        return $count;\n    }\n\n    public function clean(int $count): void\n    {\n    }\n}",
+        );
     }
 
     #[test]

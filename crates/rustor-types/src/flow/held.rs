@@ -1,0 +1,151 @@
+//! What a local holds beyond its type: the native function names it may be called by, and the items of an type
+//! PHPStan reads it as with the callbacks and the values followed, where the native type is unknown.
+
+use std::rc::Rc;
+
+use php_parser::ast::Node;
+
+use super::expressions::keep_math;
+use super::{Atom, Flow, Items, Type};
+use crate::callarg::{is_first_class_callable, positional_arguments};
+use crate::funccall::single_name_part;
+use crate::nativefunction;
+use crate::nodeutil::{identifier_name, node_id, text};
+use crate::phpstring;
+
+impl<'a> Flow<'a, '_> {
+    /// Notes what a variable was just assigned.
+    pub(super) fn hold(&mut self, target: Option<&Node<'a>>, value: Option<&Node<'a>>) {
+        let (Some(Node::ExprVariable(variable)), Some(value)) = (target, value) else {
+            return;
+        };
+        let Some(name) = identifier_name(variable.name.as_ref()).filter(|name| self.facts.tracks(name)) else {
+            return;
+        };
+        let names = literal_names(value);
+        let documented = self
+            .documented_value(value)
+            .filter(|documented| self.types.get(&node_id(value)) != Some(documented));
+        if let Some(env) = &mut self.env {
+            if let Some(names) = names {
+                env.names.insert(name, names);
+            }
+            if let Some(documented) = documented {
+                env.documented.insert(name, documented);
+            }
+        }
+    }
+
+    /// What a call of a variable returns when every function name it may hold is a native one returning that.
+    pub(super) fn held_name_call(&self, function: Option<&Node<'a>>) -> Option<Type> {
+        let Some(Node::ExprVariable(variable)) = function else {
+            return None;
+        };
+        let names = self.env.as_ref()?.names.get(identifier_name(variable.name.as_ref())?)?;
+        let mut returned = names.iter().map(|name| {
+            if self.before_php80 && nativefunction::return_changed_in_php80(name) {
+                return None;
+            }
+            nativefunction::named_return_type(name)
+        });
+        let first = returned.next()??;
+        returned.all(|other| other == Some(first)).then(|| Type::parse(first))?
+    }
+
+    /// The type of a walked expression, or what PHPStan reads it as beyond the native type.
+    fn documented_value(&self, expr: &Node<'a>) -> Option<Type> {
+        let held = match expr {
+            Node::ExprBrackets(brackets) => return self.documented_value(brackets.expr.as_ref()?),
+            Node::ExprVariable(variable) => {
+                identifier_name(variable.name.as_ref()).and_then(|name| self.env.as_ref()?.documented.get(name))
+            }
+            _ => None,
+        };
+        let id = node_id(expr);
+        if let Some(known) = held
+            .or_else(|| self.documented.get(&id))
+            .or_else(|| self.types.get(&id))
+        {
+            return Some(known.clone());
+        }
+        match expr {
+            Node::ExprBinaryPlus(binary) => self.documented_math(binary.left.as_ref(), binary.right.as_ref()),
+            Node::ExprBinaryMinus(binary) => self.documented_math(binary.left.as_ref(), binary.right.as_ref()),
+            Node::ExprBinaryMul(binary) => self.documented_math(binary.left.as_ref(), binary.right.as_ref()),
+            _ => None,
+        }
+    }
+
+    fn documented_math(&self, left: Option<&Node<'a>>, right: Option<&Node<'a>>) -> Option<Type> {
+        keep_math(&self.documented_value(left?)?, &self.documented_value(right?)?)
+    }
+
+    /// What PHPStan reads `max()` and `min()` as with the values known: ints, floats or strings alone, given one
+    /// by one or as the array a native function mapped.
+    pub(super) fn min_max(&self, name: &str, arguments: Option<&[Node<'a>]>) -> Option<Type> {
+        if !name.eq_ignore_ascii_case("max") && !name.eq_ignore_ascii_case("min") {
+            return None;
+        }
+        let arguments = positional_arguments(arguments?)?;
+        if let [array] = arguments.as_slice() {
+            let array = self.documented_value(array.expr.as_ref()?)?;
+            let [Atom::Array(Some(items))] = array.atoms() else {
+                return None;
+            };
+            return items.value.clone();
+        }
+        let mut values = arguments.iter().map(|argument| {
+            let value = self.documented_value(argument.expr.as_ref()?)?.base();
+            matches!(value.atoms(), [Atom::Int | Atom::Float | Atom::String]).then_some(value)
+        });
+        let first = values.next()??;
+        values.all(|other| other.as_ref() == Some(&first)).then_some(first)
+    }
+}
+
+/// The names a string literal, or a ternary of them, gives.
+fn literal_names(value: &Node<'_>) -> Option<Vec<String>> {
+    match value {
+        Node::ExprBrackets(brackets) => literal_names(brackets.expr.as_ref()?),
+        Node::ScalarString(literal) => {
+            let (name, _) = phpstring::decode(literal.value.unwrap_or_default())?;
+            Some(vec![String::from_utf8(name).ok()?])
+        }
+        Node::ExprTernary(ternary) => {
+            let mut names = literal_names(ternary.if_true.as_ref()?)?;
+            names.extend(literal_names(ternary.if_false.as_ref()?)?);
+            Some(names)
+        }
+        _ => None,
+    }
+}
+
+/// The array an `array_map()` call builds with a native function, named by a string or a first-class callable.
+pub(super) fn mapped(value: &Node<'_>) -> Option<Type> {
+    let Node::ExprFunctionCall(call) = value else {
+        return None;
+    };
+    if !single_name_part(call.function.as_ref()).is_some_and(|part| text(part.value).eq_ignore_ascii_case("array_map"))
+    {
+        return None;
+    }
+    let arguments = positional_arguments(call.args.as_deref()?)?;
+    let [callback, _, ..] = arguments.as_slice() else {
+        return None;
+    };
+    let function = match callback.expr.as_ref()? {
+        Node::ExprFunctionCall(callback) if is_first_class_callable(callback.args.as_deref().unwrap_or_default()) => {
+            text(single_name_part(callback.function.as_ref())?.value).to_string()
+        }
+        literal @ Node::ScalarString(_) => literal_names(literal)?.pop()?,
+        _ => return None,
+    };
+    let item = Type::parse(nativefunction::named_return_type(&function)?)?;
+    matches!(item.atoms(), [Atom::Int | Atom::Float | Atom::String]).then(|| {
+        let items = Items {
+            key: None,
+            value: Some(item),
+        };
+        Atom::Array(Some(Rc::new(items))).into()
+    })
+}

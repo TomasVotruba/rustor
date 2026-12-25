@@ -325,6 +325,7 @@ impl<'a> Flow<'a, '_> {
                 // a list on success, any value still on failure
                 "is_array" | "array_is_list" => Atom::ARRAY.into(),
                 "is_null" => Atom::Null.into(),
+                "is_scalar" => Type::parse("int|float|string|bool")?,
                 "is_object" => Atom::Object.into(),
                 // a class-string on success, any value still on failure
                 "class_exists" | "interface_exists" | "trait_exists" | "enum_exists" => Atom::String.into(),
@@ -332,7 +333,9 @@ impl<'a> Flow<'a, '_> {
             })
         });
         let (Some(checked), Some([Node::Argument(argument)])) = (checked, call.args.as_deref()) else {
-            return self.unclear(condition, env);
+            let fails = self.not_numeric(call, &env);
+            let (holds, unclear) = self.unclear(condition, env);
+            return (holds, fails.or(unclear));
         };
         let Some(place) = argument.expr.as_ref().and_then(subject) else {
             return both(env);
@@ -341,7 +344,46 @@ impl<'a> Flow<'a, '_> {
             let name = text(part.value).to_ascii_lowercase();
             name == "array_is_list" || name.ends_with("_exists")
         });
-        self.split(env, place, |known| {
+        self.narrow_to(env, place, &checked, &checked, holds_only)
+    }
+
+    /// The path a failed `is_numeric()` of a variable takes: it holds no int and no float, a string may still
+    /// be one. None for another check.
+    fn not_numeric(&self, call: &ExprFunctionCall<'a>, env: &Env<'a>) -> Option<Env<'a>> {
+        let part = single_name_part(call.function.as_ref())?;
+        let Some([Node::Argument(argument)]) = call.args.as_deref() else {
+            return None;
+        };
+        let place = argument.expr.as_ref().and_then(Place::of)?;
+        if !text(part.value).eq_ignore_ascii_case("is_numeric") || !matches!(place, Place::Variable(_)) {
+            return None;
+        }
+        let numbers: Type = [Atom::Int, Atom::Float].into_iter().collect();
+        let (_, fails) = self.narrow_to(env.clone(), place, &numbers, &numbers, false);
+        fails
+    }
+
+    /// Narrows a place to a type where a check holds, and by the failed type where it does not.
+    pub(super) fn narrow_to(
+        &self,
+        env: Env<'a>,
+        place: Place<'a>,
+        checked: &Type,
+        failed: &Type,
+        holds_only: bool,
+    ) -> Split<'a> {
+        // what earlier checks ruled out of a variable of unknown type
+        let unknown = match place {
+            Place::Variable(name) if self.known(&env, place).is_none() && !holds_only && !checked.is(&Atom::Object) => {
+                Some((name, env.excluded.get(name).cloned().unwrap_or_default()))
+            }
+            _ => None,
+        };
+        let excluded = unknown
+            .as_ref()
+            .map(|(_, excluded)| excluded.as_slice())
+            .unwrap_or_default();
+        let (holds, mut fails) = self.split(env, place, |known| {
             if checked.is(&Atom::Object) {
                 return match known {
                     None => (Some(checked.clone()), None),
@@ -363,7 +405,7 @@ impl<'a> Flow<'a, '_> {
                 return (Some(checked.clone()), known.cloned());
             }
             let Some(known) = known else {
-                return (Some(checked.clone()), None);
+                return (Some(checked.keep(|atom| !excluded.contains(&atom.base()))), None);
             };
             // an iterable is an array or a Traversable
             if checked.atoms() == [Atom::ARRAY] && known.atoms() == [Atom::ITERABLE] {
@@ -380,9 +422,14 @@ impl<'a> Flow<'a, '_> {
             }
             (
                 Some(known.keep(|atom| checked.atoms().contains(&atom.base()))),
-                Some(known.keep(|atom| !checked.atoms().contains(&atom.base()))),
+                Some(known.keep(|atom| !failed.atoms().contains(&atom.base()))),
             )
-        })
+        });
+        if let (Some((name, mut excluded)), Some(fails)) = (unknown, &mut fails) {
+            excluded.extend(failed.atoms().iter().map(Atom::base));
+            fails.excluded.insert(name, excluded);
+        }
+        (holds, fails)
     }
 
     /// Narrows one place on either side. A side left without a type cannot be taken.

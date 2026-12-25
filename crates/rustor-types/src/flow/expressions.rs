@@ -8,6 +8,7 @@ use super::facts::Facts;
 use super::{Atom, Env, Flow, Place, Type, join};
 use crate::classsignature::ConstantScalar;
 use crate::funccall::single_name_part;
+use crate::nativeclass;
 use crate::nativefunction;
 use crate::nodeutil::{identifier_name, node_id, text};
 
@@ -63,7 +64,7 @@ impl<'a> Flow<'a, '_> {
     }
 
     /// Records the type PHPStan reads a property fetch as by the `@var` of the property; None for none.
-    fn document(&mut self, expr: &Node<'a>, documented: Option<Type>) {
+    pub(super) fn document(&mut self, expr: &Node<'a>, documented: Option<Type>) {
         if self.aside {
             return;
         }
@@ -166,13 +167,17 @@ impl<'a> Flow<'a, '_> {
                         class_name_of(&object?)
                     };
                 }
-                let is_self = resolved_name(fetch.class.as_ref()?)?.eq_ignore_ascii_case("self");
-                self.class.constants.get(name).filter(|_| is_self).cloned()
+                let class = resolved_name(fetch.class.as_ref()?)?;
+                if class.eq_ignore_ascii_case("self") {
+                    return self.class.constants.get(name).cloned();
+                }
+                nativeclass::constant_type(class, name).and_then(Type::parse)
             }
             Node::ExprAssign(assign) => {
                 let value = self.optional(assign.expr.as_ref());
                 let bound = assign.expr.as_ref().and_then(|expr| self.bound_at(expr));
                 self.assign(assign.var.as_ref()?, value.clone(), bound);
+                self.hold(assign.var.as_ref(), assign.expr.as_ref());
                 value
             }
             Node::ExprAssignReference(assign) => {
@@ -638,7 +643,7 @@ impl<'a> Flow<'a, '_> {
             return (None, None);
         };
         let before = self.expression(target);
-        let after = before.clone().filter(is_number);
+        let after = before.as_ref().filter(|before| is_number(before)).map(Type::base);
         self.assign(target, after.clone(), None);
         (before, after)
     }
@@ -764,7 +769,11 @@ fn variable_name<'a>(expr: Option<&Node<'a>>) -> Option<&'a str> {
 }
 
 fn is_number(known: &Type) -> bool {
-    !known.is_never() && known.atoms().iter().all(|atom| matches!(atom, Atom::Int | Atom::Float))
+    !known.is_never()
+        && known
+            .atoms()
+            .iter()
+            .all(|atom| matches!(atom.base(), Atom::Int | Atom::Float))
 }
 
 /// A string, unless a side may be an array, which PHPStan gives an error type.
@@ -805,7 +814,7 @@ fn with_mixed(known: &Type) -> Option<Type> {
     }
     let mut atoms = Vec::new();
     for atom in known.atoms() {
-        if *atom == Atom::Int {
+        if atom.base() == Atom::Int {
             atoms.push(Atom::Int);
         }
         atoms.push(Atom::Float);
@@ -820,6 +829,10 @@ fn plus(left: &Type, right: &Type) -> Option<Type> {
     math(Math::Keep, left, right)
 }
 
+pub(super) fn keep_math(left: &Type, right: &Type) -> Option<Type> {
+    math(Math::Keep, left, right)
+}
+
 fn math(operator: Math, left: &Type, right: &Type) -> Option<Type> {
     if !is_number(left) || !is_number(right) {
         return None;
@@ -830,7 +843,7 @@ fn math(operator: Math, left: &Type, right: &Type) -> Option<Type> {
     let mut atoms = Vec::new();
     for left in left.atoms() {
         for right in right.atoms() {
-            if *left == Atom::Int && *right == Atom::Int {
+            if left.base() == Atom::Int && right.base() == Atom::Int {
                 atoms.push(Atom::Int);
                 if operator == Math::Widen {
                     atoms.push(Atom::Float);
