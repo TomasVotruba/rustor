@@ -91,6 +91,29 @@ impl<'a> Flow<'a, '_> {
         self.called(name, Type::parse(known)?)
     }
 
+    /// What a value piped into a native function gives, `$value |> strlen(...)`.
+    pub(super) fn piped(&self, callee: &Node<'a>) -> Option<Type> {
+        let Node::ExprFunctionCall(call) = callee else {
+            return None;
+        };
+        if !is_first_class_callable(call.args.as_deref().unwrap_or_default()) {
+            return None;
+        }
+        let name = text(single_name_part(call.function.as_ref())?.value);
+        let declared = call.function.as_ref().and_then(resolved_name);
+        let is_declared = self
+            .signatures
+            .zip(declared)
+            .is_some_and(|(all, name)| all.function(name).is_some());
+        if is_declared || (self.before_php80 && nativefunction::return_changed_in_php80(name)) {
+            return None;
+        }
+        if nativefunction::returns_bool(name) {
+            return Some(Type::bool());
+        }
+        Type::parse(nativefunction::named_return_type(name)?)
+    }
+
     /// The native return type a function of the project declares.
     fn project_function_call(&self, name: &str, call: &ExprFunctionCall<'a>) -> Option<Type> {
         let declared = self.signatures?.called_function(call.function.as_ref()?)?;

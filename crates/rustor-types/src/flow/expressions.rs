@@ -313,6 +313,10 @@ impl<'a> Flow<'a, '_> {
                 self.env = join(after, self.env.take());
                 Some(chosen?.union(&other?))
             }
+            Node::ExprBinaryPipe(pipe) => {
+                self.children(expr, Type::never());
+                self.piped(pipe.right.as_ref()?)
+            }
             Node::ExprBinaryCoalesce(coalesce) => {
                 let left = coalesce.left.as_ref()?;
                 let (value, throws) = self.coalesce(left, coalesce.right.as_ref()?);
