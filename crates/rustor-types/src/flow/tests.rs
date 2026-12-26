@@ -1027,3 +1027,16 @@ fn follows_the_expression_a_variable_was_assigned() {
         );
     }
 }
+
+#[test]
+fn types_a_value_piped_into_a_native_function() {
+    assert_eq!(
+        returned("function run($value) { return $value |> is_string(...); }"),
+        ["bool"]
+    );
+    assert_eq!(returned("function run($value) { return $value |> other(...); }"), ["-"]);
+    assert_eq!(
+        returned("function run($value) { return $value |> strlen(...); }"),
+        ["int"]
+    );
+}

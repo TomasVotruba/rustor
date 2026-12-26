@@ -409,6 +409,13 @@ pub fn replacing_return_type(expr: &Node<'_>) -> Option<&'static str> {
     (!is_first_class_callable(call.args.as_deref().unwrap_or_default())).then_some(type_name)
 }
 
+/// Whether a native function of the name always returns bool.
+pub fn returns_bool(name: &str) -> bool {
+    bools::BOOL_FUNCTIONS
+        .binary_search(&name.to_lowercase().as_str())
+        .is_ok()
+}
+
 /// Whether expr calls a native function that always returns bool.
 pub fn is_bool_call(expr: &Node<'_>) -> bool {
     let Node::ExprFunctionCall(call) = expr else {

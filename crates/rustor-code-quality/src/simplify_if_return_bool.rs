@@ -138,7 +138,7 @@ fn negated<'t, 'a>(condition: &'t Node<'a>) -> Option<&'t Node<'a>> {
 }
 
 /// The condition as a bool: itself, `$condition !== null` or `(bool) $condition`, by what its type proves.
-fn as_bool<'a>(arena: &'a Arena, condition: Node<'a>, proofs: &HashMap<usize, Proof>) -> Node<'a> {
+fn as_bool<'a>(arena: &'a Arena, mut condition: Node<'a>, proofs: &HashMap<usize, Proof>, if_indent: &str) -> Node<'a> {
     match proofs.get(&node_id(&condition)) {
         Some(Proof::Bool) => condition,
         Some(Proof::NullableObject) => match snippet::parse_expression(arena, "$condition !== null") {
@@ -152,7 +152,17 @@ fn as_bool<'a>(arena: &'a Arena, condition: Node<'a>, proofs: &HashMap<usize, Pr
             }
             _ => boolexpr::cast(arena, condition),
         },
-        None => boolexpr::cast(arena, condition),
+        None => {
+            // php-parser prints a pipe it puts in new brackets on a line of its own
+            if !boolexpr::is_bool(&condition)
+                && let Node::ExprBinaryPipe(pipe) = &mut condition
+                && let Some(operator) = pipe.op_tkn
+            {
+                let trivia = tokens::whitespace(arena, &format!("\n{if_indent}    "));
+                pipe.op_tkn = Some(tokens::with_trivia(arena, operator, trivia));
+            }
+            boolexpr::cast(arena, condition)
+        }
     }
 }
 
@@ -218,7 +228,7 @@ fn fold_pair<'a>(
         .and_then(leading_token)
         .and_then(|leading| leading.free_floating);
     let mut value = match replacement {
-        Replacement::Cast => as_bool(arena, cond, proofs),
+        Replacement::Cast => as_bool(arena, cond, proofs, &if_indent),
         Replacement::Negate => match cond {
             Node::ExprBooleanNot(not)
                 if not
@@ -229,7 +239,7 @@ fn fold_pair<'a>(
                 let Some(expr) = not.expr.take() else {
                     return false;
                 };
-                as_bool(arena, expr, proofs)
+                as_bool(arena, expr, proofs, &if_indent)
             }
             cond => boolexpr::negate(arena, cond),
         },
@@ -372,6 +382,14 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         assert_rule(&SimplifyIfReturnBool::new(), source, expected);
+    }
+
+    #[test]
+    fn breaks_a_pipe_it_casts() {
+        check(
+            "<?php\nfunction run($value)\n{\n    if ($value |> other(...)) {\n        return true;\n    }\n    return false;\n}",
+            "<?php\nfunction run($value)\n{\n    return (bool) ($value\n        |> other(...));\n}",
+        );
     }
 
     #[test]

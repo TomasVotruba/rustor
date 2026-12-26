@@ -1,5 +1,4 @@
 rector-phpunit/tests/Issues/PHPUnit10DataProvider/Fixture/some_test.php.inc
-rector-src/rules-tests/CodeQuality/Rector/If_/SimplifyIfReturnBoolRector/FixturePhp85/pipe_operator.php.inc
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_arg_value.php.inc
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_attribute_value.php.inc
 rector-src/tests/Issues/Issue9388/Fixture/fixture.php.inc
