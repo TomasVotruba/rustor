@@ -2,7 +2,8 @@
 //! `$this->assertSame('John', $object->name)` per key.
 //!
 //! Only an object whose class is proven qualifies, and only literal values
-//! under distinct keys that are valid property names.
+//! under distinct keys that are valid property names. A `stdClass` stays, unlike
+//! in Rector: only the whole array tells it has no other property.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -113,7 +114,7 @@ fn split<'t, 'a>(
     let object = cast.expr.as_ref()?;
     if resolver
         .object_types(object, scope)
-        .is_none_or(|types| types.is_empty())
+        .is_none_or(|types| types.is_empty() || types.iter().any(|class| is_std_class(class)))
     {
         return None;
     }
@@ -155,6 +156,10 @@ fn split<'t, 'a>(
     (!expressions.is_empty()).then_some(expressions)
 }
 
+fn is_std_class(class: &str) -> bool {
+    class.trim_start_matches('\\').eq_ignore_ascii_case("stdClass")
+}
+
 /// Matches `^[A-Za-z_][A-Za-z0-9_]*$`.
 fn is_property_name(name: &str) -> bool {
     let mut bytes = name.bytes();
@@ -184,6 +189,12 @@ mod tests {
     #[test]
     fn keeps_a_cast_of_an_unproven_value() {
         let source = "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test()\n    {\n        $someObject = 'some string';\n        $this->assertSame(['name' => 'John'], (array) $someObject);\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_std_class() {
+        let source = "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test(object $source, \\stdClass $typed)\n    {\n        $this->assertInstanceOf(\\stdClass::class, $source);\n        $this->assertSame(['name' => 'foo', 'count' => 2], (array) $source);\n        $this->assertSame(['name' => 'foo'], (array) $typed);\n    }\n}";
         check(source, source);
     }
 
