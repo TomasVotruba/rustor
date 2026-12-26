@@ -4,6 +4,8 @@
 //!
 //! Only a call chained straight into `->method()` is dropped, so the mock and
 //! the invocation builder never trade places anywhere else.
+//!
+//! A chain with a `with*()` call stays, unlike in Rector: PHPUnit deprecated `with*()` without `expects()`.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -44,10 +46,18 @@ impl Rule for RemoveExpectAnyFromMock {
     fn apply<'a>(&self, root: &mut Node<'a>, _context: &FileContext<'a>) -> bool {
         let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut removed = HashSet::new();
+        let mut kept = HashSet::new();
         classscope::walk(root, &mut |node, scope| {
             let Node::ExprMethodCall(call) = node else {
                 return true;
             };
+            if identifier_name(call.method.as_ref()).is_some_and(is_argument_matcher) {
+                let mut var = call.var.as_ref();
+                while let Some(chained @ Node::ExprMethodCall(inner)) = var {
+                    kept.insert(method_call_key(chained));
+                    var = inner.var.as_ref();
+                }
+            }
             if !test_classes.in_test_case(scope) || identifier_name(call.method.as_ref()) != Some("expects") {
                 return true;
             }
@@ -68,6 +78,7 @@ impl Rule for RemoveExpectAnyFromMock {
             }
             true
         });
+        removed.retain(|key| !kept.contains(key));
         if removed.is_empty() {
             return false;
         }
@@ -93,6 +104,11 @@ impl Rule for RemoveExpectAnyFromMock {
         );
         changed
     }
+}
+
+/// Tells whether a method is `with()`, `withAnyParameters()` or a sibling of them.
+fn is_argument_matcher(name: &str) -> bool {
+    name.get(..4).is_some_and(|start| start.eq_ignore_ascii_case("with"))
 }
 
 fn method_call_key(node: &Node<'_>) -> Option<usize> {
@@ -127,6 +143,18 @@ mod tests {
             (
                 "$builder = $translator->expects($this->any());",
                 "$builder = $translator->expects($this->any());",
+            ),
+            (
+                "$manager->expects($this->any())->method('contains')->with($relation)->willReturn(false);",
+                "$manager->expects($this->any())->method('contains')->with($relation)->willReturn(false);",
+            ),
+            (
+                "$manager->expects($this->any())->method('contains')->willReturn(false)->withAnyParameters();",
+                "$manager->expects($this->any())->method('contains')->willReturn(false)->withAnyParameters();",
+            ),
+            (
+                "$manager->expects($this->any())->method('get')->willReturn($this->create()->with('a'));",
+                "$manager->method('get')->willReturn($this->create()->with('a'));",
             ),
         ];
         for (body, expected) in cases {
