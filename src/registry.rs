@@ -1954,7 +1954,9 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(simplify_func_get_args_count::SimplifyFuncGetArgsCount),
         Box::new(simplify_if_not_null_return::SimplifyIfNotNullReturn),
         Box::new(simplify_if_nullable_return::SimplifyIfNullableReturn),
-        Box::new(simplify_if_return_bool::SimplifyIfReturnBool),
+        Box::new(simplify_if_return_bool::SimplifyIfReturnBool::with_collector(
+            signatures(),
+        )),
         Box::new(simplify_in_array_values::SimplifyInArrayValues),
         Box::new(simplify_quote_escape::SimplifyQuoteEscape),
         Box::new(simplify_tautology_ternary::SimplifyTautologyTernary),

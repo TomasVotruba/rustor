@@ -8,6 +8,7 @@ use php_parser::ast::{
 };
 use php_parser::token::{Token, TokenId};
 
+use super::callarg::is_first_class_callable;
 use super::funccall;
 use super::nodeutil::text;
 use super::nodewalk::{leading_token, set_leading_trivia};
@@ -103,24 +104,24 @@ pub fn is_bool(expr: &Node<'_>) -> bool {
         | Node::ExprEmpty(_)
         | Node::ExprCastBool(_) => true,
         Node::ExprConstFetch(_) => is_true(expr) || is_false(expr),
-        Node::ExprFunctionCall(call) => is_bool_function_call(call),
+        Node::ExprFunctionCall(call) => is_bool_function(call) && !yields_closure(call),
+        // `$value |> is_string(...)`
+        Node::ExprBinaryPipe(pipe) => {
+            matches!(&pipe.right, Some(Node::ExprFunctionCall(call)) if is_bool_function(call) && yields_closure(call))
+        }
         _ => false,
     }
 }
 
-/// Whether a call invokes a native bool function. A first-class callable
-/// `in_array(...)` yields a Closure, so it does not count.
-fn is_bool_function_call(call: &ExprFunctionCall<'_>) -> bool {
-    let Some(part) = funccall::single_name_part(call.function.as_ref()) else {
-        return false;
-    };
-    let name = text(part.value).to_ascii_lowercase();
-    if !BOOL_FUNCTIONS.contains(&name.as_str()) {
-        return false;
-    }
-    !call.args.iter().flatten().any(|argument| {
-        matches!(argument, Node::Argument(argument) if argument.variadic_tkn.is_some() && argument.expr.is_none())
-    })
+/// Whether a call names a native bool function.
+fn is_bool_function(call: &ExprFunctionCall<'_>) -> bool {
+    funccall::single_name_part(call.function.as_ref())
+        .is_some_and(|part| BOOL_FUNCTIONS.contains(&text(part.value).to_ascii_lowercase().as_str()))
+}
+
+/// Whether a call is a first-class callable, as `in_array(...)`.
+fn yields_closure(call: &ExprFunctionCall<'_>) -> bool {
+    is_first_class_callable(call.args.as_deref().unwrap_or_default())
 }
 
 /// The logical negation of an expression: a comparison flips its operator, a
@@ -256,7 +257,7 @@ fn prefixed<'a>(
 
 /// Whether a prefix operator can be put in front of an expression without
 /// brackets.
-fn is_atomic(expr: &Node<'_>) -> bool {
+pub fn is_atomic(expr: &Node<'_>) -> bool {
     matches!(
         expr,
         Node::ExprVariable(_)
@@ -308,6 +309,10 @@ mod tests {
             ("$this->isValid()", false),
             ("count($a)", false),
             ("in_array(...)", false),
+            ("$a |> is_string(...)", true),
+            ("$a |> strlen(...) |> is_int(...)", true),
+            ("$a |> strlen(...)", false),
+            ("$a |> $this->isValid(...)", false),
             ("Foo\\is_array($a)", false),
         ];
         for (expression, expected) in cases {
