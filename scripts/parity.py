@@ -5,6 +5,9 @@ Usage: scripts/parity.py <original> <rector> <rustor> [<rector-3-more-runs>] [--
 
 Each directory is a git copy of the project, the last three changed by a run. --json takes Rector's
 `--output-format=json` output, for the rules of the files only Rector changes. --write writes the diffs.
+
+A private property only one of them makes readonly is no difference: rustor decides it on purpose with more context, as
+it sees the whole project.
 """
 
 import argparse
@@ -16,6 +19,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 FUNCTION = re.compile(r"\b(?:function\s*&?\s*(\w*)|fn\s*&?)\s*\(")
+READONLY = re.compile(r"\bprivate readonly ")
 RETURN_TYPE = re.compile(r"\s*(?:use\s*\([^)]*\)\s*)?:\s*([^{;=]+?)\s*(?:\{|;|=>|$)", re.S)
 
 
@@ -47,8 +51,17 @@ def changed(root):
     return {name for name in names.split() if name.startswith("src/")}
 
 
+def with_rustor_readonly(rector, rustor):
+    """Rector's output, with the private properties readonly where rustor makes them."""
+    rector, rustor = rector.splitlines(keepends=True), rustor.splitlines(keepends=True)
+    stripped = [[READONLY.sub("private ", line) for line in lines] for lines in (rector, rustor)]
+    for start, rustor_start, size in difflib.SequenceMatcher(None, *stripped, autojunk=False).get_matching_blocks():
+        rector[start : start + size] = rustor[rustor_start : rustor_start + size]
+    return "".join(rector)
+
+
 def udiff(name, before, after):
-    lines = [(root / name).read_text().splitlines(keepends=True) for root in (before, after)]
+    lines = [text.splitlines(keepends=True) for text in (before, after)]
     return "".join(difflib.unified_diff(*lines, "a/" + name, "b/" + name))
 
 
@@ -63,15 +76,22 @@ def main():
     args = parser.parse_args()
 
     by_rector, by_rustor = changed(args.rector), changed(args.rustor)
+    rustor_texts = {name: (args.rustor / name).read_text() for name in by_rector | by_rustor}
+    rector_texts = {
+        name: with_rustor_readonly((args.rector / name).read_text(), text) for name, text in rustor_texts.items()
+    }
+    equal = {name for name, text in rustor_texts.items() if rector_texts[name] == text}
     both = by_rector & by_rustor
-    same = {f for f in both if (args.rector / f).read_bytes() == (args.rustor / f).read_bytes()}
-    different, rector_only, rustor_only = both - same, by_rector - by_rustor, by_rustor - by_rector
+    same = both & equal
+    different, rector_only, rustor_only = both - same, by_rector - by_rustor - equal, by_rustor - by_rector - equal
     print(f"changed by Rector {len(by_rector)}\nchanged by rustor {len(by_rustor)}\nsame {len(same)}")
     print(f"different {len(different)}\nRector only {len(rector_only)}\nrustor only {len(rustor_only)}")
 
     places, files, later = Counter(), defaultdict(set), 0
     for name in sorted(different | rustor_only):
-        original, rector, rustor = (signatures((root / name).read_text()) for root in (args.original, args.rector, args.rustor))
+        original, rector, rustor = map(
+            signatures, ((args.original / name).read_text(), rector_texts[name], rustor_texts[name])
+        )
         kinds = set()
         for key in original.keys() & rector.keys() & rustor.keys():
             (rector_type, rector_params), (rustor_type, rustor_params) = rector[key], rustor[key]
@@ -105,7 +125,7 @@ def main():
                 path = args.write / directory / (name.removeprefix("src/Illuminate/") + ".diff")
                 path.parent.mkdir(parents=True, exist_ok=True)
                 header = f"Rector rules: {', '.join(rules.get(name, []))}\n\n" if directory == "rector-only" else ""
-                path.write_text(header + udiff(name, args.rustor, args.rector))
+                path.write_text(header + udiff(name, rustor_texts[name], rector_texts[name]))
 
 
 if __name__ == "__main__":

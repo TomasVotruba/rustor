@@ -1462,7 +1462,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         ),
         Box::new(
             add_readonly_private_property::AddReadonlyPrivateProperty::with_registry(data.php_version, registry())
-                .with_reflected_properties(reflection_writes.names().clone())
+                .with_reflected_properties(reflection_writes.reflected().clone())
                 .with_by_reference_functions(reflection_writes.by_reference_function_names().clone())
                 .with_hydrated_classes(reflection_writes.hydrated_classes().clone())
                 .with_collector(signatures()),
