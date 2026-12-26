@@ -1167,8 +1167,14 @@ fn planned_promotion(
     if !slice(&parameter.modifiers).is_empty() {
         return None;
     }
-    // an untyped parameter only folds into an untyped property
-    if parameter.r#type.is_none() && property_list.r#type.is_some() {
+    // an untyped parameter takes the property's type, which must accept its default
+    if parameter.r#type.is_none()
+        && let Some(property_type) = &property_list.r#type
+        && parameter
+            .default_value
+            .as_ref()
+            .is_some_and(|default| !may_accept(property_type, default))
+    {
         return None;
     }
     if parameter.variadic_tkn.is_some() || parameter.ampersand_tkn.is_some() {
@@ -1192,7 +1198,9 @@ fn planned_promotion(
         return None;
     }
 
-    let promoted_type = if parameter.r#type.is_none() {
+    let promoted_type = if parameter.r#type.is_none() && property_list.r#type.is_some() {
+        PromotedType::Property
+    } else if parameter.r#type.is_none() {
         PromotedType::Parameter
     } else if property_list.r#type.is_none() {
         // a `T $x = false` default widens the type to `T|false`; any other
@@ -1212,6 +1220,46 @@ fn planned_promotion(
         }
     };
     Some((promoted_type, leading_comments(property_leading)))
+}
+
+/// Whether a property of the type may hold the literal default, as PHPStan's `accepts()` with strict types reads it:
+/// false only when no member can, a default of unknown type may fit.
+fn may_accept(property_type: &Node<'_>, default: &Node<'_>) -> bool {
+    let kind = match default {
+        Node::ScalarLnumber(_) => "int",
+        Node::ScalarDnumber(_) => "float",
+        Node::ScalarString(_) => "string",
+        Node::ExprArray(_) => "array",
+        Node::ExprConstFetch(_) if is_null_constant(Some(default)) => "null",
+        Node::ExprConstFetch(_) => match written_text(Some(default))
+            .trim_start_matches('\\')
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "true" => "true",
+            "false" => "false",
+            _ => return true,
+        },
+        _ => return true,
+    };
+    let written = written_text(Some(property_type)).to_ascii_lowercase();
+    let (nullable, written) = match written.strip_prefix('?') {
+        Some(inner) => (true, inner.to_string()),
+        None => (false, written),
+    };
+    written.split('|').any(|member| {
+        let member = member.trim_start_matches('\\');
+        match member {
+            "mixed" => true,
+            "null" => kind == "null",
+            "bool" => kind == "true" || kind == "false",
+            "float" => kind == "float" || kind == "int",
+            "iterable" => kind == "array",
+            "int" | "string" | "array" | "true" | "false" => kind == member,
+            // a class or an intersection holds no literal
+            _ => false,
+        }
+    }) || (nullable && kind == "null")
 }
 
 /// Rector's MakePropertyPromotionGuard for an untyped property taking a typed
@@ -1808,10 +1856,17 @@ fn promote_parameter<'a>(
         return;
     };
 
+    let was_untyped = parameter.r#type.is_none();
     if promotion.promoted_type != PromotedType::Parameter
         && let Some(promoted) = promoted_type_node(arena, promotion.promoted_type, &mut parameter.r#type, property_list)
     {
         parameter.r#type = Some(promoted);
+    }
+    // a type put in front of an untyped parameter takes over the leading trivia of its name
+    if was_untyped && let (Some(typed), Some(var)) = (&mut parameter.r#type, &mut parameter.var) {
+        let trivia = leading_token(var).and_then(|token| token.free_floating);
+        set_leading_trivia(arena, typed, trivia);
+        set_leading_trivia(arena, var, tokens::whitespace(arena, " "));
     }
 
     let mut attr_groups = property_list.attr_groups.take();
@@ -2632,8 +2687,10 @@ class Repository
     }
 
     #[test]
-    fn leaves_an_untyped_parameter_untouched_for_a_typed_property() {
-        let source = r#"<?php
+    fn types_an_untyped_parameter_by_its_typed_property() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
 class Repository
 {
     private string $name;
@@ -2642,8 +2699,16 @@ class Repository
     {
         $this->name = $name;
     }
-}"#;
-        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
+}"#,
+            r#"<?php
+class Repository
+{
+    public function __construct(
+        private string $name,
+    ) {
+    }
+}"#,
+        );
     }
 
     #[test]
@@ -4802,5 +4867,54 @@ class Greeting
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn types_an_untyped_parameter_by_the_property_accepting_its_default() {
+        assert_rule(
+            &ConstructorPropertyPromotion::default(),
+            r#"<?php
+final class IntDefaultOnFloatProperty
+{
+    private float $price;
+
+    public function __construct($price = 0)
+    {
+        $this->price = $price;
+    }
+}"#,
+            r#"<?php
+final class IntDefaultOnFloatProperty
+{
+    public function __construct(
+        private float $price = 0,
+    ) {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn skips_a_default_the_property_type_never_accepts() {
+        let source = r#"<?php
+final class SkipDefaultNotAcceptedByPropertyType
+{
+    private string $name;
+
+    private string $port;
+
+    private array $options;
+
+    private string $label;
+
+    public function __construct(string $name = null, $port = 8080, $options = null, ?string $label = null)
+    {
+        $this->name = $name;
+        $this->port = $port;
+        $this->options = $options;
+        $this->label = $label;
+    }
+}"#;
+        assert_rule(&ConstructorPropertyPromotion::default(), source, source);
     }
 }
