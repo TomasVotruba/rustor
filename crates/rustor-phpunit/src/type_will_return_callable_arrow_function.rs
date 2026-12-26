@@ -8,6 +8,9 @@
 //! added when every returned value is a literal of it. A closure that can
 //! fall through its last statement gets no return type. A with() callback
 //! answers a bool match, so it gets no return type.
+//!
+//! Unlike in Rector, a closure returning a literal `null` the type does not
+//! take gets none, nor one whose values never give a member of the type.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -260,6 +263,9 @@ fn return_type(function: &Node<'_>, mocked: &Method, strict: bool) -> Option<Str
     if lower == "void" && !returned.is_empty() {
         return None;
     }
+    if lower != "void" && !values_match(&returned, &lower) {
+        return None;
+    }
     if strict && !literals_fit(&returned, &declared.text) {
         return None;
     }
@@ -328,6 +334,48 @@ fn returned_values<'t, 'a>(statements: &'t [Node<'a>]) -> Option<std::vec::Vec<&
         });
     }
     ok.then_some(returned)
+}
+
+/// Whether the type takes every literal `null` returned and, where the kind of
+/// every value is known, whether each member of the type is returned.
+fn values_match(returned: &[&Node<'_>], lower_type: &str) -> bool {
+    let mut members: HashSet<&str> = lower_type.trim_start_matches('?').split('|').map(member_kind).collect();
+    if lower_type.starts_with('?') {
+        members.insert("null");
+    }
+    let kinds: std::vec::Vec<Option<&str>> = returned.iter().map(|expr| value_kind(expr)).collect();
+    if kinds.contains(&Some("null")) && !members.contains("null") {
+        return false;
+    }
+    // one plain type is as narrow as the mocked method allows
+    members.len() < 2 || kinds.contains(&None) || members.iter().all(|member| kinds.contains(&Some(member)))
+}
+
+/// The kind of a type member, `object` for every class name.
+fn member_kind(member: &str) -> &str {
+    match member {
+        "int" | "float" | "string" | "bool" | "array" | "null" | "iterable" | "callable" => member,
+        "true" | "false" => "bool",
+        _ => "object",
+    }
+}
+
+/// The kind of a value told by its syntax alone.
+fn value_kind(expr: &Node<'_>) -> Option<&'static str> {
+    match expr {
+        Node::ExprNew(_) => return Some("object"),
+        Node::ExprArray(_) => return Some("array"),
+        _ => {}
+    }
+    let value = literalvalue::from_expr(expr)?;
+    match value.key.as_str() {
+        "n" => Some("null"),
+        key if key.starts_with("b:") => Some("bool"),
+        key if key.starts_with("i:") => Some("int"),
+        key if key.starts_with("d:") => Some("float"),
+        key if key.starts_with("s:") => Some("string"),
+        _ => None,
+    }
 }
 
 /// Whether strict_types lets the returned values through the declared type as
@@ -511,6 +559,74 @@ final class SomeTest extends \PHPUnit\Framework\TestCase
             source,
             &source.replace("fn ($value)", "fn (string $value)"),
         );
+    }
+
+    /// api-platform/core#9098: a null of a mapped object, and a union only one member of which is returned.
+    #[test]
+    fn keeps_a_return_type_the_values_do_not_match() {
+        let source = r#"<?php
+interface Provider
+{
+    public function provide(string $name): object|array|null;
+    public function map(string $name): object;
+    public function find(string $name): ?Item;
+}
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($source, $target): void
+    {
+        $mock = $this->createMock(Provider::class);
+        $mock->method('map')->willReturnCallback(function (string $name) use ($source, $target) {
+            if ($name === $source) {
+                return $target;
+            }
+
+            return null;
+        });
+        $mock->method('map')->willReturnCallback(fn (string $name) => null);
+        $mock->method('provide')->willReturnCallback(fn (string $name) => new Item());
+        $mock->method('find')->willReturnCallback(fn (string $name) => new Item());
+    }
+}"#;
+        assert_rule(&TypeWillReturnCallableArrowFunction::new(), source, source);
+    }
+
+    #[test]
+    fn types_a_return_type_the_values_match() {
+        let source = r#"<?php
+interface Provider
+{
+    public function provide(string $name): object|array|null;
+    public function map(string $name): object;
+    public function find(string $name): ?Item;
+}
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test($value): void
+    {
+        $mock = $this->createMock(Provider::class);
+        $mock->method('map')->willReturnCallback(fn (string $name) => new Item());
+        $mock->method('provide')->willReturnCallback(fn (string $name) => $value);
+        $mock->method('find')->willReturnCallback(function (string $name) {
+            if ($name === 'none') {
+                return null;
+            }
+
+            return new Item();
+        });
+    }
+}"#;
+        let expected = source
+            .replace(
+                "fn (string $name) => new Item()",
+                "fn (string $name): object => new Item()",
+            )
+            .replace(
+                "fn (string $name) => $value",
+                "fn (string $name): object|array|null => $value",
+            )
+            .replace("function (string $name) {", "function (string $name): ?\\Item {");
+        assert_rule(&TypeWillReturnCallableArrowFunction::new(), source, &expected);
     }
 
     #[test]
