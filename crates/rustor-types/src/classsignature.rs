@@ -21,7 +21,10 @@ mod hierarchy;
 mod requireextends;
 pub mod vendor;
 
-use doctypes::{function_raw_doc_return_type, record_doc_return, record_property_doc_types, record_property_var_types};
+use doctypes::{
+    function_raw_doc_return_type, record_doc_return, record_promoted_var_types, record_property_doc_types,
+    record_property_var_types,
+};
 
 /// Which kind of constant value a literal holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1053,6 +1056,7 @@ impl Collector {
                         .is_some_and(|name| name.eq_ignore_ascii_case("__construct"))
                     {
                         record_promoted_properties(&mut declared, member.params.as_deref().unwrap_or_default());
+                        record_promoted_var_types(&mut declared.property_var_types, member, imports);
                     }
                 }
                 _ => {}

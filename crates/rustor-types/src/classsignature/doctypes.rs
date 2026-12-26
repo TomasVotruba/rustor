@@ -284,6 +284,60 @@ pub(super) fn record_property_var_types(
     }
 }
 
+/// Records the constructor's `@param` type of each property it promotes without hooks, as the flow pass reads it,
+/// generics kept, class names fully qualified.
+pub(super) fn record_promoted_var_types(
+    var_types: &mut HashMap<String, String>,
+    constructor: &StmtClassMethod<'_>,
+    imports: &Imports,
+) {
+    let carrier = first_carrier(constructor.attr_groups.as_deref(), constructor.modifiers.as_deref())
+        .or(constructor.function_tkn);
+    let doc = last_doc_comment(carrier);
+    if doc.is_empty() {
+        return;
+    }
+    let resolve = |name: &str| match name.strip_prefix('\\') {
+        Some(rest) => rest.to_string(),
+        None => imports.resolve(name).unwrap_or_else(|| name.to_string()),
+    };
+    for parameter in constructor.params.iter().flatten() {
+        let Node::Parameter(parameter) = parameter else {
+            continue;
+        };
+        if parameter
+            .modifiers
+            .as_ref()
+            .is_none_or(|modifiers| modifiers.is_empty())
+            || parameter.hooks.is_some()
+        {
+            continue;
+        }
+        let Some(Node::ExprVariable(variable)) = parameter.var.as_ref() else {
+            continue;
+        };
+        let Some(name) = identifier_name(variable.name.as_ref()) else {
+            continue;
+        };
+        let tags: Vec<_> = doc.split('\n').filter_map(crate::docblock::parse_tag_line).collect();
+        let documented = ["@phpstan-param", "@psalm-param", "@param"]
+            .iter()
+            .find_map(|tag_name| {
+                tags.iter()
+                    .find(|tag| tag.name == *tag_name && tag.variable == name)
+                    // PHPStan reads no non-empty array a constructor documents for a promoted property
+                    .filter(|tag| !tag.r#type.contains("non-empty-"))
+                    .and_then(|tag| flow::Type::parse_doc(&tag.r#type, &resolve))
+            });
+        if let Some(documented) = documented {
+            var_types.insert(
+                name.strip_prefix('$').unwrap_or(name).to_string(),
+                documented.members().join("|"),
+            );
+        }
+    }
+}
+
 /// The token a member's docblock hangs off: its first attribute group, else its first modifier.
 fn first_carrier<'a>(attr_groups: Option<&[Node<'a>]>, modifiers: Option<&[Node<'a>]>) -> Option<&'a Token<'a>> {
     if let Some(Node::AttributeGroup(group)) = attr_groups.and_then(<[Node<'a>]>::first) {
@@ -493,6 +547,38 @@ mod tests {
             collector.collect(root);
             collector
         })
+    }
+
+    #[test]
+    fn promoted_property_var_type() {
+        let collector = collect(
+            "<?php
+namespace App;
+use Vendor\\Pool;
+final class Pools
+{
+    /**
+     * @param Pool[] $pools
+     * @param non-empty-array<string> $names
+     * @param string[] $plain
+     */
+    public function __construct(private array $pools, private array $names, array $plain) {}
+}",
+        );
+        assert_eq!(
+            collector.read_property_var_type("App\\Pools", "pools"),
+            Some("array<\\Vendor\\Pool>")
+        );
+        assert_eq!(
+            collector.read_property_var_type("App\\Pools", "names"),
+            None,
+            "PHPStan reads no non-empty array"
+        );
+        assert_eq!(
+            collector.read_property_var_type("App\\Pools", "plain"),
+            None,
+            "not promoted"
+        );
     }
 
     #[test]
