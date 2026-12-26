@@ -1,10 +1,12 @@
 //! Types calls and property reads by what the project and PHP itself declare.
 
+use std::rc::Rc;
+
 use php_parser::ast::{ExprFunctionCall, ExprStaticCall, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 
 use super::held::mapped;
-use super::{Atom, Env, Flow, Place, Type};
+use super::{Atom, Env, Flow, Items, Place, Type};
 use crate::callarg::{is_first_class_callable, string_value};
 use crate::classsignature::Method;
 use crate::funccall::single_name_part;
@@ -228,6 +230,28 @@ impl<'a> Flow<'a, '_> {
             })
             .collect();
         self.called(name, returned)
+    }
+
+    /// The array PHPStan reads a method call as by its items: those the method's `@return` documents where it declares
+    /// `array` or nothing, or those of a built-in method.
+    pub(super) fn documented_return(&self, object: Option<&Type>, method: Option<&Node<'_>>) -> Option<Type> {
+        let receiver = self.receiver(object?)?;
+        let name = identifier_name(method)?;
+        let signatures = self.signatures?;
+        let items = match signatures.declared_method(&receiver.class_name, name) {
+            Some(declared) => Type::parse(&declared.doc_return_array_items)?,
+            None => {
+                let owner = signatures.builtin_method_owner(&receiver.class_name, name)?;
+                Type::parse(nativefunction::method_array_items(&owner, name)?)?
+            }
+        };
+        Some(
+            Atom::Array(Some(Rc::new(Items {
+                key: None,
+                value: Some(items),
+            })))
+            .into(),
+        )
     }
 
     /// Takes back what is known of the properties a method call may change: those of its object and of the objects

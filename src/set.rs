@@ -1079,6 +1079,8 @@ const TYPE_DECLARATION: &[&str] = &[
     "add-tests-void-return-type-where-no-return",
     "add-public-method-void-return-type",
     "add-data-provider-iterator-return-type",
+    // Rector types a callback's parameters on the call before its arrow function's return on the child
+    "add-array-callback-closure-param-type",
     "add-arrow-function-return-type",
     "add-private-method-bool-return-type",
     "add-public-protected-method-bool-return-type",
@@ -1135,7 +1137,6 @@ const TYPE_DECLARATION: &[&str] = &[
     "narrow-object-return-type",
     "add-union-return-type",
     "add-closure-never-return-type",
-    "add-array-callback-closure-param-type",
     "add-closure-return-type",
     "add-array-callback-dim-fetch-param-type",
     "add-private-method-param-return-type",

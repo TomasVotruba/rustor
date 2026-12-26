@@ -443,7 +443,10 @@ impl<'a> Flow<'a, '_> {
                 // PHPStan reads a call on a nullable object by the object's class
                 let object = self.optional(call.var.as_ref()).map(|object| object.without_null());
                 let variable = variable_name(call.var.as_ref());
-                self.method_call(object.as_ref(), variable, call.method.as_ref(), call.args.as_deref())
+                let returned = self.method_call(object.as_ref(), variable, call.method.as_ref(), call.args.as_deref());
+                let documented = self.documented_return(object.as_ref(), call.method.as_ref());
+                self.document(expr, documented);
+                returned
             }
             Node::ExprNullsafeMethodCall(call) => {
                 let object = self.optional(call.var.as_ref());

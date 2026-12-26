@@ -26,7 +26,11 @@ pub(super) fn record_doc_return(method: &mut Method, node: &StmtClassMethod<'_>,
             .iter()
             .find_map(|tag| raw_tag_type(doc, tag))
             .and_then(|type_text| {
-                let is_template = |name: &str| declares_template(doc, name) || declares_template(class_doc, name);
+                let is_template = |name: &str| {
+                    declares_template(doc, name)
+                        || declares_template(class_doc, name)
+                        || declares_alias(class_doc, name)
+                };
                 array_items(type_text, imports, &is_template)
             })
             .unwrap_or_default();
@@ -43,6 +47,20 @@ pub(super) fn record_doc_return(method: &mut Method, node: &StmtClassMethod<'_>,
         .trim_start_matches('?')
         .split('|')
         .any(|member| declares_template(doc, member) || declares_template(class_doc, member));
+}
+
+/// Whether a class docblock declares or imports a type alias of the name, `@phpstan-type Name ...` or alike.
+fn declares_alias(doc: &str, name: &str) -> bool {
+    doc.split('\n').filter_map(crate::docblock::parse_tag_line).any(|tag| {
+        let declared = [
+            tag.r#type.as_str(),
+            tag.description.split([' ', '=']).next().unwrap_or_default(),
+        ];
+        matches!(
+            tag.name.as_str(),
+            "@phpstan-type" | "@psalm-type" | "@phpstan-import-type" | "@psalm-import-type"
+        ) && declared.contains(&name)
+    })
 }
 
 /// Whether a docblock declares a `@template` of the name, in any variant.

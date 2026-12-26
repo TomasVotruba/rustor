@@ -729,7 +729,16 @@ impl ClosureTyper {
         let mut members = Vec::new();
         for atom in self.types.documented(array_expr).map(Type::atoms).unwrap_or_default() {
             match atom {
-                Atom::Array(Some(items)) if let Some(value) = &items.value => members.extend(value.members()),
+                // a class-string is declared string
+                Atom::Array(Some(items)) if let Some(value) = &items.value => {
+                    members.extend(value.members().into_iter().map(|member| {
+                        if member.starts_with("class-string") {
+                            "string".to_string()
+                        } else {
+                            member
+                        }
+                    }))
+                }
                 _ => return unresolved(Resolution::Unknown),
             }
         }
@@ -2091,6 +2100,19 @@ class Command
         return array_map(fn ($alias) => $alias['name'], $this->getAliases());
     }
 
+    public function reflected(\ReflectionClass $class): bool
+    {
+        return array_any($class->getMethods(), fn ($method) => $method->isPublic());
+    }
+
+    public function other(self $other): bool
+    {
+        return array_any($other->getPublicItems(), fn ($public) => $public !== null);
+    }
+
+    /** @return Item[] */
+    public function getPublicItems(): array {}
+
     /** @return list<Alias> */
     private function getAliases(): array {}
 
@@ -2105,7 +2127,9 @@ class Command
         let expected = source
             .replace("fn ($direct)", "fn (string $direct)")
             .replace("fn ($sql)", "fn (string $sql)")
-            .replace("fn ($item)", "fn (\\App\\Item $item)");
+            .replace("fn ($item)", "fn (\\App\\Item $item)")
+            .replace("fn ($method)", "fn (\\ReflectionMethod $method)")
+            .replace("fn ($public)", "fn (\\App\\Item $public)");
         let mut collector = Collector::new();
         rustor_base::testing::with_root(source, |_, root| collector.collect(root));
         assert_rule(
