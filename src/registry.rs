@@ -34,6 +34,7 @@ enum Data {
     Providers,
     Registry,
     MethodCallNames,
+    MethodCallArguments,
     DoctrineColumns,
     Enums,
     Mocks,
@@ -41,13 +42,14 @@ enum Data {
     ReflectionWrites,
 }
 
-const DATA: [Data; 11] = [
+const DATA: [Data; 12] = [
     Data::Signatures,
     Data::Parents,
     Data::Constants,
     Data::Providers,
     Data::Registry,
     Data::MethodCallNames,
+    Data::MethodCallArguments,
     Data::DoctrineColumns,
     Data::Enums,
     Data::Mocks,
@@ -87,6 +89,7 @@ pub struct ProjectCollector {
     providers: DataProviderCollector,
     registry: Registry,
     method_call_names: remove_empty_class_method::CallCollector,
+    method_call_arguments: remove_unused_public_method_param::CallCollector,
     doctrine_columns: ColumnCollector,
     enums: EnumCollector,
     mocks: mock::Collector,
@@ -112,6 +115,7 @@ impl ProjectCollector {
             providers: DataProviderCollector::default(),
             registry: Registry::default(),
             method_call_names: remove_empty_class_method::CallCollector::default(),
+            method_call_arguments: remove_unused_public_method_param::CallCollector::default(),
             doctrine_columns: ColumnCollector::default(),
             enums: EnumCollector::default(),
             mocks: mock::Collector::default(),
@@ -157,6 +161,9 @@ impl ProjectCollector {
         if needs.has(Data::MethodCallNames) {
             self.method_call_names.collect(root);
         }
+        if needs.has(Data::MethodCallArguments) {
+            self.method_call_arguments.collect(root);
+        }
         if needs.has(Data::DoctrineColumns) {
             self.doctrine_columns.collect(root);
         }
@@ -182,6 +189,7 @@ impl ProjectCollector {
         self.providers.merge(other.providers);
         self.registry.merge(other.registry);
         self.method_call_names.merge(other.method_call_names);
+        self.method_call_arguments.merge(other.method_call_arguments);
         self.doctrine_columns.merge(other.doctrine_columns);
         self.enums.merge(other.enums);
         self.mocks.merge(other.mocks);
@@ -199,6 +207,7 @@ impl ProjectCollector {
             providers: Arc::new(self.providers),
             registry: Arc::new(self.registry),
             method_call_names: Arc::new(self.method_call_names),
+            method_call_arguments: Arc::new(self.method_call_arguments),
             doctrine_columns: Arc::new(self.doctrine_columns),
             enums: Arc::new(self.enums),
             mocks: Arc::new(self.mocks),
@@ -220,6 +229,7 @@ pub struct ProjectData {
     providers: Arc<DataProviderCollector>,
     registry: Arc<Registry>,
     method_call_names: Arc<remove_empty_class_method::CallCollector>,
+    method_call_arguments: Arc<remove_unused_public_method_param::CallCollector>,
     doctrine_columns: Arc<ColumnCollector>,
     enums: Arc<EnumCollector>,
     mocks: Arc<mock::Collector>,
@@ -279,6 +289,7 @@ impl ProjectData {
             Data::Providers => Arc::strong_count(&self.providers),
             Data::Registry => Arc::strong_count(&self.registry),
             Data::MethodCallNames => Arc::strong_count(&self.method_call_names),
+            Data::MethodCallArguments => Arc::strong_count(&self.method_call_arguments),
             Data::DoctrineColumns => Arc::strong_count(&self.doctrine_columns),
             Data::Enums => Arc::strong_count(&self.enums),
             Data::Mocks => Arc::strong_count(&self.mocks),
@@ -315,6 +326,10 @@ impl ProjectData {
 
     fn method_call_names(&self) -> Arc<remove_empty_class_method::CallCollector> {
         self.read(Data::MethodCallNames, &self.method_call_names)
+    }
+
+    fn method_call_arguments(&self) -> Arc<remove_unused_public_method_param::CallCollector> {
+        self.read(Data::MethodCallArguments, &self.method_call_arguments)
     }
 
     fn doctrine_columns(&self) -> Arc<ColumnCollector> {
@@ -568,6 +583,12 @@ pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
                 registry(),
             ),
         ),
+        Box::new(treated_as_final!(
+            data,
+            remove_unused_public_method_param::RemoveUnusedPublicMethodParam::with_collector(
+                data.method_call_arguments(),
+            )
+        )),
         Box::new(remove_unused_promoted_property::RemoveUnusedPromotedProperty),
         Box::new(remove_unused_variable_assign::RemoveUnusedVariableAssign::with_collector(signatures())),
         Box::new(remove_unused_closure_use::RemoveUnusedClosureUse),

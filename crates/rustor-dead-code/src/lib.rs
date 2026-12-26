@@ -62,6 +62,7 @@ pub mod remove_unused_private_method;
 pub mod remove_unused_private_method_param;
 pub mod remove_unused_private_property;
 pub mod remove_unused_promoted_property;
+pub mod remove_unused_public_method_param;
 pub mod remove_unused_variable_assign;
 pub mod remove_useless_assign_from_property_promotion;
 pub mod remove_useless_readonly_tag;

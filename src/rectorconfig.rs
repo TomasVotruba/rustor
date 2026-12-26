@@ -1716,6 +1716,8 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
             let mut expected: Vec<String> = set_rules(&[set_name]);
             let package_constraints = PackageConstraints::read(Path::new("/nowhere"));
             expected.retain(|rule| package_constraints.allow(rule));
+            // only rustor has it in the set, see RUSTOR_ONLY in scripts/compare_sets.py
+            expected.retain(|rule| rule != "remove-unused-public-method-param");
             all.sort();
             expected.sort();
             assert_eq!(all, expected, "{method}");

@@ -10,6 +10,7 @@ registered with ->rule(), ->rules() or ->withRules() count, also in sets importe
 configured rules and other imported sets are skipped.
 A Rector class maps to the rustor ids of scripts/rector-classes.txt (reco's parity/rules/ported.txt),
 otherwise to its name without "Rector", compared ignoring dashes and case.
+RUSTOR_ONLY lists the rules rustor keeps in a set on purpose, where Rector dropped its less safe version.
 """
 
 import os
@@ -18,6 +19,11 @@ import sys
 
 RUSTOR_SET_FILE = os.path.join(os.path.dirname(__file__), "..", "src", "set.rs")
 RECTOR_CLASSES_FILE = os.path.join(os.path.dirname(__file__), "rector-classes.txt")
+
+# set to the rules Rector has no longer there, as rustor's version checks more
+RUSTOR_ONLY = {
+    "dead-code": ["remove-unused-public-method-param"],
+}
 
 
 def normalize(rule):
@@ -154,7 +160,8 @@ def main():
     for name in sorted(rector.keys() & rustor.keys()):
         for rule in sorted(rector[name].keys() - rustor[name].keys()):
             errors.append(f"set {name}: missing {rector[name][rule]}")
-        for rule in sorted(rustor[name].keys() - rector[name].keys()):
+        allowed = {normalize(rule) for rule in RUSTOR_ONLY.get(name, [])}
+        for rule in sorted(rustor[name].keys() - rector[name].keys() - allowed):
             errors.append(f"set {name}: extra {rustor[name][rule]}")
     for error in errors:
         print(error)

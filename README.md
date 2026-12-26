@@ -245,6 +245,12 @@ Two core rules are smarter than Rector's on purpose, so do not compare their out
   declare. `scripts/parity.py` counts no class only one of them makes readonly, nor the member `readonly` that class
   modifier drops.
 
+`remove-unused-public-method-param` stays in the `dead-code` set, although Rector deprecated its
+`RemoveUnusedPublicMethodParameterRector` as too risky and dropped it from the set. Rustor's version leaves a method alone
+when a scanned call names or unpacks its arguments, when the class uses a trait, when the class, the method or a removed
+parameter has an attribute, and when a removed parameter is passed by reference. `scripts/compare_sets.py` allows it in
+`RUSTOR_ONLY`.
+
 `entity-document-create-mock-to-direct-new` is ported from reco, but its Rector rule is deprecated, so it does not count
 above.
 

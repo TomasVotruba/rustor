@@ -693,6 +693,7 @@ remove-unused-private-method Rector\DeadCode\Rector\ClassMethod\RemoveUnusedPriv
 remove-unused-private-method-param Rector\DeadCode\Rector\ClassMethod\RemoveUnusedPrivateMethodParameterRector
 remove-unused-private-property Rector\DeadCode\Rector\Property\RemoveUnusedPrivatePropertyRector
 remove-unused-promoted-property Rector\DeadCode\Rector\ClassMethod\RemoveUnusedPromotedPropertyRector
+remove-unused-public-method-param Rector\DeadCode\Rector\ClassMethod\RemoveUnusedPublicMethodParameterRector
 remove-unused-request-param Rector\Symfony\CodeQuality\Rector\ClassMethod\RemoveUnusedRequestParamRector
 remove-unused-variable-assign Rector\DeadCode\Rector\Assign\RemoveUnusedVariableAssignRector
 remove-unused-variable-in-catch Rector\Php80\Rector\Catch_\RemoveUnusedVariableInCatchRector
