@@ -2162,7 +2162,10 @@ impl Collector {
         let Some(own) = self.class(&normalize(class_fqn)).filter(|class| !class.ambiguous) else {
             return true;
         };
-        let trait_method = |name: &String| self.trait_methods.get(name)?.as_ref()?.get(&method_key);
+        let trait_method = |name: &String| match self.trait_methods.get(name) {
+            Some(methods) => methods.as_ref()?.get(&method_key),
+            None => self.vendor.as_ref()?.trait_methods(name)?.get(&method_key),
+        };
 
         let mut interfaces = own.interfaces.clone();
         let mut seen = HashSet::from([normalize(class_fqn)]);
