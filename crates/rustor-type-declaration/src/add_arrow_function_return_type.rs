@@ -332,7 +332,8 @@ fn boolean_literal(expr: &Node<'_>) -> Option<&'static str> {
     }
 }
 
-/// What is known of the items an `array_map()` callback receives in its first parameter.
+/// What is known of the items an `array_map()` callback receives in its first parameter, or of the carry of an
+/// `array_reduce()` one.
 pub(crate) struct MappedItems {
     /// Named with its `$`.
     parameter: String,
@@ -423,7 +424,7 @@ fn replacement_callbacks(root: &Node<'_>) -> HashSet<usize> {
 }
 
 /// The callbacks, by address, of `array_map(callback, $items)` over an array literal, or over a variable the file
-/// assigns an array literal to.
+/// assigns an array literal to, and of `array_reduce()`, whose carry PHPStan knows.
 pub(crate) fn array_map_items(root: &Node<'_>) -> HashMap<usize, MappedItems> {
     let mut literals = HashSet::new();
     inspect(root, &mut |node| {
@@ -439,6 +440,35 @@ pub(crate) fn array_map_items(root: &Node<'_>) -> HashMap<usize, MappedItems> {
 
     let mut callbacks = HashMap::new();
     inspect(root, &mut |node| {
+        // PHPStan reads the carry of `array_reduce()` by the initial value and what the callback returns
+        if let Some(call) =
+            funccall::named(node, "array_reduce", 3).or_else(|| funccall::named(node, "array_reduce", 2))
+        {
+            let (address, params) = match subject(call, 1) {
+                Some(Node::ExprArrowFunction(callback)) => (
+                    std::ptr::from_ref::<ExprArrowFunction<'_>>(callback) as usize,
+                    callback.params.as_deref(),
+                ),
+                Some(Node::ExprClosure(callback)) => (
+                    std::ptr::from_ref::<ExprClosure<'_>>(callback) as usize,
+                    callback.params.as_deref(),
+                ),
+                _ => return true,
+            };
+            if let Some(Node::Parameter(parameter)) = params.unwrap_or_default().first()
+                && let Some(Node::ExprVariable(variable)) = &parameter.var
+                && let Some(name) = identifier_name(variable.name.as_ref())
+            {
+                callbacks.insert(
+                    address,
+                    MappedItems {
+                        parameter: name.to_string(),
+                        strings: false,
+                    },
+                );
+            }
+            return true;
+        }
         let Some(call) = funccall::named(node, "array_map", 2) else {
             return true;
         };
@@ -563,8 +593,34 @@ impl TypeResolver<'_> {
             Node::ExprAssign(node) => return self.resolve(node.expr.as_ref()?),
             Node::ExprUnaryMinus(node) => return self.numeric(node.expr.as_ref()?),
             Node::ExprUnaryPlus(node) => return self.numeric(node.expr.as_ref()?),
-            Node::ExprBinaryMul(node) => return self.arithmetic(node.left.as_ref()?, node.right.as_ref()?, true),
-            Node::ExprBinaryMinus(node) => return self.arithmetic(node.left.as_ref()?, node.right.as_ref()?, true),
+            Node::ExprBinaryMul(node) => return self.arithmetic(node.left.as_ref()?, node.right.as_ref()?, false),
+            Node::ExprBinaryMinus(node) => return self.arithmetic(node.left.as_ref()?, node.right.as_ref()?, false),
+            Node::ExprBinaryMod(node) => {
+                return self
+                    .arithmetic(node.left.as_ref()?, node.right.as_ref()?, false)
+                    .map(|_| Members::from(["int".to_string()]));
+            }
+            // two integers may divide into a float
+            Node::ExprBinaryDiv(node) => {
+                let mut members = self.arithmetic(node.left.as_ref()?, node.right.as_ref()?, false)?;
+                if members.contains("int") {
+                    members.insert("float".to_string());
+                }
+                return Some(members);
+            }
+            // PHPStan puts the float first, and knows nothing of a mixed exponent
+            Node::ExprBinaryPow(node) => {
+                let right = node.right.as_ref()?;
+                if self.is_mixed(right) {
+                    return None;
+                }
+                let members = self.arithmetic(node.left.as_ref()?, right, false)?;
+                let mut pow = Members::from(["float".to_string()]);
+                if members.contains("int") {
+                    pow.insert("int".to_string());
+                }
+                return Some(pow);
+            }
             Node::ExprBinaryPlus(node) => {
                 let (left, right) = (node.left.as_ref()?, node.right.as_ref()?);
                 // `+` over two arrays is their union
@@ -575,7 +631,7 @@ impl TypeResolver<'_> {
                 if is_array(left) && is_array(right) {
                     return Some(Members::from(["array".to_string()]));
                 }
-                return self.arithmetic(left, right, false);
+                return self.arithmetic(left, right, true);
             }
             Node::ExprFunctionCall(call) => {
                 if self.replaces_in_string(call) {
@@ -766,6 +822,9 @@ impl TypeResolver<'_> {
 
     /// The members of an expression typed `int`, `float` or both.
     fn numeric(&self, expr: &Node<'_>) -> Option<Members> {
+        if self.is_mixed(expr) {
+            return Some(Members::from(["int".to_string(), "float".to_string()]));
+        }
         let members = self.resolve(expr)?;
         members
             .iter()
@@ -773,39 +832,68 @@ impl TypeResolver<'_> {
             .then_some(members)
     }
 
-    /// Types `+`, `-` and `*` over numbers: `int` over two integers, `float`
-    /// when a side is a float, else `int|float`. An untyped parameter, which
-    /// PHPStan reads as mixed, beside a float gives `float`, and `int|float`
-    /// beside an integer on its left or an integer literal on its right; PHPStan
-    /// joins another integer on its right as `float|int`. Not with `+`, which
-    /// also adds arrays.
-    fn arithmetic(&self, left_node: &Node<'_>, right_node: &Node<'_>, mixed_allowed: bool) -> Option<Members> {
-        let only = |members: &Members, type_name: &str| members.len() == 1 && members.contains(type_name);
-        let int_float = || Members::from(["int".to_string(), "float".to_string()]);
-        let (left, right) = match (self.numeric(left_node), self.numeric(right_node)) {
-            (Some(left), Some(right)) => (left, right),
-            (Some(left), None) if mixed_allowed && self.is_untyped_parameter(right_node) => {
-                if only(&left, "float") {
-                    return Some(left);
-                }
-                return only(&left, "int").then(int_float);
+    /// Types `+`, `-` and `*` as PHPStan does: `int` over two integers, `float` when a side is a float, else
+    /// `int|float`. `null` and the booleans count as integers, a mixed side, an untyped parameter or what it
+    /// holds, as a number of any kind. `+` over two arrays is their union, over two mixed sides `float|int|array`.
+    fn arithmetic<'n>(&self, left_node: &Node<'n>, right_node: &Node<'n>, plus: bool) -> Option<Members> {
+        let (left_mixed, right_mixed) = (self.is_mixed(left_node), self.is_mixed(right_node));
+        if left_mixed && right_mixed {
+            return Some(if plus {
+                Members::from(["float".to_string(), "int".to_string(), "array".to_string()])
+            } else {
+                Members::from(["int".to_string(), "float".to_string()])
+            });
+        }
+        let operand = |node: &Node<'_>, mixed: bool| -> Option<(bool, bool)> {
+            if mixed {
+                return Some((true, true));
             }
-            (None, Some(right)) if mixed_allowed && self.is_untyped_parameter(left_node) => {
-                if only(&right, "float") {
-                    return Some(right);
+            let members = self.resolve(node)?;
+            let mut kinds = (false, false);
+            for member in members.iter() {
+                match member.as_str() {
+                    "int" | "bool" | "true" | "false" | "null" => kinds.0 = true,
+                    "float" => kinds.1 = true,
+                    _ => return None,
                 }
-                return is_integer_literal(right_node).then(int_float);
             }
-            _ => return None,
+            Some(kinds)
         };
-        let members = if only(&left, "int") && only(&right, "int") {
-            Members::from(["int".to_string()])
-        } else if only(&left, "float") || only(&right, "float") {
-            Members::from(["float".to_string()])
-        } else {
-            Members::from(["int".to_string(), "float".to_string()])
-        };
-        Some(members)
+        if plus && (left_mixed || right_mixed) {
+            let other = if left_mixed { right_node } else { left_node };
+            if self
+                .resolve(other)
+                .is_some_and(|members| members.len() == 1 && members.contains("array"))
+            {
+                return Some(Members::from(["array".to_string()]));
+            }
+        }
+        let (left_int, left_float) = operand(left_node, left_mixed)?;
+        let (right_int, right_float) = operand(right_node, right_mixed)?;
+        let mut members = Members::default();
+        if left_int && right_int {
+            members.insert("int".to_string());
+        }
+        if left_float || right_float {
+            members.insert("float".to_string());
+        }
+        (members.len() > 0).then_some(members)
+    }
+
+    /// Whether PHPStan reads the expression as mixed: an untyped parameter, a call of it, or a property, item or
+    /// method call read from it.
+    fn is_mixed(&self, expr: &Node<'_>) -> bool {
+        match expr {
+            Node::ExprBrackets(node) => node.expr.as_ref().is_some_and(|expr| self.is_mixed(expr)),
+            Node::ExprVariable(_) => self.is_untyped_parameter(expr),
+            Node::ExprMethodCall(node) => node.var.as_ref().is_some_and(|var| self.is_mixed(var)),
+            Node::ExprNullsafeMethodCall(node) => node.var.as_ref().is_some_and(|var| self.is_mixed(var)),
+            Node::ExprPropertyFetch(node) => node.var.as_ref().is_some_and(|var| self.is_mixed(var)),
+            Node::ExprNullsafePropertyFetch(node) => node.var.as_ref().is_some_and(|var| self.is_mixed(var)),
+            Node::ExprArrayDimFetch(node) => node.var.as_ref().is_some_and(|var| self.is_mixed(var)),
+            Node::ExprFunctionCall(node) => node.function.as_ref().is_some_and(|function| self.is_mixed(function)),
+            _ => false,
+        }
     }
 
     fn is_untyped_parameter(&self, expr: &Node<'_>) -> bool {
@@ -1443,16 +1531,6 @@ fn collect_scopes(node: &Node<'_>, class: &str, this_bound: bool, scopes: &mut H
 }
 
 /// An integer literal, possibly signed or in brackets.
-fn is_integer_literal(node: &Node<'_>) -> bool {
-    match node {
-        Node::ScalarLnumber(_) => true,
-        Node::ExprBrackets(node) => node.expr.as_ref().is_some_and(is_integer_literal),
-        Node::ExprUnaryMinus(node) => matches!(node.expr, Some(Node::ScalarLnumber(_))),
-        Node::ExprUnaryPlus(node) => matches!(node.expr, Some(Node::ScalarLnumber(_))),
-        _ => false,
-    }
-}
-
 fn is_this(node: &Node<'_>) -> bool {
     matches!(node, Node::ExprVariable(variable) if identifier_name(variable.name.as_ref()) == Some("$this"))
 }
@@ -1865,7 +1943,7 @@ class NodeBuilder implements NodeParentInterface
             ),
             (
                 "fn (array $columns, $more) => $columns + $more",
-                "fn (array $columns, $more) => $columns + $more",
+                "fn (array $columns, $more): array => $columns + $more",
             ),
             (
                 "fn (\\DOMNode $node) => simplexml_import_dom($node)",
@@ -2184,7 +2262,7 @@ class NodeBuilder implements NodeParentInterface
             // negative number
             ("fn ($request) => -1", "fn ($request): int => -1"),
             ("fn () => -1.5", "fn (): float => -1.5"),
-            ("fn ($value) => -$value", "fn ($value) => -$value"),
+            ("fn ($value) => -$value", "fn ($value): int|float => -$value"),
             // arithmetic
             ("fn (int $n) => $n * 2", "fn (int $n): int => $n * 2"),
             ("fn (int $n) => $n - 1.5", "fn (int $n): float => $n - 1.5"),
@@ -2194,12 +2272,18 @@ class NodeBuilder implements NodeParentInterface
             ),
             ("fn ($v) => $v * 2", "fn ($v): int|float => $v * 2"),
             ("fn ($v) => $v - 1", "fn ($v): int|float => $v - 1"),
-            ("fn ($v) => $v + 1", "fn ($v) => $v + 1"),
-            // PHPStan joins a non-constant integer after mixed as float|int
-            ("fn ($v, int $n) => $v * $n", "fn ($v, int $n) => $v * $n"),
+            ("fn ($v) => $v + 1", "fn ($v): int|float => $v + 1"),
+            ("fn ($v, int $n) => $v * $n", "fn ($v, int $n): int|float => $v * $n"),
             ("fn ($v, int $n) => $n * $v", "fn ($v, int $n): int|float => $n * $v"),
             ("fn ($v, float $f) => $v - $f", "fn ($v, float $f): float => $v - $f"),
-            ("fn ($v, $w) => $v * $w", "fn ($v, $w) => $v * $w"),
+            ("fn ($v, $w) => $v * $w", "fn ($v, $w): int|float => $v * $w"),
+            ("fn ($v, $w) => $v + $w", "fn ($v, $w): float|int|array => $v + $w"),
+            ("fn ($v) => $v->count() - 1", "fn ($v): int|float => $v->count() - 1"),
+            ("fn ($v) => 2 ** ($v - 1)", "fn ($v): float|int => 2 ** ($v - 1)"),
+            ("fn ($v) => 2 ** $v", "fn ($v) => 2 ** $v"),
+            ("fn ($v) => $v % 3", "fn ($v): int => $v % 3"),
+            ("fn (?int $n) => $n - 1", "fn (?int $n): int => $n - 1"),
+            ("fn (int|false $n) => -$n", "fn (int|false $n): int => -$n"),
             ("fn (string $v) => $v * 2", "fn (string $v) => $v * 2"),
             ("fn (int $n) => $n / 2", "fn (int $n): int|float => $n / 2"),
             // boolean constant, its own type from PHP 8.2
@@ -2288,8 +2372,8 @@ class NodeBuilder implements NodeParentInterface
             ("fn () => 9223372036854775808", "fn (): float => 9223372036854775808"),
             // hex literal overflowing to float
             ("fn () => 0xFFFFFFFFFFFFFFFFF", "fn (): float => 0xFFFFFFFFFFFFFFFFF"),
-            // leaves arithmetic
-            ("fn ($value) => $value + 1", "fn ($value) => $value + 1"),
+            // arithmetic over mixed
+            ("fn ($value) => $value + 1", "fn ($value): int|float => $value + 1"),
             // leaves null
             ("fn () => null", "fn (): null => null"),
             // leaves a call
