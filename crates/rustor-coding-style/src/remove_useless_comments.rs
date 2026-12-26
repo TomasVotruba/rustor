@@ -68,6 +68,9 @@ impl Rule for RemoveUselessComments {
                 Node::StmtPropertyList(property) => {
                     if let Some(name) = first_property_name(property) {
                         changed |= remove_name_repeat(arena, docblock::property_leading_token_mut(property), name);
+                        changed |= remove_summary(arena, docblock::property_leading_token_mut(property), |comment| {
+                            drop_property_name_summary(comment, name)
+                        });
                     }
                 }
                 _ => {}
@@ -132,20 +135,14 @@ fn is_dead_var_this_line(line: &str) -> bool {
 /// Removes every IDE-header line from a docblock. A `User:`/`Date:`/`Time:`
 /// line counts only next to a PhpStorm/IntelliJ credit line.
 fn drop_header_lines(comment: &str) -> (String, bool) {
-    let lines: Vec<&str> = comment.split('\n').collect();
-    let has_credit = lines.iter().any(|line| is_ide_credit_line(&strip_scaffolding(line)));
+    let has_credit = comment
+        .split('\n')
+        .any(|line| is_ide_credit_line(&strip_scaffolding(line)));
 
-    let mut changed = false;
-    let kept: Vec<&str> = lines
-        .into_iter()
-        .filter(|line| {
-            let stripped = strip_scaffolding(line);
-            let header = is_ide_credit_line(&stripped) || (has_credit && is_ide_header_field(&stripped));
-            changed |= header;
-            !header
-        })
-        .collect();
-    (kept.join("\n"), changed)
+    drop_lines(comment, |line| {
+        let stripped = strip_scaffolding(line);
+        is_ide_credit_line(&stripped) || (has_credit && is_ide_header_field(&stripped))
+    })
 }
 
 fn is_ide_header_line(line: &str) -> bool {
@@ -238,14 +235,60 @@ fn drop_name_summary_lines(comment: &str, method_name: &str) -> (String, bool) {
     })
 }
 
+/// Removes the summary of a property when it only spells its name out, like
+/// `File name` over `$filename`. A summary of more lines is kept whole.
+fn drop_property_name_summary(comment: &str, property_name: &str) -> (String, bool) {
+    let lines = content_lines(comment);
+    let is_name_summary = lines
+        .first()
+        .is_some_and(|line| !line.contains('@') && is_property_name_summary(line, property_name))
+        && lines.get(1).is_none_or(|line| line.starts_with('@'));
+    if !is_name_summary {
+        return (comment.to_string(), false);
+    }
+
+    let mut dropped = false;
+    drop_lines(comment, |line| {
+        let is_summary = !dropped && !strip_scaffolding(line).is_empty();
+        dropped |= is_summary;
+        is_summary
+    })
+}
+
+/// Whether the words glued together are the property name, a leading article
+/// aside. Other filler words carry meaning here: `To address` is not `$address`.
+fn is_property_name_summary(text: &str, property_name: &str) -> bool {
+    let text = text.strip_suffix('.').unwrap_or(text);
+    let name = property_name.strip_prefix('$').unwrap_or(property_name);
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if equal_ignoring_separators(&words.concat(), name) {
+        return true;
+    }
+    match words.split_first() {
+        Some((first, rest)) if matches!(first.to_lowercase().as_str(), "the" | "a" | "an") => {
+            equal_ignoring_separators(&rest.concat(), name)
+        }
+        _ => false,
+    }
+}
+
+/// Drops the picked lines, the `/**` and `*/` on them stay.
 fn drop_lines(comment: &str, mut drop: impl FnMut(&str) -> bool) -> (String, bool) {
     let mut changed = false;
-    let kept: Vec<&str> = comment
+    let kept: Vec<String> = comment
         .split('\n')
-        .filter(|line| {
-            let dropped = drop(line);
-            changed |= dropped;
-            !dropped
+        .filter_map(|line| {
+            if !drop(line) {
+                return Some(line.to_string());
+            }
+            changed = true;
+            let indent = &line[..line.len() - line.trim_start().len()];
+            match (line.trim_start().starts_with("/**"), line.trim_end().ends_with("*/")) {
+                (true, true) => Some(format!("{indent}/** */")),
+                (true, false) => Some(format!("{indent}/**")),
+                (false, true) => Some(format!("{indent}*/")),
+                (false, false) => None,
+            }
         })
         .collect();
     (kept.join("\n"), changed)
@@ -469,6 +512,87 @@ mod tests {
             &RemoveUselessComments,
             "<?php\nclass Invoice\n{\n    /** $count */\n    private $count;\n}\n",
             "<?php\nclass Invoice\n{\n    private $count;\n}\n",
+        );
+    }
+
+    #[test]
+    fn removes_a_property_docblock_spelling_the_name_out() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    /**\n     * File name\n     */\n    protected string $filename;\n}\n",
+            "<?php\nclass Invoice\n{\n    protected string $filename;\n}\n",
+        );
+    }
+
+    #[test]
+    fn removes_a_property_docblock_spelling_the_name_out_with_an_article() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    /** The current page. */\n    private int $currentPage = 1;\n}\n",
+            "<?php\nclass Invoice\n{\n    private int $currentPage = 1;\n}\n",
+        );
+    }
+
+    #[test]
+    fn drops_a_property_name_summary_but_keeps_the_var_tag() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    /**\n     * Line items\n     * @var list<Item>\n     */\n    private array $lineItems = [];\n}\n",
+            "<?php\nclass Invoice\n{\n    /**\n     * @var list<Item>\n     */\n    private array $lineItems = [];\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_a_property_description_that_says_more() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    /**\n     * Number of items per page\n     */\n    private int $itemsPerPage = 10;\n}\n",
+            "<?php\nclass Invoice\n{\n    /**\n     * Number of items per page\n     */\n    private int $itemsPerPage = 10;\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_a_property_description_with_a_meaningful_filler_word() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    /**\n     * To address\n     */\n    private string $address;\n}\n",
+            "<?php\nclass Invoice\n{\n    /**\n     * To address\n     */\n    private string $address;\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_a_property_description_wrapped_over_more_lines() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    /**\n     * File name\n     * without the extension\n     */\n    protected string $filename;\n}\n",
+            "<?php\nclass Invoice\n{\n    /**\n     * File name\n     * without the extension\n     */\n    protected string $filename;\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_the_opening_of_a_property_docblock_whose_summary_shares_its_line() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    /** File name\n     * @var string\n     */\n    protected $filename;\n}\n",
+            "<?php\nclass Invoice\n{\n    /**\n     * @var string\n     */\n    protected $filename;\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_the_opening_of_a_method_docblock_whose_summary_shares_its_line() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    /** Get name\n     * @return string\n     */\n    public function getName() {}\n}\n",
+            "<?php\nclass Invoice\n{\n    /**\n     * @return string\n     */\n    public function getName() {}\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_the_opening_of_a_constructor_docblock_whose_summary_shares_its_line() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    /** Constructor\n     * @param int $id\n     */\n    public function __construct($id) {}\n}\n",
+            "<?php\nclass Invoice\n{\n    /**\n     * @param int $id\n     */\n    public function __construct($id) {}\n}\n",
         );
     }
 
