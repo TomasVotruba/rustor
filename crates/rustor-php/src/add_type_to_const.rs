@@ -546,6 +546,28 @@ final class Point extends Base implements Named
     }
 
     #[test]
+    fn reads_the_constants_of_nested_and_vendor_traits() {
+        let source = |types: [&str; 2]| {
+            format!(
+                "<?php
+trait Inner {{ const SHARED = 'x'; }}
+trait Outer {{ use Inner; }}
+final class A {{ use Outer; use \\Vendor\\LoggerAwareTrait; private const {} = 'a'; private const {} = 'b'; }}
+",
+                types[0], types[1]
+            )
+        };
+        let before = source(["OWN", "SHARED"]);
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(&before, |_, root| collector.collect(root));
+        assert_rule(
+            &AddTypeToConst::new(None).with_signatures(Arc::new(collector)),
+            &before,
+            &source(["string OWN", "SHARED"]),
+        );
+    }
+
+    #[test]
     fn leaves_a_final_class_with_an_interface_untouched() {
         let source = "<?php final class A implements B { public const A = 'a'; }";
         assert_rule(&AddTypeToConst::default(), source, source);
