@@ -1,7 +1,7 @@
 //! Documents the item type of a Collection a method builds and returns: a method declaring `: Collection` that fills
 //! `$collection = new ArrayCollection()` with `$collection->add(new Item())` and returns it gains
 //! `@return \...\Collection<int, \...\Item>`. Unlike Rector it reads only add() calls on the returned variable, needs
-//! every added value's class, and leaves a method that already has a @return tag.
+//! every added value's class, and replaces a `@return Collection|Item[]` tag in place. Any other @return tag is left.
 
 use std::sync::Arc;
 
@@ -10,8 +10,12 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::docblock::{self, add_tags, method_leading_token_mut};
-use rustor_base::rule::internal::doctrine::{ARRAY_COLLECTION_CLASS, COLLECTION_CLASS, doc_comment};
+use rustor_base::rule::internal::arraydoc::set_tag_type;
+use rustor_base::rule::internal::docblock::{self, add_tags, method_leading_token, method_leading_token_mut};
+use rustor_base::rule::internal::docclass::{self, Imports};
+use rustor_base::rule::internal::doctrine::{
+    ARRAY_COLLECTION_CLASS, COLLECTION_CLASS, DocType, DocTypeKind, doc_comment, keyed_generic_collection, tag_type,
+};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::scope::{Scope, is_anonymous_class, walk};
@@ -45,6 +49,7 @@ impl Rule for CollectionDocblockGenericType {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut methods = Vec::new();
         {
+            let imports = docclass::collect(root);
             let resolver = context.object_types(root, self.class_registry.as_deref());
             walk(root, &mut |node, scope| {
                 let Node::StmtClassMethod(method) = node else {
@@ -61,16 +66,31 @@ impl Rule for CollectionDocblockGenericType {
                 let Some(body @ Node::StmtStmtList(_)) = method.stmt.as_ref() else {
                     return;
                 };
-                if has_hidden_access(body) || docblock::parse(doc_comment(node)).return_tag.is_some() {
+                if has_hidden_access(body) {
                     return;
                 }
                 let method_scope = Scope {
                     function: Some(node),
                     ..scope.clone()
                 };
-                if let Some(item_class) = added_class(&resolver, body, &method_scope) {
-                    methods.push((&**method as *const StmtClassMethod<'_> as usize, item_class));
+                let Some(item_class) = added_class(&resolver, body, &method_scope) else {
+                    return;
+                };
+                let has_return_tag = docblock::parse(doc_comment(node)).return_tag.is_some();
+                if has_return_tag
+                    && !is_less_precise(
+                        &tag_type(method_leading_token(method), "@return", ""),
+                        &item_class,
+                        &imports,
+                    )
+                {
+                    return;
                 }
+                methods.push((
+                    &**method as *const StmtClassMethod<'_> as usize,
+                    keyed_generic_collection("int", &item_class),
+                    has_return_tag,
+                ));
             });
         }
         if methods.is_empty() {
@@ -80,20 +100,43 @@ impl Rule for CollectionDocblockGenericType {
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::StmtClassMethod(method) = node
-                && let Some((_, item_class)) = methods
+                && let Some((_, collection_type, has_return_tag)) = methods
                     .iter()
-                    .find(|(address, _)| *address == &**method as *const StmtClassMethod<'_> as usize)
+                    .find(|(address, _, _)| *address == &**method as *const StmtClassMethod<'_> as usize)
             {
-                changed |= add_tags(
-                    arena,
-                    method_leading_token_mut(method),
-                    &[format!("@return \\{COLLECTION_CLASS}<int, \\{item_class}>")],
-                );
+                let carrier = method_leading_token_mut(method);
+                changed |= if *has_return_tag {
+                    set_tag_type(arena, carrier, "@return", "", collection_type)
+                } else {
+                    add_tags(arena, carrier, &[format!("@return {collection_type}")])
+                };
             }
             true
         });
         changed
     }
+}
+
+/// Whether a `@return` type says no more than the generic Collection of the item class: a Collection or
+/// ArrayCollection without generics, an array of that class, or a union of those.
+fn is_less_precise(type_text: &str, item_class: &str, imports: &Imports) -> bool {
+    let Some(doc_type) = DocType::parse(type_text) else {
+        return false;
+    };
+    let is_class = |doc_type: &DocType, classes: &[&str]| {
+        doc_type.kind == DocTypeKind::Identifier
+            && imports
+                .resolve(&doc_type.name)
+                .is_some_and(|name| classes.iter().any(|class| name.eq_ignore_ascii_case(class)))
+    };
+    let members = match doc_type.kind {
+        DocTypeKind::Union => doc_type.types.as_slice(),
+        _ => std::slice::from_ref(&doc_type),
+    };
+    members.iter().all(|member| match member.kind {
+        DocTypeKind::Array => is_class(&member.types[0], &[item_class]),
+        _ => is_class(member, &[COLLECTION_CLASS, ARRAY_COLLECTION_CLASS]),
+    })
 }
 
 /// The single class of the items a method adds to the fresh ArrayCollection it returns. The variable must be
@@ -390,5 +433,71 @@ final class Builder
     }
 }"#,
         );
+    }
+
+    /// A method filled with House items, under the docblock.
+    fn documented(docblock: &str) -> String {
+        format!(
+            r#"<?php
+namespace App;
+use Doctrine\Common\Collections\Collection;
+use Doctrine\Common\Collections\ArrayCollection;
+final class Builder
+{{
+    /**
+{docblock}
+     */
+    public function getItems(): Collection
+    {{
+        $collection = new ArrayCollection();
+        $collection->add(new House());
+
+        return $collection;
+    }}
+}}"#
+        )
+    }
+
+    #[test]
+    fn replaces_a_less_precise_return_tag() {
+        for return_type in [
+            "Collection|House[]",
+            "House[]|Collection",
+            "ArrayCollection|\\App\\House[]",
+            "House[]",
+            "Collection",
+            "\\Doctrine\\Common\\Collections\\Collection",
+        ] {
+            check(
+                &documented(&format!(
+                    "     * Builds them.\n     *\n     * @return {return_type} all the houses"
+                )),
+                &documented(
+                    "     * Builds them.\n     *\n     * @return \\Doctrine\\Common\\Collections\\Collection<int, \\App\\House> all the houses",
+                ),
+            );
+        }
+    }
+
+    #[test]
+    fn skips_other_return_tags() {
+        for return_type in [
+            "Collection<int, House>",
+            "Collection<string, House>",
+            "Collection<int, HouseInterface>",
+            "Collection|HouseInterface[]",
+            "Collection|House[]|null",
+            "HouseCollection",
+            "mixed",
+        ] {
+            let source = documented(&format!("     * @return {return_type}"));
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn skips_repeated_return_tags() {
+        let source = documented("     * @return Collection\n     * @return House[]");
+        check(&source, &source);
     }
 }
