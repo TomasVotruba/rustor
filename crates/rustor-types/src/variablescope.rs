@@ -36,9 +36,13 @@ fn is_hidden_access(node: &Node<'_>) -> bool {
         Node::ScalarEncapsedStringVar(variable) => !matches!(variable.name, Some(Node::Identifier(_))),
         Node::ExprFunctionCall(call) => single_name_part(call.function.as_ref()).is_some_and(|part| {
             let name = text(part.value);
-            SCOPE_FUNCTIONS
-                .iter()
-                .any(|function| name.eq_ignore_ascii_case(function))
+            // given a result array, `parse_str()` writes no local variable
+            let writes_result =
+                name.eq_ignore_ascii_case("parse_str") && call.args.as_ref().is_some_and(|args| args.len() > 1);
+            !writes_result
+                && SCOPE_FUNCTIONS
+                    .iter()
+                    .any(|function| name.eq_ignore_ascii_case(function))
         }),
         Node::ExprEval(_)
         | Node::ExprInclude(_)
