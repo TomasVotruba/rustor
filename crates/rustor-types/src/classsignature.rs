@@ -178,6 +178,8 @@ struct Class {
     uses_traits: bool,
     /// The traits the class uses, lowercased.
     traits: Vec<String>,
+    /// Set when a `use` of traits renames or picks their methods.
+    adapts_traits: bool,
     /// The classes an interface's `@phpstan-require-extends` tags name, lowercased; empty for a tag that does not
     /// name one class.
     require_extends: Vec<String>,
@@ -643,7 +645,7 @@ impl Collector {
             if let Some(method) = declaration.methods.get(&method_key) {
                 return Some(method);
             }
-            if declaration.uses_traits {
+            if declaration.uses_traits && !self.traits_lack_method(declaration, &method_key) {
                 return None;
             }
             name = &declaration.parent;
@@ -763,10 +765,43 @@ impl Collector {
         if let Some(method) = current.methods.get(&method_name.to_lowercase()) {
             return Some(method);
         }
-        if current.is_interface || current.uses_traits {
+        if current.is_interface || current.uses_traits && !self.traits_lack_method(current, &method_name.to_lowercase())
+        {
             return None;
         }
         self.parent_method(class_fqn, method_name)
+    }
+
+    /// Whether the class uses traits, each known and declared once, that do not declare the method, nor do the
+    /// traits they use.
+    fn traits_lack_method(&self, declaration: &Class, method_key: &str) -> bool {
+        if declaration.traits.is_empty() || declaration.adapts_traits {
+            return false;
+        }
+        let mut seen = HashSet::new();
+        let mut pending: Vec<&String> = declaration.traits.iter().collect();
+        while let Some(trait_name) = pending.pop() {
+            if !seen.insert(trait_name) {
+                continue;
+            }
+            let (methods, used) = match (self.trait_methods.get(trait_name), self.trait_constants.get(trait_name)) {
+                (Some(Some(methods)), Some(Some((_, used)))) => (methods, used),
+                (None, None) => match self
+                    .vendor
+                    .as_ref()
+                    .and_then(|vendor| vendor.trait_declaration(trait_name))
+                {
+                    Some((methods, used)) => (methods, used),
+                    None => return false,
+                },
+                _ => return false,
+            };
+            if methods.contains_key(method_key) {
+                return false;
+            }
+            pending.extend(used);
+        }
+        true
     }
 
     /// Whether any collected class, interface or trait declares a method of
@@ -1094,6 +1129,7 @@ impl Collector {
                 Node::StmtTraitUse(trait_use) => {
                     declared.uses_traits = true;
                     declared.traits.extend(resolved_list(trait_use.traits.as_deref()));
+                    declared.adapts_traits |= trait_use.adaptations.as_ref().is_some_and(|list| !list.is_empty());
                 }
                 Node::StmtClassConstList(member) => {
                     record_final_constants(&mut declared, member);
