@@ -572,7 +572,15 @@ impl<'a> Flow<'a, '_> {
                 continue;
             }
             match place {
-                Place::Variable(name) if is_known => self.write(name, None),
+                // an item passed by reference keeps an array an array
+                Place::Variable(name) if is_known => {
+                    let is_item = matches!(argument.expr, Some(Node::ExprArrayDimFetch(_)));
+                    let kept = is_item
+                        .then(|| self.read(name).map(|known| known.base()))
+                        .flatten()
+                        .filter(|known| known.is(&Atom::ARRAY));
+                    self.write(name, kept)
+                }
                 // of unknown type still, but no longer what it was assigned
                 Place::Variable(name) => {
                     if let Some(env) = &mut self.env {

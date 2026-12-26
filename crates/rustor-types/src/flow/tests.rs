@@ -1077,3 +1077,21 @@ fn types_a_value_piped_into_a_native_function() {
         ["int"]
     );
 }
+
+#[test]
+fn keeps_an_array_an_array_once_an_item_of_it_goes_by_reference() {
+    assert_eq!(
+        returned(
+            "class Views { private static function add(array &$views): void {} private static function run(array $views, string $key) { self::add($views[$key]); return $views; } }"
+        ),
+        ["array"]
+    );
+}
+
+#[test]
+fn types_the_locals_beside_a_parse_str_into_a_result() {
+    assert_eq!(
+        returned("function run(string $query) { $count = 1; parse_str($query, $result); return $count; }"),
+        ["int"]
+    );
+}
