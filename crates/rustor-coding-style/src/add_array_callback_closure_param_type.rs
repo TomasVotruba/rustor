@@ -34,8 +34,9 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arraydoc::{self, Kind};
 use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::docclass::{self, Imports};
-use rustor_base::rule::internal::flow::TypeMap;
+use rustor_base::rule::internal::flow::{Atom, Type, TypeMap};
 use rustor_base::rule::internal::funccall::single_name_part;
+use rustor_base::rule::internal::infer::type_text as type_text_of;
 use rustor_base::rule::internal::inferreditem;
 use rustor_base::rule::internal::methodparam;
 use rustor_base::rule::internal::methodreturn::{
@@ -715,6 +716,34 @@ impl ClosureTyper {
     /// literal, a variable typed by a docblock, array_keys() or array_values()
     /// of such a variable, or a native call returning a list of strings.
     fn resolve_items<'t, 'a>(&self, array_expr: &'t Node<'a>, current: &Scope<'t, 'a, '_>) -> Items {
+        let items = self.read_items(array_expr, current);
+        if items.1 != Resolution::Unknown {
+            return items;
+        }
+        self.flow_items(array_expr)
+    }
+
+    /// The items of an array whose type the flow pass proves, as PHPStan's `getType` reads it: typed when each item
+    /// type can be declared, else still unknown.
+    fn flow_items(&self, array_expr: &Node<'_>) -> Items {
+        let mut members = Vec::new();
+        for atom in self.types.documented(array_expr).map(Type::atoms).unwrap_or_default() {
+            match atom {
+                Atom::Array(Some(items)) if let Some(value) = &items.value => members.extend(value.members()),
+                _ => return unresolved(Resolution::Unknown),
+            }
+        }
+        let declarable = |member: &String| {
+            matches!(member.as_str(), "null" | "bool" | "int" | "float" | "string" | "array")
+                || (member.starts_with('\\') && !member.contains(['<', '{']))
+        };
+        match type_text_of(&members).filter(|_| members.iter().all(declarable)) {
+            Some(type_text) => (type_text, Resolution::Typed),
+            None => unresolved(Resolution::Unknown),
+        }
+    }
+
+    fn read_items<'t, 'a>(&self, array_expr: &'t Node<'a>, current: &Scope<'t, 'a, '_>) -> Items {
         match array_expr {
             Node::ExprArray(array) => match item_type(array) {
                 Some(type_name) => (type_name.to_string(), Resolution::Typed),

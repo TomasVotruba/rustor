@@ -458,9 +458,23 @@ impl<'s> Parser<'s, '_> {
                 Atom::ClassString(Some(Rc::from((self.resolve)(class).trim_start_matches('\\'))))
             }
             "class-string" => Atom::ClassString(None),
-            "array" if self.eat("<") => Atom::Array(Some(Rc::new(self.items()?))),
+            "array" | "non-empty-array" if self.eat("<") => Atom::Array(Some(Rc::new(self.items()?))),
             "array" if self.eat("{") => Atom::Array(Some(Rc::new(self.shape()?))),
-            "array" => Atom::ARRAY,
+            "array" | "non-empty-array" => Atom::ARRAY,
+            "list" | "non-empty-list" if self.eat("<") => {
+                let items = self.items()?;
+                if items.key.is_some() {
+                    return None;
+                }
+                Atom::Array(Some(Rc::new(Items {
+                    key: Some(Atom::Int.into()),
+                    value: items.value,
+                })))
+            }
+            "list" | "non-empty-list" => Atom::Array(Some(Rc::new(Items {
+                key: Some(Atom::Int.into()),
+                value: None,
+            }))),
             "iterable" if self.eat("<") => Atom::Iterable(Some(Rc::new(self.items()?))),
             "iterable" => Atom::ITERABLE,
             "callable" => Atom::Callable,
@@ -472,7 +486,16 @@ impl<'s> Parser<'s, '_> {
             }
             _ => return None,
         };
-        Some(Some(atom.into()))
+        let mut member: Type = atom.into();
+        // `T[]`, `T[][]`: an array of T
+        while self.eat("[]") {
+            member = Atom::Array(Some(Rc::new(Items {
+                key: None,
+                value: Some(member),
+            })))
+            .into();
+        }
+        Some(Some(member))
     }
 
     /// `int<min, max>` after the `<`.
