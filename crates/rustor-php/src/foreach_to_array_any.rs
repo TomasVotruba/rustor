@@ -1,8 +1,11 @@
 //! Replaces a foreach that only checks whether some item matches with the PHP 8.4 `array_any()`.
 
+use std::sync::Arc;
+
 use php_parser::ast::Node;
 use php_parser::version::Version;
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::foreachcallback::{self, Found, Shape};
 
@@ -10,6 +13,7 @@ use rustor_base::rule::internal::foreachcallback::{self, Found, Shape};
 #[derive(Default)]
 pub struct ForeachToArrayAny {
     php_version: Option<Version>,
+    signatures: Option<Arc<Collector>>,
 }
 
 impl ForeachToArrayAny {
@@ -20,7 +24,14 @@ impl ForeachToArrayAny {
     pub fn with_version(php_version: Version) -> Self {
         ForeachToArrayAny {
             php_version: Some(php_version),
+            signatures: None,
         }
+    }
+
+    /// Also types the calls of functions and methods of other scanned files.
+    pub fn with_signatures(mut self, signatures: Arc<Collector>) -> Self {
+        self.signatures = Some(signatures);
+        self
     }
 }
 
@@ -40,7 +51,10 @@ impl Rule for ForeachToArrayAny {
         {
             return false;
         }
-        let types = context.file_types_alone(root);
+        let types = match &self.signatures {
+            Some(signatures) => context.types(root, Some(signatures)),
+            None => context.file_types_alone(root),
+        };
         foreachcallback::rewrite(
             context.arena,
             root,
@@ -154,6 +168,62 @@ function run(array $animals)
 function run(array $animals)
 {
     $found = array_any($animals, fn($animal) => str_starts_with($animal, 'c'));
+    return $found;
+}",
+        );
+    }
+
+    #[test]
+    fn prints_the_fold_below_the_statement_before() {
+        check(
+            r"<?php
+function run(array $items)
+{
+    $x = 1;
+
+    $found = false;
+    foreach ($items as $item) {
+        if ($item > $x) {
+            $found = true;
+            break;
+        }
+    }
+
+    return $found;
+}",
+            r"<?php
+function run(array $items)
+{
+    $x = 1;
+    $found = array_any($items, fn($item) => $item > $x);
+
+    return $found;
+}",
+        );
+    }
+
+    #[test]
+    fn prints_the_statement_after_a_leading_fold_right_below_it() {
+        check(
+            r"<?php
+function run(array $items)
+{
+    $found = false;
+    foreach ($items as $item) {
+        if ($item > 1) {
+            $found = true;
+            break;
+        }
+    }
+
+    // report
+    return $found;
+}",
+            r"<?php
+function run(array $items)
+{
+    $found = array_any($items, fn($item) => $item > 1);
+    // report
     return $found;
 }",
         );

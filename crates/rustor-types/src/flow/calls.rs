@@ -414,9 +414,14 @@ impl<'a> Flow<'a, '_> {
         (declared.filter(single), documented.filter(single))
     }
 
+    /// The one class of an object; of a union of classes, as PHPStan normalizes it, the one all others extend.
     fn receiver(&self, object: &Type) -> Option<Receiver> {
-        let [atom] = object.atoms() else {
-            return None;
+        let atoms = object.atoms();
+        let atom = match atoms {
+            [atom] => atom,
+            _ => atoms.iter().find(|&parent| {
+                self.class_name(parent).is_some() && atoms.iter().all(|atom| self.is_instance(atom, parent))
+            })?,
         };
         Some(Receiver {
             class_name: self.class_name(atom)?,
