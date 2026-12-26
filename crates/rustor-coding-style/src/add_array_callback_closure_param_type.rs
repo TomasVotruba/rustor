@@ -1,9 +1,9 @@
 //! Types the value parameter of a closure or arrow function passed to
 //! array_map(), array_filter(), array_walk(), usort(), array_reduce(),
-//! array_any() or array_all() from the array's item type. The array is a
+//! array_any() or array_all() - from PHP 8.4 - from the array's item type. The array is a
 //! literal whose items share one type, a local assigned such a literal once, a
-//! `self::` constant holding such a literal, a range() of ints, an `array`
-//! parameter typed by a `@param` docblock, a variable typed by a `@var`
+//! `self::` constant holding such a literal, a range() of ints, an `array` or
+//! untyped parameter typed by a `@param` docblock, a variable typed by a `@var`
 //! docblock, or array_keys() or array_values() of one.
 //! Else the items are inferred from how the function builds the array, or from
 //! the `@return` tag of the method it comes from.
@@ -45,6 +45,7 @@ use rustor_base::rule::internal::methodreturn::{
 use rustor_base::rule::internal::nativefunction::method_array_item_type;
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, name_text, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia};
+use rustor_base::rule::internal::nullargument;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 /// Which change the rule makes to an item parameter.
@@ -400,6 +401,14 @@ impl ClosureTyper {
         if self.declared_functions.contains(&function_name) {
             return;
         }
+        // Rector fills array_any() and array_all() callbacks from PHP 8.4
+        if matches!(function_name.as_str(), "array_any" | "array_all")
+            && self
+                .php_version
+                .is_some_and(|version| version.less(&Version::new(8, 4)))
+        {
+            return;
+        }
         let arguments = call.args.as_deref().unwrap_or_default();
         if self.mode == Mode::Fill && function_name == "array_map" && arguments.len() > 2 {
             self.type_multi_array_map(arguments, current, decisions);
@@ -419,11 +428,17 @@ impl ClosureTyper {
             self.type_carry(callback, parameters, arguments.get(2).copied(), item_type, decisions);
         }
         // Rector types the callback of array_filter(), usort() or array_walk()
-        // only when it takes one parameter
+        // only when it takes one parameter, an arrow function of array_map()
+        // too, and an array_reduce() one never
+        let is_arrow = matches!(callback, Node::ExprArrowFunction(_));
         if self.mode == Mode::Fill
-            && matches!(function_name.as_str(), "array_filter" | "usort" | "array_walk")
+            && (matches!(function_name.as_str(), "array_filter" | "usort" | "array_walk")
+                || (is_arrow && function_name == "array_map"))
             && parameters.len() != 1
         {
+            return;
+        }
+        if self.mode == Mode::Fill && is_arrow && function_name == "array_reduce" {
             return;
         }
         let value_parameter = [definition.value_parameter];
@@ -530,7 +545,12 @@ impl ClosureTyper {
             if !methodparam::is_typeable(parameter) {
                 continue;
             }
-            let (type_name, state) = self.resolve_items(array_expr, current);
+            let (mut type_name, mut state) = self.resolve_items(array_expr, current);
+            if state != Resolution::Typed
+                && let Some(inferred) = self.inferred_items(array_expr, current)
+            {
+                (type_name, state) = (inferred, Resolution::Typed);
+            }
             if state == Resolution::Typed && !is_cast_against(expressions[0], parameter, &type_name) {
                 decisions.insert(address(parameter), Change::Type(type_name));
             }
@@ -895,7 +915,7 @@ impl ClosureTyper {
     }
 
     /// The array type a docblock gives a variable: the `@param` tag of the
-    /// enclosing function-like for an `array` parameter it never writes, or the `@var`
+    /// enclosing function-like for an `array` or untyped parameter it never writes, or the `@var`
     /// tag above the variable's one assignment. Err tells how much is known.
     fn documented_array(
         &self,
@@ -906,6 +926,8 @@ impl ClosureTyper {
         let function_like = current.function_like.ok_or(Resolution::Unknown)?;
 
         let mut templates = HashSet::new();
+        // an untyped parameter documented anything but an array is read as before
+        let mut unknown_unless_array = Resolution::Opaque;
         let found = if current.parameter_names.contains(name) {
             if current.body.iter().any(|statement| is_written(statement, name)) {
                 return Err(Resolution::Unknown);
@@ -914,14 +936,17 @@ impl ClosureTyper {
             if parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
                 return Err(Resolution::Unknown);
             }
-            // without a native array type nothing checks the callers, so the
-            // docblock items may be wrong, e.g. null from str_getcsv('')
-            let is_array = matches!(
-                &parameter.r#type,
-                Some(Node::Identifier(native)) if text(native.value).eq_ignore_ascii_case("array")
-            );
+            // PHPStan reads the `@param` of an `array` parameter or an untyped one, which a null default makes nullable
+            let is_array = match &parameter.r#type {
+                Some(Node::Identifier(native)) => text(native.value).eq_ignore_ascii_case("array"),
+                Some(_) => false,
+                None => !parameter.default_value.as_ref().is_some_and(nullargument::is_null),
+            };
             if !is_array {
                 return Err(Resolution::Unknown);
+            }
+            if parameter.r#type.is_none() {
+                unknown_unless_array = Resolution::Unknown;
             }
             doc_tag(leading_token(function_like), "@param", name, &mut templates)
         } else {
@@ -933,9 +958,9 @@ impl ClosureTyper {
         };
         let type_text = found.ok_or(Resolution::Unknown)?;
 
-        let array_type = arraydoc::parse_doc(&type_text, Some(&self.imports)).ok_or(Resolution::Opaque)?;
+        let array_type = arraydoc::parse_doc(&type_text, Some(&self.imports)).ok_or(unknown_unless_array)?;
         if !matches!(array_type.kind, Kind::Array | Kind::List) || uses_template(Some(&array_type), &templates) {
-            return Err(Resolution::Opaque);
+            return Err(unknown_unless_array);
         }
         Ok(array_type)
     }
@@ -1330,18 +1355,19 @@ fn method_classes(root: &Node<'_>) -> HashMap<usize, String> {
     classes
 }
 
-/// Whether the callback casts its parameter to the type it should already
-/// have, e.g. `(bool) $enabled` on a bool, or an array item to an object.
+/// Whether the callback casts its parameter to a type holding the one it should
+/// already have, e.g. `(bool) $enabled` on a bool, or an object item to an object.
 fn is_cast_against(callback: &Node<'_>, parameter: &Parameter<'_>, type_name: &str) -> bool {
     let Some(name) = parameter_name(parameter) else {
         return false;
     };
     let type_name = type_name.strip_prefix('?').unwrap_or(type_name);
+    let is_class = type_name.split('|').all(|member| member.starts_with('\\'));
     let mut found = false;
     for statement in callback_body(callback) {
         inspect(statement, &mut |node| {
             let cast_expr = match (type_name, node) {
-                ("array", Node::ExprCastObject(cast)) => &cast.expr,
+                (_, Node::ExprCastObject(cast)) if is_class => &cast.expr,
                 ("array", Node::ExprCastArray(cast)) => &cast.expr,
                 ("bool", Node::ExprCastBool(cast)) => &cast.expr,
                 ("int", Node::ExprCastInt(cast)) => &cast.expr,
@@ -1799,9 +1825,9 @@ mod tests {
                 function("return array_map(function (string $name) {\n        return strtoupper($name);\n    }, ['a', \"b\"]);"),
             ),
             (
-                "types the value parameter of array_reduce, not the carry",
+                "leaves an array_reduce arrow function untouched",
                 function("$items = [1.5, 2.5];\n    return array_reduce($items, fn ($carry, $item) => $carry + $item, 0);"),
-                function("$items = [1.5, 2.5];\n    return array_reduce($items, fn ($carry, float $item) => $carry + $item, 0);"),
+                function("$items = [1.5, 2.5];\n    return array_reduce($items, fn ($carry, $item) => $carry + $item, 0);"),
             ),
             (
                 "types the carry of array_reduce from the initial value and the declared return",
@@ -1834,9 +1860,9 @@ mod tests {
                 function("$items = [1, 2];\n    return array_filter(callback: fn (int $item) => $item > 1, array: $items);"),
             ),
             (
-                "types an array_reduce callback with a named initial value",
+                "leaves an array_reduce arrow function with a named initial value untouched",
                 function("return array_reduce(['a'], fn ($carry, $item) => $carry . $item, initial: '');"),
-                function("return array_reduce(['a'], fn ($carry, string $item) => $carry . $item, initial: '');"),
+                function("return array_reduce(['a'], fn ($carry, $item) => $carry . $item, initial: '');"),
             ),
             (
                 "types from a @param docblock of the array",
@@ -1938,10 +1964,6 @@ mod tests {
             (
                 "leaves a parameter array untouched",
                 "<?php\nfunction run(array $items)\n{\n    return array_filter($items, fn ($item) => $item > 1);\n}".to_string(),
-            ),
-            (
-                "leaves a documented parameter without native array type untouched",
-                "<?php\nclass SomeClass\n{\n    /**\n     * @param array<int, int|string> $parameters\n     */\n    public function validateInArrayKeys($value, $parameters)\n    {\n        return array_any($parameters, fn ($param) => isset($value[$param]));\n    }\n}".to_string(),
             ),
             (
                 "leaves array_filter with a mode untouched",
@@ -2198,6 +2220,54 @@ final class Names
             &source,
             &source,
         );
+    }
+
+    /// laravel/framework: ValidatesAttributes::validateInArrayKeys() on PHP 8.3.
+    #[test]
+    fn types_array_any_and_array_all_from_php_84() {
+        let source = "<?php\nclass SomeClass\n{\n    /**\n     * @param array<int, int|string> $parameters\n     */\n    public function validateInArrayKeys($value, $parameters)\n    {\n        return array_any($parameters, fn ($param) => isset($value[$param]));\n    }\n}";
+        let typed = source.replace("fn ($param)", "fn (int|string $param)");
+        assert_rule(
+            &AddArrayCallbackClosureParamType::new(Some(Version::new(8, 3))),
+            source,
+            source,
+        );
+        assert_rule(
+            &AddArrayCallbackClosureParamType::new(Some(Version::new(8, 4))),
+            source,
+            &typed,
+        );
+    }
+
+    /// symfony/symfony: ContentSecurityPolicyHandler::generateCspHeader() and MatchingNode::getSpecificity() reduce
+    /// with an arrow function; laravel/framework: ScheduleTestCommand maps the keys of an array with its values.
+    #[test]
+    fn types_callbacks_rector_reads() {
+        let rule = AddArrayCallbackClosureParamType::new(None);
+        let same = |body: &str| {
+            let source = function(body);
+            assert_rule(&rule, &source, &source);
+        };
+        same("return array_reduce(array_keys([1, 2]), static fn ($carry, $key) => $carry . $key, '');");
+        same("return array_map(fn ($value, $key) => $value . $key, [1, 2]);");
+        assert_rule(
+            &rule,
+            "<?php\nfunction run(array $names)\n{\n    return array_map(function ($index, $value) {\n        return \"$value [$index]\";\n    }, array_keys($names), $names);\n}",
+            "<?php\nfunction run(array $names)\n{\n    return array_map(function (int|string $index, $value) {\n        return \"$value [$index]\";\n    }, array_keys($names), $names);\n}",
+        );
+    }
+
+    #[test]
+    fn types_items_of_an_untyped_documented_parameter_without_null_default() {
+        let source = |default: &str, parameter: &str| {
+            format!(
+                "<?php\n/**\n * @param string[] $names\n */\nfunction run($names{default})\n{{\n    return array_map(fn ({parameter}) => $name . 'x', $names);\n}}"
+            )
+        };
+        let rule = AddArrayCallbackClosureParamType::new(None);
+        assert_rule(&rule, &source("", "$name"), &source("", "string $name"));
+        assert_rule(&rule, &source(" = []", "$name"), &source(" = []", "string $name"));
+        assert_rule(&rule, &source(" = null", "$name"), &source(" = null", "$name"));
     }
 
     #[test]
@@ -2526,11 +2596,15 @@ final class Names
         );
     }
 
-    /// laravel/framework: Processor::processTables() documents arrays, gets stdClass rows.
+    /// laravel/framework: Processor::processTables() casts its documented array rows to objects, which leaves them
+    /// arrays, as an `(object)` cast does not hold an array.
     #[test]
-    fn keeps_items_the_callback_casts_to_an_object() {
+    fn types_items_the_callback_casts_to_an_object() {
         let rule = AddArrayCallbackClosureParamType::new(None);
         let source = "<?php\n/**\n * @param  list<array<string, mixed>>  $results\n */\nfunction processTables($results)\n{\n    return array_map(function ($result) {\n        $result = (object) $result;\n\n        return $result->name;\n    }, $results);\n}";
-        assert_eq!(rustor_base::testing::apply_and_print(&rule, source), source);
+        assert_eq!(
+            rustor_base::testing::apply_and_print(&rule, source),
+            source.replace("function ($result)", "function (array $result)")
+        );
     }
 }
