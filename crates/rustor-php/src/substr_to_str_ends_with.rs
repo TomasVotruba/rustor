@@ -7,7 +7,7 @@ use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
-use rustor_base::rule::internal::{funccall, nodewalk, sideeffect};
+use rustor_base::rule::internal::{callarg, funccall, nodewalk, sideeffect};
 
 /// Replaces the `substr()` tail comparison with `str_ends_with()`.
 #[derive(Default)]
@@ -249,13 +249,13 @@ fn is_length_of(length: &Node<'_>, needle: &Node<'_>) -> bool {
         let measured = argument_expressions(call)[0];
         return sideeffect::free(needle) && nodewalk::token_text(measured) == nodewalk::token_text(needle);
     }
-    let Some(needle_text) = funccall::plain_string(needle) else {
+    let Some(needle_value) = callarg::string_value(needle) else {
         return false;
     };
-    if needle_text.is_empty() {
+    if needle_value.is_empty() {
         return false;
     }
-    matches!(length, Node::ScalarLnumber(number) if text(number.value) == needle_text.len().to_string())
+    matches!(length, Node::ScalarLnumber(number) if text(number.value) == needle_value.len().to_string())
 }
 
 /// Whether an expression is a literal holding a digit, which PHP may read as a
@@ -377,6 +377,14 @@ mod tests {
         assert(
             r"<?php $ok = '.md' !== substr($file, -3);",
             r"<?php $ok = !str_ends_with($file, '.md');",
+        );
+    }
+
+    #[test]
+    fn measures_a_literal_needle_by_its_escaped_bytes() {
+        assert(
+            r#"<?php $ok = "\r" === substr($chunk, -1);"#,
+            r#"<?php $ok = str_ends_with($chunk, "\r");"#,
         );
     }
 
