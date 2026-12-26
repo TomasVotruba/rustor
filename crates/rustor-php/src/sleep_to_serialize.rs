@@ -71,10 +71,6 @@ fn method_index(class: &StmtClass<'_>, name: &str) -> Option<usize> {
 /// Rewrites a `__sleep()` whose every return is an array of property names, at
 /// least one of them non-empty.
 fn convert<'a>(arena: &'a Arena, sleep: &mut StmtClassMethod<'a>) -> bool {
-    if matches!(&sleep.return_type, Some(Node::Identifier(return_type)) if text(return_type.value).eq_ignore_ascii_case("array"))
-    {
-        return false;
-    }
     let Some(arrays) = sleep.stmt.as_ref().and_then(property_name_arrays) else {
         return false;
     };
@@ -233,11 +229,17 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_method_declaring_an_array_return() {
+    fn converts_a_method_declaring_an_array_return() {
         assert(
             "<?php\nclass User {\n    public function __sleep(): array {\n        return ['id'];\n    }\n}\n",
-            "<?php\nclass User {\n    public function __sleep(): array {\n        return ['id'];\n    }\n}\n",
+            "<?php\nclass User {\n    public function __serialize(): array {\n        return ['id' => $this->id];\n    }\n}\n",
         );
+    }
+
+    #[test]
+    fn keeps_every_return_when_one_names_a_property_by_a_constant() {
+        let source = "<?php\nclass User {\n    public function __sleep() {\n        if ($this->id === null) {\n            return ['name'];\n        }\n        return ['id', self::NAME];\n    }\n}\n";
+        assert(source, source);
     }
 
     #[test]

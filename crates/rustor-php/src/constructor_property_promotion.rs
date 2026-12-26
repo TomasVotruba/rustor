@@ -25,6 +25,7 @@ use serde_json::Value;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docclass::{self, Imports};
+use rustor_base::rule::internal::methodparam::may_accept;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{
@@ -1173,7 +1174,7 @@ fn planned_promotion(
         && parameter
             .default_value
             .as_ref()
-            .is_some_and(|default| !may_accept(property_type, default))
+            .is_some_and(|default| !may_accept(&written_text(Some(property_type)), default))
     {
         return None;
     }
@@ -1220,46 +1221,6 @@ fn planned_promotion(
         }
     };
     Some((promoted_type, leading_comments(property_leading)))
-}
-
-/// Whether a property of the type may hold the literal default, as PHPStan's `accepts()` with strict types reads it:
-/// false only when no member can, a default of unknown type may fit.
-fn may_accept(property_type: &Node<'_>, default: &Node<'_>) -> bool {
-    let kind = match default {
-        Node::ScalarLnumber(_) => "int",
-        Node::ScalarDnumber(_) => "float",
-        Node::ScalarString(_) => "string",
-        Node::ExprArray(_) => "array",
-        Node::ExprConstFetch(_) if is_null_constant(Some(default)) => "null",
-        Node::ExprConstFetch(_) => match written_text(Some(default))
-            .trim_start_matches('\\')
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "true" => "true",
-            "false" => "false",
-            _ => return true,
-        },
-        _ => return true,
-    };
-    let written = written_text(Some(property_type)).to_ascii_lowercase();
-    let (nullable, written) = match written.strip_prefix('?') {
-        Some(inner) => (true, inner.to_string()),
-        None => (false, written),
-    };
-    written.split('|').any(|member| {
-        let member = member.trim_start_matches('\\');
-        match member {
-            "mixed" => true,
-            "null" => kind == "null",
-            "bool" => kind == "true" || kind == "false",
-            "float" => kind == "float" || kind == "int",
-            "iterable" => kind == "array",
-            "int" | "string" | "array" | "true" | "false" => kind == member,
-            // a class or an intersection holds no literal
-            _ => false,
-        }
-    }) || (nullable && kind == "null")
 }
 
 /// Rector's MakePropertyPromotionGuard for an untyped property taking a typed

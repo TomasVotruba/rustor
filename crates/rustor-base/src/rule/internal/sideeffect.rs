@@ -53,16 +53,27 @@ pub fn free(node: &Node<'_>) -> bool {
 /// extended with the operators, literals, casts, isset/empty checks and pure
 /// built-in calls a condition is usually made of. A missing node is pure.
 pub fn pure(node: Option<&Node<'_>>) -> bool {
-    pure_with(node, &|name| {
-        PURE_FUNCTIONS
-            .iter()
-            .any(|function| name.eq_ignore_ascii_case(function))
-    })
+    pure_with(node, &is_pure_function)
+}
+
+/// [`pure`], apart from the variables and properties it writes: for an expression that moves but still runs once.
+pub fn pure_but_writes(node: Option<&Node<'_>>) -> bool {
+    judge(node, &is_pure_function, true)
+}
+
+fn is_pure_function(name: &str) -> bool {
+    PURE_FUNCTIONS
+        .iter()
+        .any(|function| name.eq_ignore_ascii_case(function))
 }
 
 /// [`pure`], with the built-ins taken as pure picked by name.
 pub fn pure_with(node: Option<&Node<'_>>, is_pure_function: &dyn Fn(&str) -> bool) -> bool {
-    let pure = |node: Option<&Node<'_>>| pure_with(node, is_pure_function);
+    judge(node, is_pure_function, false)
+}
+
+fn judge(node: Option<&Node<'_>>, is_pure_function: &dyn Fn(&str) -> bool, allow_writes: bool) -> bool {
+    let pure = |node: Option<&Node<'_>>| judge(node, is_pure_function, allow_writes);
     let Some(node) = node else {
         return true;
     };
@@ -71,6 +82,9 @@ pub fn pure_with(node: Option<&Node<'_>>, is_pure_function: &dyn Fn(&str) -> boo
     }
     if let Some((left, right)) = binary_operands(node) {
         return pure(left) && pure(right);
+    }
+    if let Some((target, value)) = write_operands(node) {
+        return allow_writes && pure(target) && pure(value);
     }
 
     match node {
@@ -105,13 +119,17 @@ pub fn pure_with(node: Option<&Node<'_>>, is_pure_function: &dyn Fn(&str) -> boo
                 && pure(item.key.as_ref())
                 && pure(item.val.as_ref())
         }),
-        Node::ExprFunctionCall(call) => is_pure_call(call, is_pure_function),
+        Node::ExprFunctionCall(call) => is_pure_call(call, is_pure_function, &pure),
         _ => false,
     }
 }
 
 /// Whether a call is to a known pure built-in with plain, pure arguments.
-fn is_pure_call(call: &ExprFunctionCall<'_>, is_pure_function: &dyn Fn(&str) -> bool) -> bool {
+fn is_pure_call(
+    call: &ExprFunctionCall<'_>,
+    is_pure_function: &dyn Fn(&str) -> bool,
+    pure: &dyn Fn(Option<&Node<'_>>) -> bool,
+) -> bool {
     let Some(part) = single_name_part(call.function.as_ref()) else {
         return false;
     };
@@ -121,7 +139,7 @@ fn is_pure_call(call: &ExprFunctionCall<'_>, is_pure_function: &dyn Fn(&str) -> 
     call.args.iter().flatten().all(|argument| {
         matches!(argument, Node::Argument(argument)
             if argument.variadic_tkn.is_none() && argument.ampersand_tkn.is_none()
-                && argument.expr.is_some() && pure_with(argument.expr.as_ref(), is_pure_function))
+                && argument.expr.is_some() && pure(argument.expr.as_ref()))
     })
 }
 
@@ -165,6 +183,33 @@ fn binary_operands<'t, 'a>(node: &'t Node<'a>) -> Option<(Option<&'t Node<'a>>, 
         _ => return None,
     };
     Some((left.as_ref(), right.as_ref()))
+}
+
+/// The target and the value of an assignment, `++` or `--`.
+fn write_operands<'t, 'a>(node: &'t Node<'a>) -> Option<(Option<&'t Node<'a>>, Option<&'t Node<'a>>)> {
+    let (target, value) = match node {
+        Node::ExprAssign(n) => (&n.var, n.expr.as_ref()),
+        Node::ExprAssignBitwiseAnd(n) => (&n.var, n.expr.as_ref()),
+        Node::ExprAssignBitwiseOr(n) => (&n.var, n.expr.as_ref()),
+        Node::ExprAssignBitwiseXor(n) => (&n.var, n.expr.as_ref()),
+        Node::ExprAssignCoalesce(n) => (&n.var, n.expr.as_ref()),
+        Node::ExprAssignConcat(n) => (&n.var, n.expr.as_ref()),
+        Node::ExprAssignDiv(n) => (&n.var, n.expr.as_ref()),
+        Node::ExprAssignMinus(n) => (&n.var, n.expr.as_ref()),
+        Node::ExprAssignMod(n) => (&n.var, n.expr.as_ref()),
+        Node::ExprAssignMul(n) => (&n.var, n.expr.as_ref()),
+        Node::ExprAssignPlus(n) => (&n.var, n.expr.as_ref()),
+        Node::ExprAssignPow(n) => (&n.var, n.expr.as_ref()),
+        Node::ExprAssignReference(n) => (&n.var, n.expr.as_ref()),
+        Node::ExprAssignShiftLeft(n) => (&n.var, n.expr.as_ref()),
+        Node::ExprAssignShiftRight(n) => (&n.var, n.expr.as_ref()),
+        Node::ExprPreInc(n) => (&n.var, None),
+        Node::ExprPreDec(n) => (&n.var, None),
+        Node::ExprPostInc(n) => (&n.var, None),
+        Node::ExprPostDec(n) => (&n.var, None),
+        _ => return None,
+    };
+    Some((target.as_ref(), value))
 }
 
 /// Whether the value holds, at any depth, a call, a write or a construct that must not run twice.
@@ -215,7 +260,7 @@ pub fn has_side_effect(node: &Node<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::pure;
+    use super::{pure, pure_but_writes};
     use crate::testing::with_expression;
 
     #[test]
@@ -242,6 +287,24 @@ mod tests {
         for (expression, expected) in cases {
             assert_eq!(
                 with_expression(expression, |node| pure(Some(node))),
+                expected,
+                "{expression}"
+            );
+        }
+    }
+
+    #[test]
+    fn pure_but_writes_allows_only_the_writes() {
+        let cases = [
+            ("$value++", true),
+            ("$value && ($other = $items[0])", true),
+            ("count($items ??= []) > 0", true),
+            ("$value = run()", false),
+            ("$this->run()", false),
+        ];
+        for (expression, expected) in cases {
+            assert_eq!(
+                with_expression(expression, |node| pure_but_writes(Some(node))),
                 expected,
                 "{expression}"
             );
