@@ -1007,6 +1007,46 @@ class Repository
     }
 
     #[test]
+    fn marks_a_property_passed_by_value_to_a_native_function_taking_another_argument_by_reference() {
+        check(
+            r#"<?php
+final class Address
+{
+    private string $address;
+    private array $matches;
+
+    public function __construct(string $address)
+    {
+        $this->address = $address;
+        $this->matches = [];
+    }
+
+    public function isValid(): bool
+    {
+        return (bool) preg_match('/@/', $this->address, $this->matches);
+    }
+}"#,
+            r#"<?php
+final class Address
+{
+    private readonly string $address;
+    private array $matches;
+
+    public function __construct(string $address)
+    {
+        $this->address = $address;
+        $this->matches = [];
+    }
+
+    public function isValid(): bool
+    {
+        return (bool) preg_match('/@/', $this->address, $this->matches);
+    }
+}"#,
+        );
+    }
+
+    #[test]
     fn leaves_a_property_a_by_reference_foreach_walks_untouched() {
         check(
             r#"<?php

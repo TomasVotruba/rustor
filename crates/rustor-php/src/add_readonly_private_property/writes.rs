@@ -6,46 +6,9 @@ use php_parser::ast::{Argument, Node, StmtClassMethod};
 
 use super::{is_this_fetch, variable_name};
 use rustor_base::rule::internal::doctrine::last_name_part;
+use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::inspect;
-
-/// The PHP functions writing through an argument; a property passed at any
-/// position stops the change.
-const BY_REFERENCE_FUNCTIONS: [&str; 33] = [
-    "array_multisort",
-    "array_pop",
-    "array_push",
-    "array_shift",
-    "array_splice",
-    "array_unshift",
-    "array_walk",
-    "array_walk_recursive",
-    "arsort",
-    "asort",
-    "end",
-    "extract",
-    "krsort",
-    "ksort",
-    "natcasesort",
-    "natsort",
-    "next",
-    "preg_match",
-    "preg_match_all",
-    "preg_replace",
-    "prev",
-    "reset",
-    "rsort",
-    "settype",
-    "shuffle",
-    "similar_text",
-    "sort",
-    "sscanf",
-    "str_replace",
-    "str_ireplace",
-    "uasort",
-    "uksort",
-    "usort",
-];
 
 /// The enclosing class's methods by lower-cased name.
 pub(super) type ClassMethods<'t, 'a> = HashMap<String, &'t StmtClassMethod<'a>>;
@@ -140,17 +103,29 @@ impl<'t, 'a> Scanner<'_, '_, 't, 'a> {
             // `[&$this->items]` binds a reference to the property
             Node::ExprArrayItem(item) if item.ampersand_tkn.is_some() => self.record_through(item.val.as_ref()),
             Node::ExprFunctionCall(call) => {
-                let native = function_name(call.function.as_ref())
-                    .is_some_and(|name| BY_REFERENCE_FUNCTIONS.contains(&name.as_str()));
-                let user_declared = self
+                let arguments = call.args.as_deref().unwrap_or_default();
+                if self
                     .references
                     .functions
-                    .contains(&last_name_part(call.function.as_ref()).to_lowercase());
-                if !native && !user_declared {
+                    .contains(&last_name_part(call.function.as_ref()).to_lowercase())
+                {
+                    for argument in arguments {
+                        if let Node::Argument(argument) = argument {
+                            self.record_through(argument.expr.as_ref());
+                        }
+                    }
                     return;
                 }
-                for argument in call.args.iter().flatten() {
-                    if let Node::Argument(argument) = argument {
+                // a native function writes the argument at a by-reference position only
+                let Some(parameters) =
+                    function_name(call.function.as_ref()).and_then(|name| nativefunction::parameters(&name))
+                else {
+                    return;
+                };
+                for (argument, parameter) in arguments.iter().zip(&parameters) {
+                    if parameter.by_reference
+                        && let Node::Argument(argument) = argument
+                    {
                         self.record_through(argument.expr.as_ref());
                     }
                 }
