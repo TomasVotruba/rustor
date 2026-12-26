@@ -1,16 +1,18 @@
 //! Documents the parameter of a Doctrine to-many setter with the property's generic Collection type: a setter of an
 //! entity-like class assigning its untyped `$trainings` to a to-many property documented `@var Collection<int,
 //! Training>` gets `@param \Doctrine\Common\Collections\Collection<int, \App\Training> $trainings`. Unlike Rector it
-//! requires the assigned value to be the parameter itself.
+//! requires the assigned value to be the parameter itself, or `new ArrayCollection($trainings)` of it.
 
 use php_parser::ast::{ExprAssign, Node, StmtClassMethod, StmtPropertyList};
+use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arraydoc::set_tag_type;
 use rustor_base::rule::internal::docblock::method_leading_token_mut;
 use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::doctrine::{
-    find_property, is_entity_like, is_to_many, qualified_generic_collection, tag_type, var_tag_type,
+    ARRAY_COLLECTION_CLASS, find_property, is_entity_like, is_to_many, qualified_generic_collection, tag_type,
+    var_tag_type,
 };
 use rustor_base::rule::internal::localcallee::{each_class, is_this};
 use rustor_base::rule::internal::nodeutil::identifier_name;
@@ -83,7 +85,8 @@ fn documentable(
     Some((parameter_name.to_string(), collection_type))
 }
 
-/// The property the method's one `$this->property = ...` assignment writes, provided it assigns the parameter.
+/// The property the method's one `$this->property = ...` assignment writes, provided it assigns the parameter
+/// or an ArrayCollection of it.
 fn assigned_property<'t, 'a>(
     class_node: &'t Node<'a>,
     body: &Node<'_>,
@@ -102,7 +105,8 @@ fn assigned_property<'t, 'a>(
     let [assign] = assigns.as_slice() else {
         return None;
     };
-    if variable_name(assign.expr.as_ref()) != Some(parameter_name) {
+    let value = assign.expr.as_ref();
+    if variable_name(value.and_then(wrapped_in_array_collection).or(value)) != Some(parameter_name) {
         return None;
     }
     let Some(Node::ExprPropertyFetch(fetch)) = assign.var.as_ref() else {
@@ -112,6 +116,23 @@ fn assigned_property<'t, 'a>(
     let property = find_property(Some(class_node), property_name)?;
     let (list_node, list) = property.list?;
     (list.props.as_ref().is_some_and(|props| props.len() == 1)).then_some((list_node, list))
+}
+
+/// The sole argument of a `new ArrayCollection(...)`.
+fn wrapped_in_array_collection<'t, 'a>(expr: &'t Node<'a>) -> Option<&'t Node<'a>> {
+    let Node::ExprNew(new) = expr else {
+        return None;
+    };
+    if !resolved_name(new.class.as_ref()?)?.eq_ignore_ascii_case(ARRAY_COLLECTION_CLASS) {
+        return None;
+    }
+    let [Node::Argument(argument)] = new.args.as_deref()? else {
+        return None;
+    };
+    if argument.variadic_tkn.is_some() {
+        return None;
+    }
+    argument.expr.as_ref()
 }
 
 /// Whether a @param already spells the collection type.
@@ -325,5 +346,53 @@ class Trainer
     }
 }"#,
         );
+    }
+
+    /// An entity with a setter, its docblock and the value it assigns.
+    fn setter(docblock: &str, value: &str) -> String {
+        format!(
+            r#"<?php
+namespace App;
+use Doctrine\ORM\Mapping as ORM;
+use Doctrine\Common\Collections\ArrayCollection;
+use Doctrine\Common\Collections\Collection;
+use App\Entity\Training;
+#[ORM\Entity]
+class Trainer
+{{
+    /**
+     * @var Collection<int, Training>
+     */
+    #[ORM\OneToMany(targetEntity: Training::class, mappedBy: 'trainer')]
+    private $trainings;
+
+{docblock}    public function setTrainings($trainings): void
+    {{
+        $this->trainings = {value};
+    }}
+}}"#
+        )
+    }
+
+    #[test]
+    fn documents_a_parameter_wrapped_in_an_array_collection() {
+        let docblock = "    /**\n     * @param \\Doctrine\\Common\\Collections\\Collection<int, \\App\\Entity\\Training> $trainings\n     */\n";
+        check(
+            &setter("", "new ArrayCollection($trainings)"),
+            &setter(docblock, "new ArrayCollection($trainings)"),
+        );
+    }
+
+    #[test]
+    fn skips_other_wrapped_values() {
+        for value in [
+            "new ArrayCollection()",
+            "new ArrayCollection([$trainings])",
+            "new ArrayCollection(...$trainings)",
+            "new TrainingCollection($trainings)",
+        ] {
+            let source = setter("", value);
+            check(&source, &source);
+        }
     }
 }
