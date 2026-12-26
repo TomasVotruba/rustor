@@ -22,18 +22,18 @@ pub(super) fn record_doc_return(method: &mut Method, node: &StmtClassMethod<'_>,
     let carrier = first_carrier(node.attr_groups.as_deref(), node.modifiers.as_deref()).or(node.function_tkn);
     let doc = last_doc_comment(carrier);
     if method.return_type.source.is_empty() || method.return_type.text.eq_ignore_ascii_case("array") {
-        method.doc_return_array_items = ["@phpstan-return", "@psalm-return", "@return"]
+        let returned = ["@phpstan-return", "@psalm-return", "@return"]
             .iter()
-            .find_map(|tag| raw_tag_type(doc, tag))
-            .and_then(|type_text| {
-                let is_template = |name: &str| {
-                    declares_template(doc, name)
-                        || declares_template(class_doc, name)
-                        || declares_alias(class_doc, name)
-                };
-                array_items(type_text, imports, &is_template)
-            })
+            .find_map(|tag| raw_tag_type(doc, tag));
+        let is_template = |name: &str| {
+            declares_template(doc, name) || declares_template(class_doc, name) || declares_alias(class_doc, name)
+        };
+        method.doc_return_array_items = returned
+            .and_then(|type_text| array_items(type_text, imports, &is_template))
             .unwrap_or_default();
+        if !method.doc_return_array_items.is_empty() {
+            method.doc_return_array_keys = returned.and_then(array_keys).unwrap_or_default();
+        }
     }
     let returned = tag_type_text(doc, "@return");
     method.documents_side_effects =
@@ -130,6 +130,39 @@ fn array_items(type_text: &str, imports: &Imports, is_template: &dyn Fn(&str) ->
             Some(members.join("|"))
         }
     }
+}
+
+/// The native type of the keys of a documented `array<K, V>` or list, None for any key.
+fn array_keys(type_text: &str) -> Option<String> {
+    let [array] = split_top_level(type_text, '|')[..] else {
+        return None;
+    };
+    let (base, arguments) = array.strip_suffix('>')?.split_once('<')?;
+    let arguments = split_top_level(arguments, ',');
+    let key = match (base, arguments.as_slice()) {
+        ("list", [_]) => return Some("int".to_string()),
+        ("array", [key, _]) => key.trim(),
+        _ => return None,
+    };
+    let mut members: Vec<&str> = Vec::new();
+    for member in split_top_level(key, '|') {
+        let native = match member
+            .trim()
+            .split('<')
+            .next()
+            .unwrap_or_default()
+            .to_lowercase()
+            .as_str()
+        {
+            "string" | "class-string" | "non-empty-string" | "numeric-string" | "literal-string" => "string",
+            "int" | "integer" | "positive-int" | "non-negative-int" | "negative-int" | "non-positive-int" => "int",
+            _ => return None,
+        };
+        if !members.contains(&native) {
+            members.push(native);
+        }
+    }
+    (members.len() == 1).then(|| members[0].to_string())
 }
 
 /// The native type of one member of a docblock union.
@@ -635,6 +668,36 @@ class Repository
             ));
             let method = collector.method("App\\Repository", "all").expect("all");
             assert_eq!(method.doc_return_array_items, expected, "{documented}");
+        }
+    }
+
+    #[test]
+    fn doc_return_array_keys() {
+        let cases = [
+            ("array<string, int>", "string"),
+            ("array<class-string, Item>", "string"),
+            ("array<int<0, max>, string>", "int"),
+            ("list<string>", "int"),
+            ("array<int|string, string>", ""),
+            ("array<string>", ""),
+            ("string[]", ""),
+            ("non-empty-array<string, int>", ""),
+        ];
+        for (documented, expected) in cases {
+            let collector = collect(&format!(
+                "<?php
+namespace App;
+use Vendor\\Item;
+class Repository
+{{
+    /**
+     * @return {documented}
+     */
+    public function all(): array {{}}
+}}"
+            ));
+            let method = collector.method("App\\Repository", "all").expect("all");
+            assert_eq!(method.doc_return_array_keys, expected, "{documented}");
         }
     }
 

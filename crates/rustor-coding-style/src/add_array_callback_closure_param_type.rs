@@ -43,7 +43,7 @@ use rustor_base::rule::internal::methodreturn::{
     body_write_count, collect_returns, expression_type, is_written, merge_types, type_text,
 };
 use rustor_base::rule::internal::nativefunction::method_array_item_type;
-use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, name_text, text};
+use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, name_text, node_id, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::nullargument;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
@@ -137,6 +137,9 @@ const READING_FUNCTIONS: &[&str] = &[
 /// Native functions returning a list of strings.
 const STRING_LIST_FUNCTIONS: &[&str] = &["explode", "str_split", "mb_str_split", "preg_split"];
 
+/// Native functions returning a list of strings that may be empty, which keeps its item type to Rector.
+const MAYBE_EMPTY_STRING_LIST_FUNCTIONS: &[&str] = &["str_split", "mb_str_split"];
+
 /// Types array callback parameters from the array's items.
 pub struct AddArrayCallbackClosureParamType {
     php_version: Option<Version>,
@@ -229,6 +232,7 @@ impl Rule for AddArrayCallbackClosureParamType {
                 imports: docclass::collect(root),
                 method_classes: method_classes(root),
                 collector: self.collector.clone(),
+                explode_calls: explode_calls(root),
                 types: Rc::clone(&types),
             };
             let mut decisions = Decisions::new();
@@ -299,6 +303,8 @@ struct ClosureTyper {
     /// The class of each method, by its address.
     method_classes: HashMap<usize, String>,
     collector: Option<Arc<Collector>>,
+    /// The ids of the explode() calls returning a non-empty list.
+    explode_calls: HashSet<usize>,
     types: Rc<TypeMap>,
 }
 
@@ -461,6 +467,7 @@ impl ClosureTyper {
         let (mut type_name, mut state) = self.resolve_items(arguments[definition.array_index], current);
         if self.mode == Mode::Fill
             && state != Resolution::Typed
+            && !self.is_non_empty_list(arguments[definition.array_index])
             && let Some(inferred) = self.inferred_items(arguments[definition.array_index], current)
         {
             (type_name, state) = (inferred, Resolution::Typed);
@@ -495,6 +502,15 @@ impl ClosureTyper {
                 }
             }
         }
+    }
+
+    /// Whether the array is an explode() call, or a local holding one, that PHPStan proves returns a non-empty list.
+    fn is_non_empty_list(&self, array_expr: &Node<'_>) -> bool {
+        self.explode_calls.contains(&node_id(array_expr))
+            || self
+                .types
+                .value_id(array_expr)
+                .is_some_and(|id| self.explode_calls.contains(&id))
     }
 
     /// The item type of an array the function builds itself.
@@ -736,6 +752,11 @@ impl ClosureTyper {
     /// literal, a variable typed by a docblock, array_keys() or array_values()
     /// of such a variable, or a native call returning a list of strings.
     fn resolve_items<'t, 'a>(&self, array_expr: &'t Node<'a>, current: &Scope<'t, 'a, '_>) -> Items {
+        // Rector reads a non-empty array as an array of mixed, but the offset read of an item PHPStan natively
+        // knows a string
+        if self.mode != Mode::DimFetch && self.is_non_empty_list(array_expr) {
+            return unresolved(Resolution::Mixed);
+        }
         let items = self.read_items(array_expr, current);
         if items.1 == Resolution::Typed {
             return items;
@@ -830,7 +851,7 @@ impl ClosureTyper {
         if self.declared_functions.contains(&name) {
             return unresolved(Resolution::Unknown);
         }
-        if STRING_LIST_FUNCTIONS.contains(&name.as_str()) {
+        if MAYBE_EMPTY_STRING_LIST_FUNCTIONS.contains(&name.as_str()) || name == "explode" {
             return ("string".to_string(), Resolution::Typed);
         }
         let arguments = call.args.as_deref().unwrap_or_default();
@@ -1495,6 +1516,39 @@ fn scope_names<'t>(parameters: Option<&'t [Node<'_>]>, uses: Option<&'t [Node<'_
 }
 
 /// The lowercased names of the functions a file declares.
+/// The ids of the native explode() calls returning a non-empty list, as PHPStan reads them: without a limit, or
+/// with a literal one of 2 or more.
+fn explode_calls(root: &Node<'_>) -> HashSet<usize> {
+    if declared_functions(root).contains("explode") {
+        return HashSet::new();
+    }
+    let mut calls = HashSet::new();
+    inspect(root, &mut |node| {
+        if let Node::ExprFunctionCall(call) = node
+            && single_name_part(call.function.as_ref())
+                .is_some_and(|part| text(part.value).eq_ignore_ascii_case("explode"))
+        {
+            let arguments = call.args.as_deref().unwrap_or_default();
+            let positional = arguments.iter().all(|argument| {
+                matches!(argument, Node::Argument(argument) if argument.name.is_none() && argument.variadic_tkn.is_none())
+            });
+            let non_empty = match arguments {
+                [_, _] => true,
+                [_, _, Node::Argument(limit)] => matches!(
+                    &limit.expr,
+                    Some(Node::ScalarLnumber(number)) if text(number.value).parse::<u64>().is_ok_and(|limit| limit >= 2)
+                ),
+                _ => false,
+            };
+            if positional && non_empty {
+                calls.insert(node_id(node));
+            }
+        }
+        true
+    });
+    calls
+}
+
 fn declared_functions(root: &Node<'_>) -> HashSet<String> {
     let mut names = HashSet::new();
     inspect(root, &mut |node| {
@@ -2164,6 +2218,48 @@ class Command
         );
     }
 
+    /// symfony/symfony: MessengerPass maps the keys of BeforeAfterSorter::sortWithPriorities(), documented
+    /// `array<string, int>`.
+    #[test]
+    fn types_keys_a_called_method_documents() {
+        let source = r#"<?php
+namespace App;
+
+class Sorter
+{
+    /** @return array<string, int> */
+    public static function sort(array $items): array {}
+
+    /** @return list<Sorter> */
+    public function all(): array {}
+
+    /** @return array<string> */
+    public function any(): array {}
+}
+
+class Pass
+{
+    public function run(Sorter $sorter): array
+    {
+        $sorted = Sorter::sort([]);
+        $a = array_map(static fn ($key) => $key, array_keys($sorted));
+        $b = array_map(static fn ($index) => $index, array_keys($sorter->all()));
+        return array_map(static fn ($any) => $any, array_keys($sorter->any()));
+    }
+}"#;
+        let expected = source
+            .replace("fn ($key)", "fn (string $key)")
+            .replace("fn ($index)", "fn (int $index)")
+            .replace("fn ($any)", "fn (int|string $any)");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
+
     /// PHPStan reads a parameter by its `@param` until it is written, as a reassignment from its own items.
     #[test]
     fn types_items_of_a_documented_parameter_written_later() {
@@ -2268,6 +2364,36 @@ final class Names
         assert_rule(&rule, &source("", "$name"), &source("", "string $name"));
         assert_rule(&rule, &source(" = []", "$name"), &source(" = []", "string $name"));
         assert_rule(&rule, &source(" = null", "$name"), &source(" = null", "$name"));
+    }
+
+    /// symfony/symfony: PhpDumper indents the lines of explode(), which PHPStan reads as a non-empty list, an array
+    /// of mixed to Rector.
+    #[test]
+    fn leaves_items_of_a_non_empty_explode_list() {
+        let rule = AddArrayCallbackClosureParamType::new(None);
+        let same = |body: &str| {
+            let source = function(body);
+            assert_rule(&rule, &source, &source);
+        };
+        same("return array_map(static fn ($line) => $line ? '    '.$line : $line, explode(\"\\n\", $code));");
+        same(
+            "$segments = explode('/', $path);\n    return array_filter($segments, function ($value) {\n        return $value !== '';\n    });",
+        );
+        same("return array_map(fn ($part) => $part, explode(',', $value, 2));");
+        // a list or false is maybe no array
+        same("return array_map(fn ($part) => $part, preg_split('/,/', $value));");
+        let typed = [
+            "return array_map(fn ($part) => $part, explode(',', $value, $limit));",
+            "return array_map(fn ($part) => $part, array_filter(explode('|', $value)));",
+            "return array_map(fn ($part) => $part, str_split($value));",
+        ];
+        for body in typed {
+            assert_rule(
+                &rule,
+                &function(body),
+                &function(&body.replace("fn ($part)", "fn (string $part)")),
+            );
+        }
     }
 
     #[test]
@@ -2554,6 +2680,7 @@ final class Names
         let read = "return array_map(fn ($part) => $part[0], $parts);";
         let unchanged = [
             function(&format!("$parts = preg_split('/,/', $value);\n    {read}")),
+            function("return array_map(fn ($part) => $part[0], explode('.', $value));"),
             format!("<?php\nfunction run(iterable $parts)\n{{\n    {read}\n}}"),
             format!("<?php\nfunction run(?iterable $parts)\n{{\n    {read}\n}}"),
             format!(

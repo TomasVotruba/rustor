@@ -81,6 +81,32 @@ impl<'a> Flow<'a, '_> {
         keep_math(&self.documented_value(left?)?, &self.documented_value(right?)?)
     }
 
+    /// What PHPStan reads `array_keys()` of an array of known keys as: a list of them, `int|string` for any key.
+    pub(super) fn array_keys(&self, name: &str, arguments: Option<&[Node<'a>]>) -> Option<Type> {
+        if !name.eq_ignore_ascii_case("array_keys") {
+            return None;
+        }
+        let arguments = positional_arguments(arguments?)?;
+        let [array] = arguments.as_slice() else {
+            return None;
+        };
+        let array = self.documented_value(array.expr.as_ref()?)?;
+        let [Atom::Array(Some(items))] = array.atoms() else {
+            return None;
+        };
+        let keys = items
+            .key
+            .clone()
+            .unwrap_or_else(|| Type::from(Atom::Int).union(&Atom::String.into()));
+        Some(
+            Atom::Array(Some(Rc::new(Items {
+                key: Some(Atom::Int.into()),
+                value: Some(keys),
+            })))
+            .into(),
+        )
+    }
+
     /// What PHPStan reads `max()` and `min()` as with the values known: ints, floats or strings alone, given one
     /// by one or as the array a native function mapped.
     pub(super) fn min_max(&self, name: &str, arguments: Option<&[Node<'a>]>) -> Option<Type> {
