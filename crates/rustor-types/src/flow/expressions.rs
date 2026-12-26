@@ -486,7 +486,17 @@ impl<'a> Flow<'a, '_> {
                     value?
                 })
             }
-            Node::ExprStaticCall(call) => self.static_call(call),
+            Node::ExprStaticCall(call) => {
+                let returned = self.static_call(call);
+                let class = call
+                    .class
+                    .as_ref()
+                    .and_then(|class| self.class_atom(class))
+                    .map(Type::from);
+                let documented = self.documented_return(class.as_ref(), call.call.as_ref());
+                self.document(expr, documented);
+                returned
+            }
             Node::ExprArrayDimFetch(fetch) if fetch.dim.is_some() && self.item_type(fetch.var.as_ref()).is_some() => {
                 let item = self.item_type(fetch.var.as_ref())?;
                 self.children(expr, item)

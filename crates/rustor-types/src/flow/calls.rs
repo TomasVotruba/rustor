@@ -55,7 +55,10 @@ impl<'a> Flow<'a, '_> {
                 self.forget_passed(arguments);
             }
         }
-        let documented = self.min_max(name, arguments).or_else(|| mapped(expr));
+        let documented = self
+            .min_max(name, arguments)
+            .or_else(|| self.array_keys(name, arguments))
+            .or_else(|| mapped(expr));
         self.document(expr, documented);
         if let Some(kept) = kept {
             self.write(kept, Some(Atom::ARRAY.into()));
@@ -240,16 +243,19 @@ impl<'a> Flow<'a, '_> {
         let receiver = self.receiver(object?)?;
         let name = identifier_name(method)?;
         let signatures = self.signatures?;
-        let items = match signatures.declared_method(&receiver.class_name, name) {
-            Some(declared) => Type::parse(&declared.doc_return_array_items)?,
+        let (key, items) = match signatures.declared_method(&receiver.class_name, name) {
+            Some(declared) => (
+                Type::parse(&declared.doc_return_array_keys),
+                Type::parse(&declared.doc_return_array_items)?,
+            ),
             None => {
                 let owner = signatures.builtin_method_owner(&receiver.class_name, name)?;
-                Type::parse(nativefunction::method_array_items(&owner, name)?)?
+                (None, Type::parse(nativefunction::method_array_items(&owner, name)?)?)
             }
         };
         Some(
             Atom::Array(Some(Rc::new(Items {
-                key: None,
+                key,
                 value: Some(items),
             })))
             .into(),

@@ -134,6 +134,8 @@ pub struct Method {
     /// The native type every item of the array the method documents fits, e.g. `string` of `class-string[]`; classes
     /// with a leading backslash, empty when unknown.
     pub doc_return_array_items: String,
+    /// The native type of the keys of the array documented so, `int` of a list; empty for any key or none known.
+    pub doc_return_array_keys: String,
     /// For a function, the `@phpstan-return`, `@psalm-return` or `@return`
     /// type as written, generics and shapes kept; empty when absent.
     pub raw_doc_return_type: String,
