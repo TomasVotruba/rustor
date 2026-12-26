@@ -1,22 +1,72 @@
 //! Folds an `if` that returns one bool literal, followed by a return of the other, into a single return of
 //! the condition: `if ($a === $b) { return true; } return false;` becomes `return $a === $b;`. A condition
-//! that is not a bool from its syntax alone is cast with `(bool)`, so the returned value stays the same. The
+//! that is not a bool is cast with `(bool)`, so the returned value stays the same; one that holds an object or
+//! null is compared with `!== null`. The
 //! leading comments of the if and of both returns move above the folded return; a pair with a comment
 //! anywhere else is left alone, and so is an `&&` or `||` condition that would have to be negated.
+
+use std::collections::HashMap;
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, Node, Vec};
 use php_parser::token::{Token, TokenId};
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::{Atom, Type};
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk::{
-    comment_text, indentation, inspect_mut, leading_token, reindent, set_leading_trivia, token_comments, token_text,
+    bracketed, comment_text, indentation, inspect, inspect_mut, leading_token, reindent, set_leading_trivia,
+    token_comments, token_text,
 };
 use rustor_base::rule::internal::tokens::{self, Trivia};
-use rustor_base::rule::internal::{blankline, boolexpr};
+use rustor_base::rule::internal::{blankline, boolexpr, snippet};
 
 /// Folds an if-return-bool pair into a direct return of the condition.
 #[derive(Default)]
-pub struct SimplifyIfReturnBool;
+pub struct SimplifyIfReturnBool {
+    signatures: Option<Arc<Collector>>,
+}
+
+impl SimplifyIfReturnBool {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Also types the calls of functions and methods of other scanned files.
+    pub fn with_collector(signatures: Arc<Collector>) -> Self {
+        SimplifyIfReturnBool {
+            signatures: Some(signatures),
+        }
+    }
+
+    /// The conditions of the ifs returning a bool literal whose type needs no cast, by id.
+    fn typed_conditions(&self, root: &Node<'_>, context: &FileContext<'_>) -> HashMap<usize, Proof> {
+        let mut conditions = std::vec::Vec::new();
+        inspect(root, &mut |node| {
+            if let Node::StmtIf(if_stmt) = node
+                && let Some(Node::StmtReturn(inner)) = if_stmt.stmt.as_ref().and_then(single_return)
+                && inner
+                    .expr
+                    .as_ref()
+                    .is_some_and(|expr| boolexpr::is_true(expr) || boolexpr::is_false(expr))
+                && let Some(condition) = &if_stmt.cond
+            {
+                conditions.push(negated(condition).unwrap_or(condition));
+            }
+            true
+        });
+        conditions.retain(|condition| !boolexpr::is_bool(condition));
+        if conditions.is_empty() {
+            return HashMap::new();
+        }
+        let types = context.types(root, self.signatures.as_deref());
+        conditions
+            .into_iter()
+            .filter_map(|condition| Some((node_id(condition), Proof::of(types.get_defined(condition)?)?)))
+            .collect()
+    }
+}
 
 impl Rule for SimplifyIfReturnBool {
     fn name(&self) -> &'static str {
@@ -25,6 +75,7 @@ impl Rule for SimplifyIfReturnBool {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let proofs = self.typed_conditions(root, context);
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             let statements = match node {
@@ -38,7 +89,7 @@ impl Rule for SimplifyIfReturnBool {
                 _ => return true,
             };
             if let Some(statements) = statements {
-                changed |= fold(arena, statements);
+                changed |= fold(arena, statements, &proofs);
             }
             true
         });
@@ -53,14 +104,66 @@ enum Replacement {
     Negate,
 }
 
+/// What the type of a condition proves.
+#[derive(Clone, Copy)]
+enum Proof {
+    Bool,
+    /// An object or null, so it is truthy whenever it is not null.
+    NullableObject,
+}
+
+impl Proof {
+    fn of(known: &Type) -> Option<Proof> {
+        if known.is_bool() {
+            return Some(Proof::Bool);
+        }
+        let object = known.without_null();
+        let is_truthy = object.is_object() && !object.atoms().iter().any(is_falsy_object);
+        (is_truthy && known.atoms().contains(&Atom::Null)).then_some(Proof::NullableObject)
+    }
+}
+
+/// Whether the class casts to false for some values, unlike any other object.
+fn is_falsy_object(atom: &Atom) -> bool {
+    const CLASSES: [&str; 4] = ["SimpleXMLElement", "SimpleXMLIterator", "GMP", "BcMath\\Number"];
+    matches!(atom, Atom::Class(name) if CLASSES.iter().any(|class| name.eq_ignore_ascii_case(class)))
+}
+
+/// The expression under a `!`.
+fn negated<'t, 'a>(condition: &'t Node<'a>) -> Option<&'t Node<'a>> {
+    match condition {
+        Node::ExprBooleanNot(not) => not.expr.as_ref(),
+        _ => None,
+    }
+}
+
+/// The condition as a bool: itself, `$condition !== null` or `(bool) $condition`, by what its type proves.
+fn as_bool<'a>(arena: &'a Arena, condition: Node<'a>, proofs: &HashMap<usize, Proof>) -> Node<'a> {
+    match proofs.get(&node_id(&condition)) {
+        Some(Proof::Bool) => condition,
+        Some(Proof::NullableObject) => match snippet::parse_expression(arena, "$condition !== null") {
+            Some(Node::ExprBinaryNotIdentical(comparison)) => {
+                comparison.left = Some(if boolexpr::is_atomic(&condition) {
+                    condition
+                } else {
+                    bracketed(arena, condition)
+                });
+                Node::ExprBinaryNotIdentical(comparison)
+            }
+            _ => boolexpr::cast(arena, condition),
+        },
+        None => boolexpr::cast(arena, condition),
+    }
+}
+
 /// Replaces each eligible if + return pair of one block with the single return it folds to, reporting
 /// whether any was.
-fn fold<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>) -> bool {
+fn fold<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, proofs: &HashMap<usize, Proof>) -> bool {
     let mut changed = false;
     let mut index = 0;
     while index + 1 < statements.len() {
         let (head, tail) = statements.split_at_mut(index + 1);
-        if fold_pair(arena, &mut head[index], &mut tail[0]) {
+        if fold_pair(arena, &mut head[index], &mut tail[0], proofs) {
             join_like_insertion(arena, statements, index);
             statements.remove(index);
             changed = true;
@@ -83,7 +186,12 @@ fn join_like_insertion<'a>(arena: &'a Arena, statements: &mut [Node<'a>], index:
 
 /// Rewrites the return that follows an if into the folded return, reporting whether it did; the caller then
 /// drops the if.
-fn fold_pair<'a>(arena: &'a Arena, statement: &mut Node<'a>, next: &mut Node<'a>) -> bool {
+fn fold_pair<'a>(
+    arena: &'a Arena,
+    statement: &mut Node<'a>,
+    next: &mut Node<'a>,
+    proofs: &HashMap<usize, Proof>,
+) -> bool {
     let Some(replacement) = plan(statement, next) else {
         return false;
     };
@@ -110,8 +218,21 @@ fn fold_pair<'a>(arena: &'a Arena, statement: &mut Node<'a>, next: &mut Node<'a>
         .and_then(leading_token)
         .and_then(|leading| leading.free_floating);
     let mut value = match replacement {
-        Replacement::Cast => boolexpr::cast(arena, cond),
-        Replacement::Negate => boolexpr::negate(arena, cond),
+        Replacement::Cast => as_bool(arena, cond, proofs),
+        Replacement::Negate => match cond {
+            Node::ExprBooleanNot(not)
+                if not
+                    .expr
+                    .as_ref()
+                    .is_some_and(|expr| proofs.contains_key(&node_id(expr))) =>
+            {
+                let Some(expr) = not.expr.take() else {
+                    return false;
+                };
+                as_bool(arena, expr, proofs)
+            }
+            cond => boolexpr::negate(arena, cond),
+        },
     };
     set_leading_trivia(arena, &mut value, value_trivia);
     next_return.expr = Some(value);
@@ -247,10 +368,10 @@ fn is_negative_comparison(cond: &Node<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::testing::{assert_rule, with_root};
 
     fn check(source: &str, expected: &str) {
-        assert_rule(&SimplifyIfReturnBool, source, expected);
+        assert_rule(&SimplifyIfReturnBool::new(), source, expected);
     }
 
     #[test]
@@ -451,5 +572,55 @@ mod tests {
             "<?php\nfunction run($a)\n{\n    if ($a) {\n        return true;\n        // found\n    }\n    return false;\n}",
             "<?php\nfunction run($a)\n{\n    if ($a) {\n        return true;\n        // found\n    }\n    return false;\n}",
         );
+    }
+
+    /// Folds `if (condition) { return ...; }` in a method, for each returned literal, condition and result.
+    fn check_typed(cases: &[(&str, &str, &str)]) {
+        for (returned, condition, expected) in cases {
+            let other = if *returned == "true" { "false" } else { "true" };
+            let method = |body: &str| {
+                format!(
+                    "<?php\nclass Some\n{{\n    public function run(?\\DateTime $a, ?\\DateTime $b, bool $c, ?\\SimpleXMLElement $d, ?string $e, \\DateTime|string|null $f)\n    {{\n{body}\n    }}\n\n    private function isValid(): bool\n    {{\n        return true;\n    }}\n}}"
+                )
+            };
+            let source = method(&format!(
+                "        if ({condition}) {{\n            return {returned};\n        }}\n\n        return {other};"
+            ));
+            let mut signatures = Collector::new();
+            with_root(&source, |_, root| signatures.collect(root));
+            assert_rule(
+                &SimplifyIfReturnBool::with_collector(Arc::new(signatures)),
+                &source,
+                &method(&format!("        return {expected};")),
+            );
+        }
+    }
+
+    #[test]
+    fn compares_a_nullable_object_with_null() {
+        check_typed(&[
+            ("true", "$a", "$a !== null"),
+            ("true", "$c ? $a : $b", "($c ? $a : $b) !== null"),
+            ("false", "!$a", "$a !== null"),
+            ("false", "$a", "!$a"),
+        ]);
+    }
+
+    #[test]
+    fn returns_a_condition_typed_bool() {
+        check_typed(&[
+            ("true", "$c", "$c"),
+            ("false", "!$c", "$c"),
+            ("true", "$this->isValid()", "$this->isValid()"),
+        ]);
+    }
+
+    #[test]
+    fn casts_a_value_falsy_besides_null() {
+        check_typed(&[
+            ("true", "$d", "(bool) $d"),
+            ("true", "$e", "(bool) $e"),
+            ("true", "$f", "(bool) $f"),
+        ]);
     }
 }
