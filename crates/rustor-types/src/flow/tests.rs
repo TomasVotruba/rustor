@@ -459,6 +459,18 @@ fn narrows_a_list_check() {
 }
 
 #[test]
+fn narrows_an_untyped_array_of_a_key_check_either_way() {
+    assert_eq!(
+        returned(
+            "function run($values) { if (array_key_exists('a', $values)) { $x = 1; } return $values; }
+            function negated($values) { if (!key_exists('a', $values) || rand()) { $x = 1; } return $values; }
+            function after($values) { if (rand() && array_key_exists('a', $values)) { $x = 1; } return $values; }"
+        ),
+        ["array", "array", "-"]
+    );
+}
+
+#[test]
 fn keeps_an_array_a_native_function_sorts_or_steps_through() {
     assert_eq!(
         returned(

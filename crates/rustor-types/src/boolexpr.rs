@@ -17,6 +17,8 @@ use super::tokens::{self, Trivia};
 /// Native functions, lowercased, that return bool on every supported PHP
 /// version.
 const BOOL_FUNCTIONS: &[&str] = &[
+    "array_all",
+    "array_any",
     "array_key_exists",
     "class_exists",
     "ctype_alnum",
