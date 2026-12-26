@@ -9,7 +9,6 @@ use std::sync::Arc;
 use php_parser::ast::Node;
 use php_parser::version::Version;
 
-use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::delegatingcall;
@@ -18,7 +17,6 @@ use rustor_base::rule::internal::delegatingcall;
 #[derive(Default)]
 pub struct ArrowFunctionToFirstClassCallable {
     php_version: Option<Version>,
-    class_registry: Option<Arc<Registry>>,
     collector: Option<Arc<Collector>>,
 }
 
@@ -34,18 +32,10 @@ impl ArrowFunctionToFirstClassCallable {
         }
     }
 
-    /// Also forwards to a method no collected subclass redeclares, and to a
-    /// static method of a class the collector knows.
-    pub fn with_registry(
-        php_version: Option<Version>,
-        class_registry: Option<Arc<Registry>>,
-        collector: Option<Arc<Collector>>,
-    ) -> Self {
-        ArrowFunctionToFirstClassCallable {
-            php_version,
-            class_registry,
-            collector,
-        }
+    /// Also forwards to a method of an object of a class the collector knows, and to a static method of such
+    /// a class.
+    pub fn with_collector(php_version: Option<Version>, collector: Option<Arc<Collector>>) -> Self {
+        ArrowFunctionToFirstClassCallable { php_version, collector }
     }
 }
 
@@ -61,12 +51,16 @@ impl Rule for ArrowFunctionToFirstClassCallable {
         {
             return false;
         }
+        let types = self
+            .collector
+            .as_deref()
+            .map(|collector| context.types(root, Some(collector)));
         delegatingcall::convert(
             context.arena,
             root,
             body_call,
             take_body_call,
-            self.class_registry.as_deref(),
+            types.as_deref(),
             self.collector.as_deref(),
         );
         true
@@ -92,26 +86,38 @@ mod tests {
     use super::*;
     use rustor_base::testing::{assert_rule, with_root};
 
-    const DECLARATIONS: &str = "<?php\nnamespace Lib;\nclass FooBar\n{\n    public static function foo($args) {}\n    public static function optional($args = null) {}\n    public static function typed(int $count) {}\n    protected static function hidden($args) {}\n}";
+    const DECLARATIONS: &str = "<?php\nnamespace Lib;\nclass FooBar\n{\n    public static function foo($args) {}\n    public static function optional($args = null) {}\n    public static function typed(int $count) {}\n    protected static function hidden($args) {}\n}\ninterface Dispatcher\n{\n    public function listeners($event = null);\n}";
 
     fn check(source: &str, expected: &str) {
         assert_rule(&ArrowFunctionToFirstClassCallable::new(), source, expected);
-    }
-
-    fn check_with_registry(source: &str, expected: &str) {
-        let mut registry = Registry::new();
-        with_root(source, |_, root| registry.collect(root));
-        let rule =
-            ArrowFunctionToFirstClassCallable::with_registry(Some(Version::new(8, 1)), Some(Arc::new(registry)), None);
-        assert_rule(&rule, source, expected);
     }
 
     fn check_with_collector(source: &str, expected: &str) {
         let mut collector = Collector::new();
         with_root(DECLARATIONS, |_, root| collector.collect(root));
         let rule =
-            ArrowFunctionToFirstClassCallable::with_registry(Some(Version::new(8, 1)), None, Some(Arc::new(collector)));
+            ArrowFunctionToFirstClassCallable::with_collector(Some(Version::new(8, 1)), Some(Arc::new(collector)));
         assert_rule(&rule, source, expected);
+    }
+
+    #[test]
+    fn converts_a_method_of_a_typed_object() {
+        check_with_collector(
+            r#"<?php
+use Lib\Dispatcher;
+function run(Dispatcher $dispatcher, $events, $other) {
+    array_map(fn ($event) => $dispatcher->listeners($event), $events);
+    array_map(fn ($event) => $other->listeners($event), $events);
+    array_map(fn ($event) => $dispatcher->unknown($event), $events);
+}"#,
+            r#"<?php
+use Lib\Dispatcher;
+function run(Dispatcher $dispatcher, $events, $other) {
+    array_map($dispatcher->listeners(...), $events);
+    array_map(fn ($event) => $other->listeners($event), $events);
+    array_map(fn ($event) => $dispatcher->unknown($event), $events);
+}"#,
+        );
     }
 
     #[test]
@@ -310,7 +316,7 @@ array_walk($items, fn ($item) => trim($item));"#,
     }
 
     #[test]
-    fn keeps_a_method_a_subclass_may_override() {
+    fn converts_a_method_a_subclass_may_override() {
         check(
             r#"<?php
 class Runner {
@@ -322,7 +328,7 @@ class Runner {
             r#"<?php
 class Runner {
     public function run($items) {
-        return array_map(fn ($item) => $this->format($item), $items);
+        return array_map($this->format(...), $items);
     }
     protected function format($item) {}
 }"#,
@@ -330,7 +336,7 @@ class Runner {
     }
 
     #[test]
-    fn keeps_a_callee_with_an_optional_or_extra_parameter() {
+    fn keeps_a_callee_with_an_optional_parameter_but_not_one_reading_its_arguments() {
         check(
             r#"<?php
 class Runner {
@@ -345,7 +351,7 @@ class Runner {
 class Runner {
     public function run($items) {
         array_map(fn ($item) => $this->format($item), $items);
-        array_map(fn ($item) => $this->pair($item), $items);
+        array_map($this->pair(...), $items);
     }
     private function format($item, $mask = '') {}
     private function pair($item) { return func_get_args(); }
@@ -354,8 +360,9 @@ class Runner {
     }
 
     #[test]
-    fn keeps_a_scalar_typed_or_by_reference_callee() {
-        let source = r#"<?php
+    fn converts_a_scalar_typed_but_keeps_a_by_reference_callee() {
+        check(
+            r#"<?php
 class Runner {
     public function run($items) {
         array_map(fn ($item) => $this->push($item), $items);
@@ -363,8 +370,17 @@ class Runner {
     }
     private function count(int $item) {}
     private function push(&$item) {}
-}"#;
-        check(source, source);
+}"#,
+            r#"<?php
+class Runner {
+    public function run($items) {
+        array_map(fn ($item) => $this->push($item), $items);
+        return $this->count(...);
+    }
+    private function count(int $item) {}
+    private function push(&$item) {}
+}"#,
+        );
     }
 
     #[test]
@@ -388,7 +404,7 @@ final class Runner {
     }
 
     #[test]
-    fn keeps_a_typed_parameter_a_reordered_or_a_missing_argument() {
+    fn converts_a_typed_parameter_but_keeps_a_reordered_or_a_missing_argument() {
         check(
             r#"<?php
 class Runner {
@@ -402,7 +418,7 @@ class Runner {
             r#"<?php
 class Runner {
     public function run() {
-        array_map(fn (string $a, $b) => $this->pair($a, $b), []);
+        array_map($this->pair(...), []);
         array_map(fn ($a, $b) => $this->pair($b, $a), []);
         array_map(fn ($a, $b) => $this->pair($a), []);
     }
@@ -454,8 +470,8 @@ class Runner {
     }
 
     #[test]
-    fn registry_converts_a_public_method_no_collected_subclass_redeclares() {
-        check_with_registry(
+    fn converts_a_public_method() {
+        check(
             r#"<?php
 class Values
 {
@@ -486,8 +502,8 @@ class Values
     }
 
     #[test]
-    fn registry_keeps_a_public_method_a_collected_subclass_redeclares() {
-        check_with_registry(
+    fn converts_a_public_method_a_subclass_redeclares() {
+        check(
             r#"<?php
 class Values
 {
@@ -513,7 +529,7 @@ class Values
 {
     public function test(): callable
     {
-        return fn () => $this->values();
+        return $this->values(...);
     }
 
     public function values(): array

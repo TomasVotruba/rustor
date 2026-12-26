@@ -2,10 +2,11 @@
 //! another call into that call's first-class callable, `fn ($x) =>
 //! $this->run($x)` into `$this->run(...)`.
 //!
-//! The callee must be known: a method of the enclosing class no subclass can
-//! replace, a function of the file, a public static method of a scanned class,
-//! or a native function with no by-reference parameter - taking the arguments
-//! exactly as the closure passes them. As in Rector, a closure handed to a call
+//! The callee must be known: a method of the enclosing class, a function of
+//! the file, a method of an object of one collected class, a public static
+//! method of a scanned class, or a native function with no by-reference
+//! parameter - taking the arguments exactly as the closure passes them, in
+//! as many parameters. As in Rector, a closure handed to a call
 //! stays, unless the callee is a native function with no plain callable
 //! parameter, and one kept as a value never forwards to a native function.
 
@@ -15,13 +16,13 @@ use php_parser::ast::{Arena, Argument, IntoNode, Node, StmtClass, StmtClassMetho
 use php_parser::token::{Token, TokenId};
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
+use super::flow::{Atom, TypeMap};
 use super::localcallee::{self, Signature};
 use super::nativefunction::{self, Function};
 use super::nodeutil::{identifier_name, node_id, text};
 use super::nodewalk::{self, comment_text, leading_token, set_leading_trivia, token_comments};
 use super::tokens;
-use crate::classresolver::Registry;
-use crate::classsignature::Collector;
+use crate::classsignature::{Collector, Method};
 
 /// Finds the call a closure-like node forwards to, when it is of the shape the
 /// rule handles.
@@ -43,7 +44,8 @@ struct Scope<'t, 'a> {
 
 struct Converter<'t, 'a> {
     body_call: BodyCall,
-    class_registry: Option<&'t Registry>,
+    /// The flow types of the file, which tell the class of an object a method is called on.
+    types: Option<&'t TypeMap>,
     collector: Option<&'t Collector>,
     /// Set when the file rebinds any closure, maybe one handed on.
     rebinds: bool,
@@ -58,22 +60,21 @@ struct Converter<'t, 'a> {
 }
 
 /// Replaces every closure-like node body_call accepts with the first-class
-/// callable of the call it forwards to, when that is safe. Without a registry
-/// no subclass beyond the file is known, without a collector no class beyond
-/// it.
+/// callable of the call it forwards to, when that is safe. Without types and
+/// a collector only the methods of the enclosing class are known.
 pub fn convert<'a>(
     arena: &'a Arena,
     root: &mut Node<'a>,
     body_call: BodyCall,
     take_body_call: TakeBodyCall,
-    class_registry: Option<&Registry>,
+    types: Option<&TypeMap>,
     collector: Option<&Collector>,
 ) {
     let replacements = {
         let root: &Node<'a> = root;
         let mut converter = Converter {
             body_call,
-            class_registry,
+            types,
             collector,
             rebinds: rebinds_closure(root),
             functions: file_functions(root),
@@ -174,13 +175,17 @@ impl<'t, 'a> Converter<'t, 'a> {
                 return;
             }
         } else if let Some((arguments, signature)) = self.resolve(call, current) {
-            if !forwards_parameters(params, arguments)
-                || signature.takes_by_reference()
-                || (signature.has_scalar_typed_parameter() && !self.native_called.contains(&node_id(node)))
-            {
+            if !forwards_parameters(params, arguments) || signature.takes_by_reference() {
                 return;
             }
-            if !is_variadic(params) && !same_arity(params, &signature) {
+            if !is_variadic(params) && signature.params.len() != params.len() {
+                return;
+            }
+        } else if let Some(method) = self.object_method(call, params, current) {
+            if method.by_reference_return || method.params.iter().any(|parameter| parameter.by_reference) {
+                return;
+            }
+            if !is_variadic(params) && method.params.len() != params.len() {
                 return;
             }
         } else if !self.forwards_to_scanned_static(call, params, self.native_called.contains(&node_id(node))) {
@@ -211,9 +216,6 @@ impl<'t, 'a> Converter<'t, 'a> {
                     return None;
                 }
                 let method = class_method(class, call.method.as_ref())?;
-                if !self.sealed(class, method) {
-                    return None;
-                }
                 Some((args(&call.args), Signature::of_method(method)))
             }
             Node::ExprStaticCall(call) => {
@@ -230,9 +232,6 @@ impl<'t, 'a> Converter<'t, 'a> {
                 let method = class_method(class, call.call.as_ref())?;
                 // the class written out reaches its own static method, never an override
                 if own_name && !localcallee::is_static(method) {
-                    return None;
-                }
-                if class_name == "static" && !self.sealed(class, method) {
                     return None;
                 }
                 // an instance method reached statically needs the `$this` it forwards
@@ -299,26 +298,35 @@ impl<'t, 'a> Converter<'t, 'a> {
         self.native_called.extend(native_called);
     }
 
-    /// Whether no subclass can replace a method: the file proves it, or the
-    /// registry knows the class and no collected subclass redeclares it.
-    fn sealed(&self, class: &StmtClass<'_>, method: &StmtClassMethod<'_>) -> bool {
-        if localcallee::sealed(class, method) {
-            return true;
-        }
-        let Some(class_registry) = self.class_registry else {
-            return false;
+    /// The declared method a call on a typed object reaches, when it forwards the parameters: as Rector, a
+    /// call neither chained nor on an object a parameter takes part in, on an object of one class the collector
+    /// knows.
+    fn object_method(&self, call: &Node<'_>, params: &[Node<'_>], current: Scope<'t, 'a>) -> Option<&'t Method> {
+        let (Some(types), Some(collector)) = (self.types, self.collector) else {
+            return None;
         };
-        let (Some(class_fqn), Some(method_name)) = (
-            attributes_resolved_name(&class.attributes),
-            identifier_name(method.name.as_ref()),
-        ) else {
-            return false;
+        let Node::ExprMethodCall(call) = call else {
+            return None;
         };
-        if !class_registry.is_unique(class_fqn) {
-            return false;
+        let object = call.var.as_ref()?;
+        let method_name = identifier_name(call.method.as_ref())?;
+        if !forwards_parameters(params, args(&call.args)) || is_call_like(object) || mentions_any(object, params) {
+            return None;
         }
-        let (declared, resolvable) = class_registry.descendant_declares_method(class_fqn, method_name);
-        resolvable && !declared
+        let class_fqn = if localcallee::is_this(Some(object)) {
+            if !current.this_available || self.rebinds {
+                return None;
+            }
+            attributes_resolved_name(&current.class?.attributes)?.to_string()
+        } else {
+            match types.documented(object)?.atoms() {
+                [Atom::Class(name)] => name.to_string(),
+                _ => return None,
+            }
+        };
+        collector
+            .method(&class_fqn, method_name)
+            .or_else(|| collector.object_interface_method(&class_fqn, method_name))
     }
 
     /// Whether the call forwards the parameters to a public static method of a
@@ -406,24 +414,18 @@ fn call_arguments<'t, 'a>(call: &'t Node<'a>) -> &'t [Node<'a>] {
 }
 
 /// The parameters of a closure-like node that declares nothing a first-class
-/// callable would lose: no reference return, return type, attribute,
-/// parameter type, default or by-reference parameter.
+/// callable would lose: no reference return, attribute, default or
+/// by-reference parameter. Rector drops the parameter and return types.
 fn plain_signature<'t, 'a>(node: &'t Node<'a>) -> Option<&'t [Node<'a>]> {
     let params = match node {
         Node::ExprClosure(closure) => {
-            if closure.ampersand_tkn.is_some()
-                || closure.return_type.is_some()
-                || !closure.attr_groups.as_deref().unwrap_or_default().is_empty()
-            {
+            if closure.ampersand_tkn.is_some() || !closure.attr_groups.as_deref().unwrap_or_default().is_empty() {
                 return None;
             }
             args(&closure.params)
         }
         Node::ExprArrowFunction(arrow) => {
-            if arrow.ampersand_tkn.is_some()
-                || arrow.return_type.is_some()
-                || !arrow.attr_groups.as_deref().unwrap_or_default().is_empty()
-            {
+            if arrow.ampersand_tkn.is_some() || !arrow.attr_groups.as_deref().unwrap_or_default().is_empty() {
                 return None;
             }
             args(&arrow.params)
@@ -434,8 +436,7 @@ fn plain_signature<'t, 'a>(node: &'t Node<'a>) -> Option<&'t [Node<'a>]> {
         let Node::Parameter(parameter) = parameter else {
             return None;
         };
-        if parameter.r#type.is_some()
-            || parameter.default_value.is_some()
+        if parameter.default_value.is_some()
             || parameter.ampersand_tkn.is_some()
             || !parameter.attr_groups.as_deref().unwrap_or_default().is_empty()
             || !parameter.modifiers.as_deref().unwrap_or_default().is_empty()
@@ -476,17 +477,33 @@ fn is_variadic(params: &[Node<'_>]) -> bool {
     matches!(params.last(), Some(Node::Parameter(parameter)) if parameter.variadic_tkn.is_some())
 }
 
-/// Whether the callee takes exactly the forwarded arguments: as many required
-/// parameters, none variadic, and no reading of the extra arguments the
-/// closure drops.
-fn same_arity(params: &[Node<'_>], signature: &Signature<'_, '_>) -> bool {
-    if signature.params.len() != params.len() || signature.reads_arguments() {
-        return false;
-    }
-    signature.params.iter().all(|parameter| {
-        matches!(parameter, Node::Parameter(parameter)
-            if parameter.default_value.is_none() && parameter.variadic_tkn.is_none())
-    })
+/// Whether the object is a call, which Rector leaves.
+fn is_call_like(object: &Node<'_>) -> bool {
+    matches!(
+        object,
+        Node::ExprMethodCall(_)
+            | Node::ExprNullsafeMethodCall(_)
+            | Node::ExprStaticCall(_)
+            | Node::ExprFunctionCall(_)
+            | Node::ExprNew(_)
+    )
+}
+
+/// Whether an expression reads one of the parameters.
+fn mentions_any(expr: &Node<'_>, params: &[Node<'_>]) -> bool {
+    let names: HashSet<&str> = params
+        .iter()
+        .filter_map(|parameter| match parameter {
+            Node::Parameter(parameter) => variable_name(parameter.var.as_ref()),
+            _ => None,
+        })
+        .collect();
+    let mut found = false;
+    nodewalk::inspect(expr, &mut |node| {
+        found |= variable_name(Some(node)).is_some_and(|name| names.contains(name));
+        !found
+    });
+    found
 }
 
 fn variable_name<'a>(node: Option<&Node<'a>>) -> Option<&'a str> {
@@ -584,7 +601,7 @@ fn file_functions<'t, 'a>(root: &'t Node<'a>) -> HashMap<String, &'t StmtFunctio
     functions
 }
 
-/// The closures stored in a variable or handed to a rebinding call, where a
+/// The closures stored in a variable, handed to a rebinding call or rebound by one, where a
 /// first-class callable of a method would refuse the new binding.
 fn rebound(root: &Node<'_>) -> HashSet<usize> {
     let mut skipped = HashSet::new();
@@ -600,7 +617,21 @@ fn rebound(root: &Node<'_>) -> HashSet<usize> {
                     skipped.insert(node_id(expr));
                 }
             }
-            Node::ExprMethodCall(call) => mark_rebinding_arguments(call.method.as_ref(), &call.args, &mut skipped),
+            Node::ExprMethodCall(call) => {
+                mark_rebinding_arguments(call.method.as_ref(), &call.args, &mut skipped);
+                // `(fn () => ...)->call($object)` runs the closure itself on another object
+                if identifier_name(call.method.as_ref())
+                    .is_some_and(|name| name.eq_ignore_ascii_case("call") || name.eq_ignore_ascii_case("bindto"))
+                {
+                    let mut receiver = call.var.as_ref();
+                    while let Some(Node::ExprBrackets(brackets)) = receiver {
+                        receiver = brackets.expr.as_ref();
+                    }
+                    if let Some(closure @ (Node::ExprClosure(_) | Node::ExprArrowFunction(_))) = receiver {
+                        skipped.insert(node_id(closure));
+                    }
+                }
+            }
             Node::ExprStaticCall(call) => mark_rebinding_arguments(call.call.as_ref(), &call.args, &mut skipped),
             Node::ExprNullsafeMethodCall(call) => {
                 mark_rebinding_arguments(call.method.as_ref(), &call.args, &mut skipped)

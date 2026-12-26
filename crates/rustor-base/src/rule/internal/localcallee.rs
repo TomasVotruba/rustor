@@ -63,13 +63,6 @@ pub fn each_class<'t, 'a>(root: &'t Node<'a>, visit: &mut dyn FnMut(&'t Node<'a>
     });
 }
 
-/// Parameter types whose argument checks depend on the strict_types mode of
-/// the calling site.
-const SCALAR_TYPES: &[&str] = &["int", "float", "string", "bool", "false", "true"];
-
-/// Functions reading the arguments as passed, extra ones included.
-const ARGUMENT_FUNCTIONS: &[&str] = &["func_get_args", "func_get_arg", "func_num_args"];
-
 /// Whether the method is declared static.
 pub fn is_static(method: &StmtClassMethod<'_>) -> bool {
     super::nodeutil::has_modifier(method, "static")
@@ -80,7 +73,6 @@ pub fn is_static(method: &StmtClassMethod<'_>) -> bool {
 pub struct Signature<'t, 'a> {
     pub returns_by_reference: bool,
     pub params: &'t [Node<'a>],
-    pub body: &'t [Node<'a>],
 }
 
 impl<'t, 'a> Signature<'t, 'a> {
@@ -89,7 +81,6 @@ impl<'t, 'a> Signature<'t, 'a> {
         Signature {
             returns_by_reference: method.ampersand_tkn.is_some(),
             params: method.params.as_deref().unwrap_or_default(),
-            body: method.stmt.as_slice(),
         }
     }
 
@@ -98,7 +89,6 @@ impl<'t, 'a> Signature<'t, 'a> {
         Signature {
             returns_by_reference: function.ampersand_tkn.is_some(),
             params: function.params.as_deref().unwrap_or_default(),
-            body: function.stmts.as_deref().unwrap_or_default(),
         }
     }
 
@@ -111,60 +101,5 @@ impl<'t, 'a> Signature<'t, 'a> {
                 .params
                 .iter()
                 .any(|parameter| !matches!(parameter, Node::Parameter(parameter) if parameter.ampersand_tkn.is_none()))
-    }
-
-    /// Whether a parameter type mentions a scalar, whose argument check follows
-    /// the strict_types mode of the calling site.
-    pub fn has_scalar_typed_parameter(&self) -> bool {
-        self.params.iter().any(|parameter| match parameter {
-            Node::Parameter(parameter) => parameter.r#type.as_ref().is_some_and(mentions_scalar),
-            _ => true,
-        })
-    }
-
-    /// Whether the body calls func_get_args() or a sibling, which would see
-    /// the extra arguments a forwarding closure drops.
-    pub fn reads_arguments(&self) -> bool {
-        let mut found = false;
-        for statement in self.body {
-            inspect(statement, &mut |node| {
-                if let Node::ExprFunctionCall(call) = node
-                    && last_name_part(call.function.as_ref())
-                        .is_some_and(|name| ARGUMENT_FUNCTIONS.contains(&name.to_lowercase().as_str()))
-                {
-                    found = true;
-                }
-                !found
-            });
-        }
-        found
-    }
-}
-
-fn mentions_scalar(type_node: &Node<'_>) -> bool {
-    let mut found = false;
-    inspect(type_node, &mut |node| {
-        let value = match node {
-            Node::Identifier(identifier) => Some(identifier.value),
-            Node::NamePart(part) => Some(part.value),
-            _ => None,
-        };
-        if let Some(value) = value {
-            found = found || SCALAR_TYPES.contains(&text(value).to_lowercase().as_str());
-        }
-        !found
-    });
-    found
-}
-
-fn last_name_part<'a>(function: Option<&Node<'a>>) -> Option<&'a str> {
-    let parts = match function? {
-        Node::Name(name) => name.parts.as_deref(),
-        Node::NameFullyQualified(name) => name.parts.as_deref(),
-        _ => None,
-    }?;
-    match parts.last()? {
-        Node::NamePart(part) => Some(text(part.value)),
-        _ => None,
     }
 }

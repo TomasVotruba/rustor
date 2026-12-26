@@ -9,7 +9,6 @@ use std::sync::Arc;
 use php_parser::ast::Node;
 use php_parser::version::Version;
 
-use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::delegatingcall;
@@ -18,7 +17,6 @@ use rustor_base::rule::internal::delegatingcall;
 #[derive(Default)]
 pub struct ClosureToFirstClassCallable {
     php_version: Option<Version>,
-    class_registry: Option<Arc<Registry>>,
     collector: Option<Arc<Collector>>,
 }
 
@@ -34,18 +32,10 @@ impl ClosureToFirstClassCallable {
         }
     }
 
-    /// Also forwards to a method no collected subclass redeclares, and to a
-    /// static method of a class the collector knows.
-    pub fn with_registry(
-        php_version: Option<Version>,
-        class_registry: Option<Arc<Registry>>,
-        collector: Option<Arc<Collector>>,
-    ) -> Self {
-        ClosureToFirstClassCallable {
-            php_version,
-            class_registry,
-            collector,
-        }
+    /// Also forwards to a method of an object of a class the collector knows, and to a static method of such
+    /// a class.
+    pub fn with_collector(php_version: Option<Version>, collector: Option<Arc<Collector>>) -> Self {
+        ClosureToFirstClassCallable { php_version, collector }
     }
 }
 
@@ -61,12 +51,16 @@ impl Rule for ClosureToFirstClassCallable {
         {
             return false;
         }
+        let types = self
+            .collector
+            .as_deref()
+            .map(|collector| context.types(root, Some(collector)));
         delegatingcall::convert(
             context.arena,
             root,
             body_call,
             take_body_call,
-            self.class_registry.as_deref(),
+            types.as_deref(),
             self.collector.as_deref(),
         );
         true
@@ -104,18 +98,10 @@ mod tests {
         assert_rule(&ClosureToFirstClassCallable::new(), source, expected);
     }
 
-    fn check_with_registry(source: &str, expected: &str) {
-        let mut registry = Registry::new();
-        with_root(source, |_, root| registry.collect(root));
-        let rule = ClosureToFirstClassCallable::with_registry(Some(Version::new(8, 1)), Some(Arc::new(registry)), None);
-        assert_rule(&rule, source, expected);
-    }
-
     fn check_with_scanned_class(source: &str, expected: &str) {
         let mut signatures = Collector::new();
         with_root(SCANNED, |_, root| signatures.collect(root));
-        let rule =
-            ClosureToFirstClassCallable::with_registry(Some(Version::new(8, 1)), None, Some(Arc::new(signatures)));
+        let rule = ClosureToFirstClassCallable::with_collector(Some(Version::new(8, 1)), Some(Arc::new(signatures)));
         assert_rule(&rule, source, expected);
     }
 
@@ -213,7 +199,7 @@ class Runner {
     }
 
     #[test]
-    fn keeps_a_closure_with_a_return_type() {
+    fn converts_a_closure_with_a_return_type() {
         check(
             r#"<?php
 class Runner {
@@ -225,7 +211,7 @@ class Runner {
             r#"<?php
 class Runner {
     public function run($items) {
-        array_map(function ($item): string { return $this->format($item); }, $items);
+        array_map($this->format(...), $items);
     }
     private function format($item) {}
 }"#,
@@ -335,8 +321,8 @@ function ($value) { return Other::run($value); };"#,
     }
 
     #[test]
-    fn registry_converts_a_public_method_no_collected_subclass_redeclares() {
-        check_with_registry(
+    fn converts_a_public_method() {
+        check(
             r#"<?php
 class Values
 {
@@ -367,8 +353,8 @@ class Values
     }
 
     #[test]
-    fn registry_keeps_a_public_method_a_collected_subclass_redeclares() {
-        check_with_registry(
+    fn converts_a_public_method_a_subclass_redeclares() {
+        check(
             r#"<?php
 class Values
 {
@@ -394,7 +380,7 @@ class Values
 {
     public function test(): callable
     {
-        return function () { return $this->values(); };
+        return $this->values(...);
     }
 
     public function values(): array
