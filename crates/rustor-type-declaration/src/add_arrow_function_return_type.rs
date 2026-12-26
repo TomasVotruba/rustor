@@ -42,6 +42,7 @@ use rustor_base::rule::internal::methodreturn::{
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
+use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 /// The built-in types a declared return type may name, lowercased.
@@ -191,7 +192,11 @@ fn proven_members(expr: &Node<'_>, flow: &TypeMap, php: Php) -> Option<Members> 
     let known = flow.get_defined(expr).filter(|known| !known.is_never())?.base();
     let mut members = Members::default();
     for member in known.members() {
-        members.insert(member);
+        // PHPStan's native type of an anonymous class is `object`
+        members.insert(match scope::is_anonymous_class(&member) {
+            true => "object".to_string(),
+            false => member,
+        });
     }
     if members.contains("static") && !php.php80 {
         return None;
@@ -1745,6 +1750,36 @@ class NodeBuilder implements NodeParentInterface
             &AddArrowFunctionReturnType::with_collector(php_version, Some(Arc::new(collector))),
             &source(body),
             &source(expected),
+        );
+    }
+
+    #[test]
+    fn types_constants_enum_cases_and_objects_of_unknown_classes() {
+        let declarations = "<?php\nnamespace App;\nenum Result: int { case Success = 1; }\nenum Suit { case Hearts; }\nclass Ranges { public const PRIVATE = ['10.0.0.0/8']; const ON = true; const OTHER = self::ON; }";
+        let source = |types: [&str; 8]| {
+            format!(
+                "<?php\nnamespace App;\n\nfinal class Report\n{{\n    public function run(string $class, Suit $suit): array\n    {{\n        $extension = new class {{}};\n        return [\n            fn (){} => Result::Success->value,\n            fn (){} => Suit::Hearts,\n            fn (){} => $suit->name,\n            fn (){} => Ranges::PRIVATE,\n            fn (){} => Ranges::ON,\n            fn (){} => Ranges::OTHER,\n            fn (){} => $extension,\n            fn ($v){} => new $class($v),\n        ];\n    }}\n}}",
+                types[0], types[1], types[2], types[3], types[4], types[5], types[6], types[7]
+            )
+        };
+        let before = source([""; 8]);
+        let mut collector = Collector::new();
+        for file in [declarations, before.as_str()] {
+            with_root(file, |_, root| collector.collect(root));
+        }
+        assert_rule(
+            &AddArrowFunctionReturnType::with_collector(Some(Version::new(8, 4)), Some(Arc::new(collector))),
+            &before,
+            &source([
+                ": int",
+                ": \\App\\Suit",
+                ": string",
+                ": array",
+                ": true",
+                "",
+                ": object",
+                ": object",
+            ]),
         );
     }
 
