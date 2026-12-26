@@ -5,6 +5,7 @@
 mod classes;
 mod constants;
 mod names;
+mod static_methods;
 mod supertypes;
 
 /// A native method signature.
@@ -83,6 +84,19 @@ pub fn lookup_method(class_name: &str, method_name: &str) -> Option<&'static Met
         name = declaration.parent.to_string();
     }
     None
+}
+
+/// Whether a built-in class a constructor call needs no argument for declares the public static method, both
+/// matched case-insensitively.
+pub fn has_public_static_method(class_name: &str, method_name: &str) -> bool {
+    let key = normalize(class_name);
+    static_methods::STATIC_METHODS
+        .binary_search_by(|(name, _)| (*name).cmp(key.as_str()))
+        .is_ok_and(|index| {
+            static_methods::STATIC_METHODS[index]
+                .1
+                .contains(&method_name.to_lowercase().as_str())
+        })
 }
 
 /// Whether the name is a class, interface, trait or enum the PhpStorm stubs

@@ -23,6 +23,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope::Kind;
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::localvalue::sole_definition;
+use rustor_base::rule::internal::nativeclass;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, leading_token, replace, set_leading_trivia, token_text};
 use rustor_base::rule::internal::scope::{self, Scope};
@@ -189,6 +190,11 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
             return None;
         }
         let class_name = self.caller_class(caller, scope)?;
+        // a built-in class, as `[\Closure::class, 'fromCallable']`
+        if matches!(caller, Node::ExprClassConstFetch(_)) && !self.collector.is_class(&class_name) {
+            return nativeclass::has_public_static_method(&class_name, &method_name)
+                .then_some(Plan::Static(method_name));
+        }
         let method = match self.anonymous_classes.get(&class_name.to_lowercase()) {
             Some(methods) => methods.get(&method_name.to_lowercase())?,
             None => self.collector.method(&class_name, &method_name)?,
@@ -251,7 +257,7 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
         };
         let class_name = class_name.strip_prefix('\\').unwrap_or(class_name).to_string();
         if !self.collector.is_class(&class_name) {
-            return None;
+            return nativeclass::exists(&class_name).then_some(class_name);
         }
         if let Some(constructor) = self.collector.method(&class_name, "__construct")
             && constructor.params.iter().any(|param| !param.has_default)
@@ -1086,6 +1092,20 @@ mod tests {
             "<?php class B { public static function name() {} public function other() {} } class A { public function run() { $first = [B::class, 'name']; $second = [B::class, 'other']; } }",
             "<?php class B { public static function name() {} public function other() {} } class A { public function run() { $first = B::name(...); $second = [B::class, 'other']; } }",
         );
+    }
+
+    #[test]
+    fn converts_a_public_static_method_of_a_built_in_class() {
+        check(
+            "<?php $s->factory([\\Closure::class, 'fromCallable']);",
+            "<?php $s->factory(\\Closure::fromCallable(...));",
+        );
+    }
+
+    #[test]
+    fn leaves_a_built_in_method_that_is_not_static_untouched() {
+        let source = "<?php $s->factory([\\Closure::class, 'call']); $t->factory([\\ArrayObject::class, 'count']);";
+        check(source, source);
     }
 
     #[test]
