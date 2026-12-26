@@ -1,13 +1,15 @@
-//! Turns `__wakeup()`, deprecated in PHP 8.5, into `__unserialize(array $data): void`, its body
-//! replaced by a loop restoring every serialized property that exists on the object - as Rector
-//! does, the original `__wakeup()` body is dropped.
+//! Turns `__wakeup()`, deprecated in PHP 8.5, into `__unserialize(array $data): void`, a loop
+//! restoring every serialized property that exists on the object put ahead of its body. A method that
+//! calls another `__wakeup()` or returns a value is left alone.
 
 use php_parser::ast::{Arena, Node};
+use php_parser::token::{Token, TokenId};
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::text;
-use rustor_base::rule::internal::nodewalk::{self, indentation};
+use rustor_base::rule::internal::methodreturn::collect_returns;
+use rustor_base::rule::internal::nodeutil::{identifier_name, text};
+use rustor_base::rule::internal::nodewalk::{self, indentation, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::{snippet, tokens};
 
 /// Turns `__wakeup()` into `__unserialize()`.
@@ -73,8 +75,22 @@ fn is_method(statement: &Node<'_>, name: &str) -> bool {
     matches!(&method.name, Some(Node::Identifier(identifier)) if text(identifier.value).eq_ignore_ascii_case(name))
 }
 
-/// Renames a parameterless `__wakeup()` with a body, types it and replaces its
-/// body with the property-restoring loop. Returns whether it changed the method.
+/// Whether the body calls `parent::__wakeup()`, to be changed together with the parent, or returns a value, not
+/// allowed in a void method.
+fn must_stay(body: &Node<'_>) -> bool {
+    let mut calls_wakeup = false;
+    nodewalk::inspect(body, &mut |node| {
+        if let Node::ExprStaticCall(call) = node {
+            calls_wakeup |=
+                identifier_name(call.call.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("__wakeup"));
+        }
+        !calls_wakeup
+    });
+    calls_wakeup || collect_returns(body).iter().any(|returned| returned.expr.is_some())
+}
+
+/// Renames a parameterless `__wakeup()` with a body, types it and puts the
+/// property-restoring loop first. Returns whether it changed the method.
 fn convert<'a>(arena: &'a Arena, statement: &mut Node<'a>) -> bool {
     let method_indent = indentation(statement);
     let Node::StmtClassMethod(wakeup) = statement else {
@@ -83,18 +99,22 @@ fn convert<'a>(arena: &'a Arena, statement: &mut Node<'a>) -> bool {
     if !matches!(wakeup.stmt, Some(Node::StmtStmtList(_))) || wakeup.params.as_ref().is_some_and(|p| !p.is_empty()) {
         return false;
     }
+    if wakeup.stmt.as_ref().is_some_and(must_stay) {
+        return false;
+    }
     let Some(Node::ExprClosure(closure)) = snippet::parse_expression(arena, "function (array $data): void {}") else {
         return false;
     };
     let body_indent = format!("{method_indent}    ");
     let loop_source = "
 |foreach ($data as $property => $value) {
+|    $property = array_last(explode(\"\\x00\", $property));
 |    if (property_exists($this, $property)) {
 |        $this->{$property} = $value;
 |    }
 |}"
     .replace('|', &body_indent);
-    let Some(statements) = snippet::parse_statements(arena, &loop_source) else {
+    let Some(mut statements) = snippet::parse_statements(arena, &loop_source) else {
         return false;
     };
 
@@ -111,12 +131,35 @@ fn convert<'a>(arena: &'a Arena, statement: &mut Node<'a>) -> bool {
     let Some(Node::StmtStmtList(body)) = wakeup.stmt.as_mut() else {
         return true;
     };
+    for (index, mut statement) in body.stmts.take().into_iter().flatten().enumerate() {
+        if index == 0 && is_on_same_line(leading_token(&statement)) {
+            set_leading_trivia(
+                arena,
+                &mut statement,
+                tokens::whitespace(arena, &format!("\n{body_indent}")),
+            );
+        }
+        statements.push(statement);
+    }
     body.stmts = Some(statements);
-    if let Some(close) = body.close_curly_bracket_tkn {
+    if let Some(close) = body.close_curly_bracket_tkn
+        && is_on_same_line(Some(close))
+    {
         let trivia = tokens::whitespace(arena, &format!("\n{method_indent}"));
         body.close_curly_bracket_tkn = Some(tokens::with_trivia(arena, close, trivia));
     }
     true
+}
+
+/// Whether nothing but spaces parts the token from the one before.
+fn is_on_same_line(token: Option<&Token<'_>>) -> bool {
+    token.is_some_and(|token| {
+        token
+            .free_floating
+            .unwrap_or_default()
+            .iter()
+            .all(|trivia| trivia.id == TokenId::T_WHITESPACE && !text(trivia.value).contains('\n'))
+    })
 }
 
 #[cfg(test)]
@@ -142,13 +185,83 @@ class User {
 
     public function __unserialize(array $data): void {
         foreach ($data as $property => $value) {
+            $property = array_last(explode(\"\\x00\", $property));
             if (property_exists($this, $property)) {
                 $this->{$property} = $value;
             }
         }
+        $this->id = 1;
     }
 }",
         );
+    }
+
+    #[test]
+    fn keeps_the_comments_and_the_nested_returns_of_the_body() {
+        assert_rule(
+            &WakeupToUnserialize::with_version(Version::new(8, 5)),
+            "<?php
+class User {
+    public function __wakeup() {
+        // connect again
+        $this->ids = array_map(function ($id) { return $id; }, $this->ids);
+        if ($this->ids === []) {
+            return;
+        }
+        $this->connect();
+        // done
+    }
+}",
+            "<?php
+class User {
+    public function __unserialize(array $data): void {
+        foreach ($data as $property => $value) {
+            $property = array_last(explode(\"\\x00\", $property));
+            if (property_exists($this, $property)) {
+                $this->{$property} = $value;
+            }
+        }
+        // connect again
+        $this->ids = array_map(function ($id) { return $id; }, $this->ids);
+        if ($this->ids === []) {
+            return;
+        }
+        $this->connect();
+        // done
+    }
+}",
+        );
+    }
+
+    #[test]
+    fn breaks_a_body_on_one_line() {
+        for (body, kept) in [("{}", ""), ("{ $this->connect(); }", "\n        $this->connect();")] {
+            assert_rule(
+                &WakeupToUnserialize::with_version(Version::new(8, 5)),
+                &format!("<?php\nclass User {{\n    public function __wakeup() {body}\n}}"),
+                &format!(
+                    "<?php
+class User {{
+    public function __unserialize(array $data): void {{
+        foreach ($data as $property => $value) {{
+            $property = array_last(explode(\"\\x00\", $property));
+            if (property_exists($this, $property)) {{
+                $this->{{$property}} = $value;
+            }}
+        }}{kept}
+    }}
+}}"
+                ),
+            );
+        }
+    }
+
+    #[test]
+    fn skips_a_parent_call_and_a_returned_value() {
+        for body in ["parent::__wakeup();", "return $this->id = 1;"] {
+            let source = format!("<?php\nclass User {{\n    public function __wakeup() {{\n        {body}\n    }}\n}}");
+            assert_rule(&WakeupToUnserialize::with_version(Version::new(8, 5)), &source, &source);
+        }
     }
 
     #[test]
