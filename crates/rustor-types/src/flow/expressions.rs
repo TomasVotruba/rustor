@@ -98,7 +98,11 @@ impl<'a> Flow<'a, '_> {
             Node::ExprVariable(variable) => match identifier_name(variable.name.as_ref())? {
                 "$this" => self.class.has_this.then(|| Atom::Static.into()),
                 // an array of known items tells its item reads only: PHPStan may know more of the array itself
-                name => self.read(name).filter(|known| !known.has_items()),
+                name => {
+                    let documented = self.env.as_ref().and_then(|env| env.documented.get(name)).cloned();
+                    self.document(expr, documented);
+                    self.read(name).filter(|known| !known.has_items())
+                }
             },
             Node::ScalarLnumber(_) => Some(Atom::Int.into()),
             Node::ScalarDnumber(_) => Some(Atom::Float.into()),
@@ -773,7 +777,13 @@ impl<'a> Flow<'a, '_> {
         }
         let parameters = closure.params.as_deref().unwrap_or_default();
         let uses = closure.uses.as_deref().unwrap_or_default();
-        self.callable(parameters, uses, closure.stmts.as_deref().unwrap_or_default(), env);
+        self.callable(
+            parameters,
+            uses,
+            closure.stmts.as_deref().unwrap_or_default(),
+            env,
+            Vec::new(),
+        );
     }
 }
 

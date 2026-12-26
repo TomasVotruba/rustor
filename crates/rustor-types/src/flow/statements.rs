@@ -45,6 +45,7 @@ impl<'a> Flow<'a, '_> {
                     &[],
                     body,
                     Env::default(),
+                    Vec::new(),
                 );
                 self.class = outer_class;
             }
@@ -450,7 +451,8 @@ impl<'a> Flow<'a, '_> {
                     Some(Node::StmtStmtList(body)) => body.stmts.as_deref().unwrap_or_default(),
                     _ => &[],
                 };
-                self.callable(parameters, &[], body, Env::default());
+                let documented = self.documented_parameters(method.name.as_ref(), parameters);
+                self.callable(parameters, &[], body, Env::default(), documented);
                 for parameter in parameters {
                     if let Node::Parameter(parameter) = parameter {
                         self.class.has_this = true;
@@ -501,13 +503,65 @@ impl<'a> Flow<'a, '_> {
 
     /// Walks the body of a function, method or closure with its parameters typed as declared. Any other local but
     /// the used ones starts undefined, so a path that never writes it adds nothing where paths meet.
-    pub(super) fn callable(&mut self, parameters: &[Node<'a>], uses: &[Node<'a>], body: &[Node<'a>], mut env: Env<'a>) {
+    pub(super) fn callable(
+        &mut self,
+        parameters: &[Node<'a>],
+        uses: &[Node<'a>],
+        body: &[Node<'a>],
+        mut env: Env<'a>,
+        documented: Vec<(&'a str, Type)>,
+    ) {
         self.declare_parameters(parameters, &mut env);
+        env.documented.extend(documented);
         let facts = Facts::collect(parameters.iter().chain(body));
         let bound = Facts::collect(parameters.iter().chain(uses));
         env.variables
             .extend(facts.undefined(&bound).map(|name| (name, Type::never())));
         self.function(facts, env, |flow| flow.statements(body));
+    }
+
+    /// The types PHPStan reads the parameters of a method of the class as by its `@param`, where they fit the
+    /// declared ones.
+    fn documented_parameters(&self, method: Option<&Node<'a>>, parameters: &[Node<'a>]) -> Vec<(&'a str, Type)> {
+        let declared = self
+            .signatures
+            .zip(identifier_name(method))
+            .filter(|_| !self.class.name.is_empty())
+            .and_then(|(signatures, method)| signatures.declared_method(&self.class.name, method));
+        let Some(declared) = declared else {
+            return Vec::new();
+        };
+        let mut documented = Vec::new();
+        for parameter in parameters {
+            let Node::Parameter(parameter) = parameter else {
+                continue;
+            };
+            let Some(Node::ExprVariable(variable)) = &parameter.var else {
+                continue;
+            };
+            let Some(name) = identifier_name(variable.name.as_ref()) else {
+                continue;
+            };
+            let Some(doc) = declared
+                .params
+                .iter()
+                .find(|known| known.name == name.trim_start_matches('$'))
+                .and_then(|known| Type::parse(&known.flow_doc_type))
+            else {
+                continue;
+            };
+            if parameter.variadic_tkn.is_some() || parameter.ampersand_tkn.is_some() {
+                continue;
+            }
+            let fits = match declared_type(parameter.r#type.as_ref(), &self.class) {
+                Some(native) => doc.is_subtype_of(&native),
+                None => parameter.r#type.is_none(),
+            };
+            if fits {
+                documented.push((name, doc));
+            }
+        }
+        documented
     }
 
     pub(super) fn declare_parameters(&mut self, parameters: &[Node<'a>], env: &mut Env<'a>) {

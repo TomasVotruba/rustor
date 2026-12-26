@@ -717,10 +717,13 @@ impl ClosureTyper {
     /// of such a variable, or a native call returning a list of strings.
     fn resolve_items<'t, 'a>(&self, array_expr: &'t Node<'a>, current: &Scope<'t, 'a, '_>) -> Items {
         let items = self.read_items(array_expr, current);
-        if items.1 != Resolution::Unknown {
+        if items.1 == Resolution::Typed {
             return items;
         }
-        self.flow_items(array_expr)
+        match self.flow_items(array_expr) {
+            flow @ (_, Resolution::Typed) => flow,
+            _ => items,
+        }
     }
 
     /// The items of an array whose type the flow pass proves, as PHPStan's `getType` reads it: typed when each item
@@ -2130,6 +2133,34 @@ class Command
             .replace("fn ($item)", "fn (\\App\\Item $item)")
             .replace("fn ($method)", "fn (\\ReflectionMethod $method)")
             .replace("fn ($public)", "fn (\\App\\Item $public)");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
+
+    /// PHPStan reads a parameter by its `@param` until it is written, as a reassignment from its own items.
+    #[test]
+    fn types_items_of_a_documented_parameter_written_later() {
+        let source = r#"<?php
+namespace App;
+
+final class Names
+{
+    /**
+     * @param array<string> $names
+     */
+    public function upper(array $names): array
+    {
+        $names = array_map(static fn ($name) => strtoupper($name), $names);
+
+        return $names;
+    }
+}"#;
+        let expected = source.replace("fn ($name)", "fn (string $name)");
         let mut collector = Collector::new();
         rustor_base::testing::with_root(source, |_, root| collector.collect(root));
         assert_rule(
