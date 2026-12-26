@@ -7,7 +7,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use php_parser::ast::{ExprFunctionCall, Node, StmtClass, StmtClassMethod, StmtFunction, StmtInterface, StmtTrait};
+use php_parser::ast::{
+    ExprFunctionCall, Node, StmtClass, StmtClassMethod, StmtEnum, StmtFunction, StmtInterface, StmtTrait,
+};
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use crate::docclass::{ClassHierarchy, Imports};
@@ -224,6 +226,17 @@ pub struct ClassConstant {
     pub is_int: bool,
     /// The native type, else the type of the literal value, e.g. `int` of `0`; empty when it cannot be told.
     pub type_name: String,
+    /// The type PHPStan reads the value as, `true`, `false` and `null` apart; empty when it cannot be told.
+    pub value_type: &'static str,
+}
+
+/// What an enum declares.
+#[derive(Debug, Clone, Default)]
+pub struct Enum {
+    /// The type the cases are backed by, `int` or `string`; empty for a pure enum.
+    pub backing: String,
+    /// The names of the cases.
+    pub cases: HashSet<String>,
 }
 
 /// What a global or namespaced constant holds.
@@ -259,6 +272,8 @@ pub struct Collector {
     constant_scalars: HashMap<String, Option<ConstantScalar>>,
     /// The names of the properties some `unset()` removes from an object, in any collected file
     unset_properties: HashSet<String>,
+    /// enum name, normalized -> its declaration, None for an enum declared twice
+    enums: HashMap<String, Option<Enum>>,
     /// The classes Composer autoloads, read on demand when a class is not collected
     vendor: Option<vendor::Vendor>,
 }
@@ -359,6 +374,16 @@ impl Collector {
         }
         self.namespaced_constants.extend(other.namespaced_constants);
         self.unset_properties.extend(other.unset_properties);
+        for (name, declared) in other.enums {
+            match self.enums.entry(name) {
+                Entry::Occupied(mut existing) => {
+                    existing.insert(None);
+                }
+                Entry::Vacant(slot) => {
+                    slot.insert(declared);
+                }
+            }
+        }
         for (name, scalar) in other.constant_scalars {
             self.record_constant(&name, scalar);
         }
@@ -370,6 +395,7 @@ impl Collector {
             match node {
                 Node::StmtClass(class) => self.collect_class(class, &imports, path),
                 Node::StmtInterface(interface) => self.collect_interface(interface, &imports),
+                Node::StmtEnum(declaration) => self.collect_enum(declaration),
                 Node::StmtFunction(function) => self.collect_function(function),
                 Node::StmtConstList(list) => {
                     for constant in list.consts.iter().flatten() {
@@ -993,6 +1019,38 @@ impl Collector {
             interface_names.extend(declaration.interfaces.iter().cloned());
         }
         (methods, complete)
+    }
+
+    fn collect_enum(&mut self, node: &StmtEnum<'_>) {
+        let Some(name) = attributes_resolved_name(&node.attributes) else {
+            return;
+        };
+        let backing = node.r#type.as_ref().map_or_else(String::new, |backing| {
+            identifier_name(Some(backing))
+                .map_or_else(|| name_text(backing), str::to_string)
+                .to_ascii_lowercase()
+        });
+        let mut cases = HashSet::new();
+        for statement in node.stmts.iter().flatten() {
+            if let Node::StmtEnumCase(case) = statement
+                && let Some(case_name) = identifier_name(case.name.as_ref())
+            {
+                cases.insert(case_name.to_string());
+            }
+        }
+        match self.enums.entry(normalize(name)) {
+            Entry::Occupied(mut existing) => {
+                existing.insert(None);
+            }
+            Entry::Vacant(slot) => {
+                slot.insert(Some(Enum { backing, cases }));
+            }
+        }
+    }
+
+    /// The enum declared once by the name.
+    pub fn enum_declaration(&self, enum_fqn: &str) -> Option<&Enum> {
+        self.enums.get(&normalize(enum_fqn))?.as_ref()
     }
 
     fn collect_class(&mut self, node: &StmtClass<'_>, imports: &Imports, path: Option<&Path>) {
@@ -2728,6 +2786,17 @@ fn record_class_constants(declared: &mut Class, list: &php_parser::ast::StmtClas
             type_name: declared_type
                 .clone()
                 .unwrap_or_else(|| value_type(constant.expr.as_ref()).to_string()),
+            value_type: match constant.expr.as_ref() {
+                Some(Node::ExprConstFetch(fetch)) => {
+                    match single_name_part(fetch.r#const.as_ref()).map(|part| text(part.value).to_ascii_lowercase()) {
+                        Some(name) if name == "true" => "true",
+                        Some(name) if name == "false" => "false",
+                        Some(name) if name == "null" => "null",
+                        _ => "",
+                    }
+                }
+                value => value_type(value),
+            },
             ..ClassConstant::default()
         };
         if let Some(Node::ExprArray(array)) = &constant.expr {

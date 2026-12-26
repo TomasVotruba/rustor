@@ -376,7 +376,16 @@ impl<'a> Flow<'a, '_> {
         if let Some(own) = own {
             return Some(own.clone());
         }
-        let declared = self.signatures?.read_property_type(&receiver.class_name, property)?;
+        let signatures = self.signatures?;
+        // a case of a backed enum holds its `name` and `value`, a pure one its `name`
+        if let Some(declared) = signatures.enum_declaration(&receiver.class_name) {
+            return match property {
+                "name" => Some(Atom::String.into()),
+                "value" => Type::parse(&declared.backing),
+                _ => None,
+            };
+        }
+        let declared = signatures.read_property_type(&receiver.class_name, property)?;
         Type::parse(&declared.source)
     }
 
