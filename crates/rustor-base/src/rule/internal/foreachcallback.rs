@@ -17,7 +17,7 @@ use php_parser::token::{Token, TokenId};
 use super::flow::{Atom, TypeMap};
 use super::nodeutil::{identifier_name, node_id, text};
 use super::nodewalk::{self, comment_text, indentation, leading_token, set_leading_trivia, token_comments};
-use super::{arrayvariable, funccall, methodreturn, tokens, variablescope};
+use super::{arrayvariable, funccall, methodreturn, nativefunction, tokens, variablescope};
 
 /// What the loop assigns to the result variable before breaking.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -347,25 +347,16 @@ fn can_fold(parts: &Loop<'_, '_>, function: &Node<'_>, types: &TypeMap) -> bool 
     if variablescope::has_hidden_access(function) {
         return false;
     }
-    match variable_name(parts.foreach.expr.as_ref()) {
-        Some(iterated_name) => {
-            if parts.is_loop_variable(iterated_name) || !holds_array(iterated_name, function) {
-                return false;
-            }
-        }
-        // a property the flow pass types array
-        None => {
-            let is_array = matches!(parts.foreach.expr, Some(Node::ExprPropertyFetch(_)))
-                && parts
-                    .foreach
-                    .expr
-                    .as_ref()
-                    .and_then(|iterated| types.get(iterated))
-                    .is_some_and(|known| !known.is_never() && known.atoms().iter().all(Atom::is_array));
-            if !is_array {
-                return false;
-            }
-        }
+    let Some(iterated) = parts.foreach.expr.as_ref() else {
+        return false;
+    };
+    let is_array = match variable_name(Some(iterated)) {
+        Some(iterated_name) if parts.is_loop_variable(iterated_name) => false,
+        Some(iterated_name) => holds_array(iterated_name, function) || is_typed_array(iterated, types),
+        None => is_typed_array(iterated, types),
+    };
+    if !is_array {
+        return false;
     }
     for name in [Some(parts.value_name), parts.key_name].into_iter().flatten() {
         if count_own_variable(function, name) != variablescope::count_variable(parts.foreach_node, name) {
@@ -377,6 +368,13 @@ fn can_fold(parts: &Loop<'_, '_>, function: &Node<'_>, types: &TypeMap) -> bool 
         .cond
         .as_ref()
         .is_some_and(|condition| condition_isolated(condition, parts, function))
+}
+
+/// Whether the flow pass types the expression an array on every path, as Rector's native type check reads it.
+fn is_typed_array(expr: &Node<'_>, types: &TypeMap) -> bool {
+    types
+        .get(expr)
+        .is_some_and(|known| !known.is_never() && known.atoms().iter().all(Atom::is_array))
 }
 
 /// The mentions of a variable in the function, those of a nested closure or arrow function taking it as a
@@ -444,31 +442,6 @@ fn is_array_parameter(parameter: &Parameter<'_>) -> bool {
 /// Functions that behave differently once moved into a closure.
 const SCOPE_BOUND_FUNCTIONS: &[&str] = &["func_get_args", "func_get_arg", "func_num_args", "debug_backtrace"];
 
-/// Built-ins that never write their arguments, so an outer variable passed to one stays unwritten.
-const BY_VALUE_FUNCTIONS: &[&str] = &[
-    "array_key_exists",
-    "count",
-    "ctype_digit",
-    "in_array",
-    "is_array",
-    "is_bool",
-    "is_float",
-    "is_int",
-    "is_null",
-    "is_numeric",
-    "is_object",
-    "is_string",
-    "key_exists",
-    "mb_strlen",
-    "str_contains",
-    "str_ends_with",
-    "str_starts_with",
-    "strlen",
-    "strtolower",
-    "strtoupper",
-    "trim",
-];
-
 /// Whether the condition behaves the same inside an arrow function: it writes nothing, and every
 /// outer variable it reads is a plain local the by-value capture sees unchanged.
 fn condition_isolated(condition: &Node<'_>, parts: &Loop<'_, '_>, function: &Node<'_>) -> bool {
@@ -518,24 +491,17 @@ fn condition_isolated(condition: &Node<'_>, parts: &Loop<'_, '_>, function: &Nod
                     }
                 }
             },
-            Node::ExprFunctionCall(call) => match funccall::single_name_part(call.function.as_ref()) {
-                None => isolated = false,
-                Some(part) => {
+            // a dynamic call may reach anything, as a method call may
+            Node::ExprFunctionCall(call) => {
+                if let Some(part) = funccall::single_name_part(call.function.as_ref()) {
                     let name = text(part.value).to_lowercase();
-                    let scope_bound = SCOPE_BOUND_FUNCTIONS.contains(&name.as_str());
-                    let writes = !BY_VALUE_FUNCTIONS.contains(&name.as_str())
-                        && writes_outer_argument(call.args.as_deref(), &is_loop_variable);
-                    if scope_bound || writes {
+                    if SCOPE_BOUND_FUNCTIONS.contains(&name.as_str())
+                        || writes_outer_argument(&name, call.args.as_deref(), &is_loop_variable)
+                    {
                         isolated = false;
                     }
                 }
-            },
-            Node::ExprMethodCall(call) => isolated = !writes_outer_argument(call.args.as_deref(), &is_loop_variable),
-            Node::ExprNullsafeMethodCall(call) => {
-                isolated = !writes_outer_argument(call.args.as_deref(), &is_loop_variable)
             }
-            Node::ExprStaticCall(call) => isolated = !writes_outer_argument(call.args.as_deref(), &is_loop_variable),
-            Node::ExprNew(new) => isolated = !writes_outer_argument(new.args.as_deref(), &is_loop_variable),
             _ => {}
         }
         isolated
@@ -546,24 +512,33 @@ fn condition_isolated(condition: &Node<'_>, parts: &Loop<'_, '_>, function: &Nod
     !outer_names.iter().any(|name| bound_by_reference(function, name))
 }
 
-/// Whether a call may write an outer variable through a by-reference parameter: an argument that is
-/// a local variable, or an offset of one, other than a loop variable. A variadic or by-reference
-/// argument is rejected outright.
-fn writes_outer_argument(arguments: Option<&[Node<'_>]>, is_loop_variable: &dyn Fn(&str) -> bool) -> bool {
-    for argument in arguments.unwrap_or_default() {
+/// Whether a native function takes an outer variable, or an offset of one, other than a loop variable, by reference:
+/// the arrow function would write its own copy. A variadic argument may land on any parameter.
+fn writes_outer_argument(name: &str, arguments: Option<&[Node<'_>]>, is_loop_variable: &dyn Fn(&str) -> bool) -> bool {
+    let Some(parameters) = nativefunction::parameters(name) else {
+        return false;
+    };
+    for (position, argument) in arguments.unwrap_or_default().iter().enumerate() {
         let Node::Argument(argument) = argument else {
             continue;
         };
-        if argument.variadic_tkn.is_some() || argument.ampersand_tkn.is_some() {
-            return true;
+        let parameter = match &argument.name {
+            Some(argument_name) => identifier_name(Some(argument_name))
+                .and_then(|argument_name| parameters.iter().find(|parameter| parameter.name == argument_name)),
+            None => parameters
+                .get(position)
+                .or_else(|| parameters.last().filter(|parameter| parameter.variadic)),
+        };
+        if !parameter.is_some_and(|parameter| parameter.by_reference) && argument.variadic_tkn.is_none() {
+            continue;
         }
         let mut expr = argument.expr.as_ref();
         while let Some(Node::ExprArrayDimFetch(dim_fetch)) = expr {
             expr = dim_fetch.var.as_ref();
         }
-        if let Some(name) = variable_name(expr)
-            && name != "$this"
-            && !is_loop_variable(name)
+        if let Some(variable) = variable_name(expr)
+            && variable != "$this"
+            && !is_loop_variable(variable)
         {
             return true;
         }

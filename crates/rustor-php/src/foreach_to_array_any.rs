@@ -636,6 +636,36 @@ return false;";
     }
 
     #[test]
+    fn folds_a_typed_local_and_a_method_call_taking_an_outer_variable() {
+        check(
+            r"<?php
+final class Matcher
+{
+    public function matches(string $path, \Closure $specification): bool
+    {
+        $parts = explode('/', $path);
+        foreach ($parts as $part) {
+            if ($this->accepts($part, $specification)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}",
+            r"<?php
+final class Matcher
+{
+    public function matches(string $path, \Closure $specification): bool
+    {
+        $parts = explode('/', $path);
+        return array_any($parts, fn($part) => $this->accepts($part, $specification));
+    }
+}",
+        );
+    }
+
+    #[test]
     fn skips_old_version() {
         let source = r"<?php
 function run(array $animals)
