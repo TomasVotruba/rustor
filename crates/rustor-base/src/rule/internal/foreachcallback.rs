@@ -71,11 +71,23 @@ pub fn rewrite<'a>(arena: &'a Arena, root: &mut Node<'a>, types: &TypeMap, shape
         }
         let all = std::mem::replace(statements, ArenaVec::new_in(arena));
         let mut all = all.into_iter();
+        let mut close_up_next = false;
         while let Some(mut statement) = all.next() {
+            if std::mem::take(&mut close_up_next) {
+                close_up(arena, &mut statement);
+            }
             match decisions.get(&node_id(&statement)) {
                 Some(Pattern::Assign) => {
+                    let is_first = statements.len() == 1;
                     if let Some(mut initial) = statements.pop() {
                         if fold_assign(arena, &mut initial, &mut statement, shape) {
+                            // Rector's printer drops the two statements and adds the fold below the one before, or
+                            // the one after right below the fold
+                            if is_first {
+                                close_up_next = true;
+                            } else {
+                                close_up(arena, &mut initial);
+                            }
                             statements.push(initial);
                         } else {
                             statements.push(initial);
@@ -620,6 +632,30 @@ fn bound_by_reference(function: &Node<'_>, name: &str) -> bool {
         !bound
     });
     bound
+}
+
+/// Moves a statement right below the one before it: the blank lines ahead of it, or of its first comment, go.
+fn close_up<'a>(arena: &'a Arena, statement: &mut Node<'a>) {
+    let indent = indentation(statement);
+    let Some(trivia) = leading_token(statement).and_then(|leading| leading.free_floating) else {
+        return;
+    };
+    let split = trivia
+        .iter()
+        .position(|token| token.id != TokenId::T_WHITESPACE)
+        .unwrap_or(trivia.len());
+    let newlines: usize = trivia[..split]
+        .iter()
+        .map(|token| token.bytes().iter().filter(|byte| **byte == b'\n').count())
+        .sum();
+    if newlines < 2 {
+        return;
+    }
+    let mut closed = tokens::whitespace(arena, &format!("\n{indent}"))
+        .unwrap_or_default()
+        .to_vec();
+    closed.extend_from_slice(&trivia[split..]);
+    set_leading_trivia(arena, statement, Some(arena.alloc_slice_copy(&closed)));
 }
 
 /// Puts the folded call in place of the initial value of `$result = INITIAL;`.

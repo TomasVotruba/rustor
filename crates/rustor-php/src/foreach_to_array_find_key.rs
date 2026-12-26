@@ -1,8 +1,11 @@
 //! Replaces a foreach that only looks up the key of the first matching item with the PHP 8.4 `array_find_key()`.
 
+use std::sync::Arc;
+
 use php_parser::ast::Node;
 use php_parser::version::Version;
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::foreachcallback::{self, Found, Shape};
 
@@ -10,6 +13,7 @@ use rustor_base::rule::internal::foreachcallback::{self, Found, Shape};
 #[derive(Default)]
 pub struct ForeachToArrayFindKey {
     php_version: Option<Version>,
+    signatures: Option<Arc<Collector>>,
 }
 
 impl ForeachToArrayFindKey {
@@ -20,7 +24,14 @@ impl ForeachToArrayFindKey {
     pub fn with_version(php_version: Version) -> Self {
         ForeachToArrayFindKey {
             php_version: Some(php_version),
+            signatures: None,
         }
+    }
+
+    /// Also types the calls of functions and methods of other scanned files.
+    pub fn with_signatures(mut self, signatures: Arc<Collector>) -> Self {
+        self.signatures = Some(signatures);
+        self
     }
 }
 
@@ -40,7 +51,10 @@ impl Rule for ForeachToArrayFindKey {
         {
             return false;
         }
-        let types = context.file_types_alone(root);
+        let types = match &self.signatures {
+            Some(signatures) => context.types(root, Some(signatures)),
+            None => context.file_types_alone(root),
+        };
         foreachcallback::rewrite(
             context.arena,
             root,

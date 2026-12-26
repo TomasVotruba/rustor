@@ -1630,22 +1630,38 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         ),
         Box::new(fix_docblock_tags::FixDocblockTags),
         Box::new(flip_negated_ternary_instanceof::FlipNegatedTernaryInstanceof),
-        Box::new(data.php_version.map_or_else(
-            foreach_to_array_all::ForeachToArrayAll::new,
-            foreach_to_array_all::ForeachToArrayAll::with_version,
-        )),
-        Box::new(data.php_version.map_or_else(
-            foreach_to_array_any::ForeachToArrayAny::new,
-            foreach_to_array_any::ForeachToArrayAny::with_version,
-        )),
-        Box::new(data.php_version.map_or_else(
-            foreach_to_array_find::ForeachToArrayFind::new,
-            foreach_to_array_find::ForeachToArrayFind::with_version,
-        )),
-        Box::new(data.php_version.map_or_else(
-            foreach_to_array_find_key::ForeachToArrayFindKey::new,
-            foreach_to_array_find_key::ForeachToArrayFindKey::with_version,
-        )),
+        Box::new(
+            data.php_version
+                .map_or_else(
+                    foreach_to_array_all::ForeachToArrayAll::new,
+                    foreach_to_array_all::ForeachToArrayAll::with_version,
+                )
+                .with_signatures(signatures()),
+        ),
+        Box::new(
+            data.php_version
+                .map_or_else(
+                    foreach_to_array_any::ForeachToArrayAny::new,
+                    foreach_to_array_any::ForeachToArrayAny::with_version,
+                )
+                .with_signatures(signatures()),
+        ),
+        Box::new(
+            data.php_version
+                .map_or_else(
+                    foreach_to_array_find::ForeachToArrayFind::new,
+                    foreach_to_array_find::ForeachToArrayFind::with_version,
+                )
+                .with_signatures(signatures()),
+        ),
+        Box::new(
+            data.php_version
+                .map_or_else(
+                    foreach_to_array_find_key::ForeachToArrayFindKey::new,
+                    foreach_to_array_find_key::ForeachToArrayFindKey::with_version,
+                )
+                .with_signatures(signatures()),
+        ),
         Box::new(foreach_to_in_array::ForeachToInArray::new()),
         Box::new(func_get_args_to_variadic_param::FuncGetArgsToVariadicParam::new(
             data.php_version,
