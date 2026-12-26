@@ -11,7 +11,7 @@ use super::{Atom, ClassScope, Env, Flow, Jump, Place, Type, join};
 use crate::boolexpr;
 use crate::classsignature::type_of;
 use crate::nativefunction;
-use crate::nodeutil::{has_modifier_in, identifier_name, name_text, text};
+use crate::nodeutil::{has_modifier_in, identifier_name, name_text, node_id, text};
 
 /// Rounds after which a loop variable still changing its type is given up.
 const MAX_LOOP_ROUNDS: usize = 6;
@@ -565,8 +565,8 @@ impl<'a> Flow<'a, '_> {
     }
 
     pub(super) fn declare_parameters(&mut self, parameters: &[Node<'a>], env: &mut Env<'a>) {
-        for parameter in parameters {
-            let Node::Parameter(parameter) = parameter else {
+        for node in parameters {
+            let Node::Parameter(parameter) = node else {
                 continue;
             };
             let Some(Node::ExprVariable(variable)) = &parameter.var else {
@@ -576,6 +576,14 @@ impl<'a> Flow<'a, '_> {
                 continue;
             };
             let mut declared = declared_type(parameter.r#type.as_ref(), &self.class);
+            let is_matches = self.matches_parameter.take_if(|id| *id == node_id(node)).is_some();
+            if is_matches
+                && parameter.ampersand_tkn.is_none()
+                && parameter.default_value.is_none()
+                && declared.as_ref().is_none_or(|declared| *declared == Atom::ARRAY.into())
+            {
+                declared = Type::parse("array<string>");
+            }
             if parameter.default_value.as_ref().is_some_and(is_null) {
                 declared = declared.map(|declared| declared.union(&Atom::Null.into()));
             }

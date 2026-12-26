@@ -64,6 +64,7 @@ impl TypeMap {
             env: Some(Env::default()),
             jumps: Vec::new(),
             tries: Vec::new(),
+            matches_parameter: None,
         };
         flow.statement(root);
         flow.attributes(root);
@@ -220,6 +221,8 @@ struct Flow<'a, 's> {
     jumps: Vec<Jump<'a>>,
     /// Per open `try`, what the variables may hold when it throws
     tries: Vec<Env<'a>>,
+    /// The parameter, by address, a call passes its matches to, as `preg_replace_callback()` does
+    matches_parameter: Option<usize>,
 }
 
 impl<'a> Flow<'a, '_> {

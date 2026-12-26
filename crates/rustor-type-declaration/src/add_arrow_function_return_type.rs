@@ -2592,6 +2592,14 @@ class NodeBuilder implements NodeParentInterface
                 "$f = fn (object $item) => $item instanceof Item ? $item->name() : null",
                 "$f = fn (object $item): ?string => $item instanceof Item ? $item->name() : null",
             ),
+            (
+                "$f = fn ($part) => var_export($part, true)",
+                "$f = fn ($part): string => var_export($part, true)",
+            ),
+            (
+                "$f = preg_replace_callback('/(a)/', fn ($m) => isset($m[1]) ? '\\\\'.$m[1] : $m[0], 'a')",
+                "$f = preg_replace_callback('/(a)/', fn ($m): string => isset($m[1]) ? '\\\\'.$m[1] : $m[0], 'a')",
+            ),
             // what a call documents may make one of several types too wide
             (
                 "$f = fn ($part) => $kept = preg_replace('/a/', '', $part)",

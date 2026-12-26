@@ -33,6 +33,7 @@ impl<'a> Flow<'a, '_> {
         let name = text(part.value);
         let kept = self.kept_array(name, arguments);
         let pointed = self.pointed_value(name, arguments);
+        self.matches_parameter = matches_parameter(call).map(node_id);
         if let Some(parameters) = nativefunction::parameters(name) {
             self.arguments(arguments, |position, named| {
                 by_reference(
@@ -85,6 +86,7 @@ impl<'a> Flow<'a, '_> {
             return self.called(name, Type::parse("string|false")?);
         }
         let known = nativefunction::return_type(expr)
+            .or_else(|| nativefunction::printing_type(expr))
             .or_else(|| nativefunction::union_return_type(expr))
             .or_else(|| nativefunction::call_return_type(expr));
         let Some(known) = known else {
@@ -581,6 +583,29 @@ impl<'a> Flow<'a, '_> {
             }
         }
     }
+}
+
+/// The first parameter of the closure `preg_replace_callback()` passes the matches to, each a string as long as no
+/// flag is passed.
+fn matches_parameter<'t, 'a>(call: &'t ExprFunctionCall<'a>) -> Option<&'t Node<'a>> {
+    let name = text(single_name_part(call.function.as_ref())?.value);
+    if !name.eq_ignore_ascii_case("preg_replace_callback") {
+        return None;
+    }
+    let arguments = call.args.as_deref()?;
+    let [_, Node::Argument(callback), _, ..] = arguments else {
+        return None;
+    };
+    let positional = arguments.iter().all(|argument| {
+        matches!(argument, Node::Argument(argument)
+            if argument.name.is_none() && argument.variadic_tkn.is_none() && argument.placeholder_tkn.is_none())
+    });
+    let parameters = match callback.expr.as_ref()? {
+        Node::ExprClosure(closure) => closure.params.as_deref(),
+        Node::ExprArrowFunction(function) => function.params.as_deref(),
+        _ => None,
+    };
+    parameters?.first().filter(|_| positional && arguments.len() <= 5)
 }
 
 /// The variable `preg_match()` fills with the matches, each a string as long as no flag is passed.

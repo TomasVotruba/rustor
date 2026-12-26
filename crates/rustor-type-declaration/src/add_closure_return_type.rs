@@ -3732,9 +3732,6 @@ $b = preg_replace_callback('/(a)/', function (array $match) {
     $match[0] = 1;
     return $match[0];
 }, $subject);
-$c = preg_replace_callback('/(a)/', function (array $match) {
-    return $match[1];
-}, $subject);
 $d = preg_replace_callback('/(a)/', function (array $match) {
     rewrite($match);
     return $match[0];
@@ -3753,6 +3750,11 @@ $h = preg_replace_callback('/(a)/', function (array $match) {
     return $match['x'] ?? null;
 }, $subject);"#;
         check(source, source);
+        // a group's match is a string too
+        check(
+            "<?php\n$c = preg_replace_callback('/(a)/', function (array $match) {\n    return $match[1];\n}, $subject);",
+            "<?php\n$c = preg_replace_callback('/(a)/', function (array $match): string {\n    return $match[1];\n}, $subject);",
+        );
     }
 
     #[test]

@@ -812,6 +812,43 @@ fn reads_an_item_of_the_matches_of_preg_match_as_a_string() {
 }
 
 #[test]
+fn reads_an_item_of_the_matches_preg_replace_callback_passes_as_a_string() {
+    assert_eq!(
+        returned(
+            "preg_replace_callback('/a/', function ($m) { return $m[0]; }, 'a');
+            preg_replace_callback('/a/', function (array $m) { return $m[1] ?? $m[0]; }, 'a', 1, $count);"
+        ),
+        ["string", "string"]
+    );
+    // flags change what the items hold, and a declared type or a default stays
+    assert_eq!(
+        returned(
+            "preg_replace_callback('/a/', function ($m) { return $m[0]; }, 'a', -1, $count, PREG_OFFSET_CAPTURE);
+            preg_replace_callback('/a/', function (iterable $m) { return $m[0]; }, 'a');
+            preg_replace_callback('/a/', function ($m = []) { return $m[0]; }, 'a');
+            preg_replace_callback('/a/', function ($a, $m) { return $m[0]; }, 'a');
+            array_map(function ($m) { return $m[0]; }, []);"
+        ),
+        ["-", "-", "-", "-", "-"]
+    );
+}
+
+#[test]
+fn reads_what_var_export_and_print_r_give_by_their_return_flag() {
+    assert_eq!(
+        returned(
+            "function a($v) { return var_export($v, true); }
+            function b($v) { return print_r(return: true, value: $v); }
+            function c($v) { return var_export($v); }
+            function d($v) { return print_r($v, 1); }
+            function e($v, bool $flag) { return var_export($v, $flag); }
+            function f($v, $flag) { return highlight_string($v, $flag); }"
+        ),
+        ["string", "string", "null", "true", "string|null", "string|true"]
+    );
+}
+
+#[test]
 fn narrows_a_callable_or_an_iterable_by_a_string_or_array_check() {
     assert_eq!(
         returned(
