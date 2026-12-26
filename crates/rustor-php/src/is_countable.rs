@@ -72,6 +72,14 @@ mod tests {
     }
 
     #[test]
+    fn drops_the_leading_backslash_of_the_call() {
+        check(
+            r"<?php namespace App; if (\is_array($foo) || $foo instanceof \Countable) {}",
+            "<?php namespace App; if (is_countable($foo)) {}",
+        );
+    }
+
+    #[test]
     fn folds_a_global_namespace_check() {
         check(
             "<?php if (is_array($foo) || $foo instanceof Countable) {}",
