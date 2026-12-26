@@ -12,7 +12,7 @@ use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolve_names;
 use php_parser::{Config, parse};
 
-use super::{Class, Collector};
+use super::{Class, Collector, Method};
 
 /// Composer's class map and PSR-4 prefixes.
 #[derive(Debug)]
@@ -68,6 +68,8 @@ pub(super) struct Vendor {
     autoload: Autoload,
     /// Lowercased class name -> its declaration, none when no autoloaded file declares it
     classes: FrozenMap<String, Box<Option<Class>>>,
+    /// Lowercased trait name -> its methods, none when no autoloaded file declares it
+    trait_methods: FrozenMap<String, Box<Option<HashMap<String, Method>>>>,
 }
 
 impl Vendor {
@@ -76,6 +78,7 @@ impl Vendor {
         Some(Vendor {
             autoload: Autoload::read(root)?,
             classes: FrozenMap::new(),
+            trait_methods: FrozenMap::new(),
         })
     }
 
@@ -92,6 +95,19 @@ impl Vendor {
             }
         }
         self.classes.insert(key.to_string(), Box::new(None)).as_ref()
+    }
+
+    /// The methods of the trait by lowercased name, reading the file that autoloads it on the first lookup.
+    pub(super) fn trait_methods(&self, key: &str) -> Option<&HashMap<String, Method>> {
+        if let Some(known) = self.trait_methods.get(key) {
+            return known.as_ref();
+        }
+        let methods = self
+            .autoload
+            .file(key)
+            .and_then(|file| collect(&file))
+            .and_then(|mut collector| collector.trait_methods.remove(key)?);
+        self.trait_methods.insert(key.to_string(), Box::new(methods)).as_ref()
     }
 }
 
@@ -359,6 +375,35 @@ mod tests {
             );
             assert_eq!(collector.declares_or_inherits_method(class, "missing"), None, "{class}");
         }
+    }
+
+    #[test]
+    fn finds_a_parent_method_declared_in_an_autoloaded_trait() {
+        let project = Project::new(
+            "parent-trait",
+            &[
+                ("vendor/composer/autoload_classmap.php", CLASSMAP),
+                ("vendor/composer/autoload_psr4.php", PSR4),
+                (
+                    "vendor/yiisoft/yii2/Bag.php",
+                    "<?php namespace yii; class Bag { use Macroable; }",
+                ),
+                (
+                    "vendor/yiisoft/yii2/Macroable.php",
+                    "<?php namespace yii; trait Macroable { public function __call($method, $parameters) {} }",
+                ),
+            ],
+        );
+        let mut collector = Collector::new();
+        with_root(
+            "<?php class ChildBag extends \\yii\\Bag {} class UsesTrait { use \\yii\\Macroable; }",
+            |_, root| collector.collect(root),
+        );
+        collector.autoload_vendor(&project.0);
+        assert!(collector.has_parent_method("ChildBag", "__call"));
+        assert!(!collector.has_parent_method("ChildBag", "__get"));
+        // a concrete method of its own trait is overridden freely
+        assert!(!collector.has_parent_method("UsesTrait", "__call"));
     }
 
     #[test]
