@@ -7,30 +7,43 @@
 //! matched to the native ones leaves the method alone.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, IntoNode, Node, Nullable, StmtClassMethod, Union, Vec as NodeVec};
+use php_parser::visitor::nsresolver::resolved_name;
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::byrefvariable::ByRefVariables;
 use rustor_base::rule::internal::docblock::{self, method_leading_token, method_leading_token_mut};
 use rustor_base::rule::internal::docclass::{self, Imports};
-use rustor_base::rule::internal::flow::Kind;
+use rustor_base::rule::internal::downgrade::is_native_type_keyword;
+use rustor_base::rule::internal::flow::{Atom, Kind, TypeMap};
 use rustor_base::rule::internal::funccall::is_constant;
 use rustor_base::rule::internal::methodreturn::{expression_type, type_text};
 use rustor_base::rule::internal::narrowreturn::{Body, functions, methods_with_return_docblock};
 use rustor_base::rule::internal::nativeclass;
-use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, node_id};
-use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
+use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier_name, is_boolean_constant, node_id};
+use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::tokens::{self, Trivia};
 use rustor_base::rule::internal::types::Types;
 
 /// Narrows nullable and union return types.
 #[derive(Default)]
-pub struct NarrowNullableReturnType;
+pub struct NarrowNullableReturnType {
+    collector: Option<Arc<Collector>>,
+}
 
 impl NarrowNullableReturnType {
     pub fn new() -> Self {
-        Self
+        Self::default()
+    }
+
+    /// Reads the project's signatures, so a return calling a method another file declares is typed.
+    pub fn with_collector(collector: Arc<Collector>) -> Self {
+        NarrowNullableReturnType {
+            collector: Some(collector),
+        }
     }
 }
 
@@ -62,8 +75,13 @@ impl Rule for NarrowNullableReturnType {
         let mut plans: HashMap<usize, Plan> = HashMap::new();
         {
             let resolver = context.file_object_types(root);
+            let flow = self
+                .collector
+                .as_deref()
+                .map(|collector| context.types(root, Some(collector)));
             let narrower = Narrower {
                 resolver: &resolver,
+                flow: flow.as_deref(),
                 by_ref_variables: ByRefVariables::collect(root),
             };
             let imports = docclass::collect(root);
@@ -115,6 +133,8 @@ impl Rule for NarrowNullableReturnType {
 
 struct Narrower<'r, 't> {
     resolver: &'r Types<'t>,
+    /// The types with the project's signatures, when the rule has them.
+    flow: Option<&'r TypeMap>,
     by_ref_variables: ByRefVariables,
 }
 
@@ -140,7 +160,11 @@ impl Narrower<'_, '_> {
         let falls_through = body.is_some_and(|body| !body.always_terminates());
         match return_type {
             Node::Nullable(nullable) => {
-                if falls_through || !returns.iter().all(|expr| expr.is_some_and(is_never_null)) {
+                if falls_through
+                    || !returns
+                        .iter()
+                        .all(|expr| expr.is_some_and(|expr| is_never_null(expr) || self.is_proven_not_null(expr)))
+                {
                     return None;
                 }
                 let inner = nullable.expr.as_ref().and_then(member_name).unwrap_or_default();
@@ -157,6 +181,21 @@ impl Narrower<'_, '_> {
             Node::Union(union) => self.narrow_union(union, returns, falls_through, allow),
             _ => None,
         }
+    }
+
+    /// Whether the pass proves an expression's native type and it holds no null. An array item is left out: the pass
+    /// reads one of a native function's list as PHPStan's `getType` does, its native type is mixed.
+    fn is_proven_not_null(&self, expr: &Node<'_>) -> bool {
+        let mut reads_item = false;
+        inspect(expr, &mut |node| {
+            reads_item |= matches!(node, Node::ExprArrayDimFetch(_));
+            !reads_item
+        });
+        let known = match self.flow {
+            Some(flow) => flow.get(expr),
+            None => self.resolver.get(expr),
+        };
+        !reads_item && known.is_some_and(|known| !known.is_never() && !known.atoms().contains(&Atom::Null))
     }
 
     /// Drops the union members no return produces. Every return must have a
@@ -410,6 +449,13 @@ fn unwrap<'a>(arena: &'a Arena, nullable: &'a mut Nullable<'a>) -> Node<'a> {
         let trivia: Trivia<'a> = (!trivia.is_empty()).then(|| &*arena.alloc_slice_copy(&trivia));
         set_leading_trivia(arena, &mut inner, trivia);
     }
+    // Rector reprints the class it keeps fully qualified
+    if let Node::Name(_) = inner
+        && type_text(&inner).is_some_and(|written| !is_native_type_keyword(&written) && written != "static")
+        && let Some(class_name) = resolved_name(&inner)
+    {
+        return fully_qualified_name(arena, class_name, leading_trivia(&inner));
+    }
     inner
 }
 
@@ -626,6 +672,23 @@ mod tests {
     }
 
     #[test]
+    fn narrows_to_the_fully_qualified_class_of_a_typed_parameter() {
+        check(
+            "<?php\nnamespace App;\nfinal class Visitor\n{\n    public function leave(Node $node): ?Node\n    {\n        return $node;\n    }\n}",
+            "<?php\nnamespace App;\nfinal class Visitor\n{\n    public function leave(Node $node): \\App\\Node\n    {\n        return $node;\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_null_for_an_item_of_a_native_function_list() {
+        check_unchanged(
+            "final class",
+            "public function part(string $version): ?string",
+            "return explode('.', $version)[1] ?? $version;",
+        );
+    }
+
+    #[test]
     fn narrows_a_private_method_returning_literals() {
         check_method(
             "class",
@@ -640,7 +703,7 @@ mod tests {
         check_method(
             "class",
             "final public function create(): ?Money",
-            "final public function create(): Money",
+            "final public function create(): \\Money",
             "return new Money(1);",
         );
     }
