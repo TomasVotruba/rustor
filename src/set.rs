@@ -1077,6 +1077,7 @@ const TWIG_COMPOSER_BASED: &[&str] = &["twig-simple-function-and-filter"];
 const TYPE_DECLARATION: &[&str] = &[
     "add-closure-void-return-type",
     "add-function-void-return-type",
+    "add-tests-void-return-type-where-no-return",
     "add-public-method-void-return-type",
     "add-data-provider-iterator-return-type",
     "add-arrow-function-return-type",

@@ -95,7 +95,7 @@ add-private-property-type Rector\TypeDeclaration\Rector\Property\TypedPropertyFr
 add-property-visibility Rector\Php52\Rector\Property\VarToPublicPropertyRector
 add-prophecy-trait Rector\PHPUnit\PHPUnit100\Rector\Class_\AddProphecyTraitRector
 add-protected-method-void-return-type Rector\TypeDeclaration\Rector\ClassLike\AddVoidReturnTypeWhereNoReturnRector
-add-public-method-void-return-type Rector\TypeDeclaration\Rector\ClassLike\AddVoidReturnTypeWhereNoReturnRector,Rector\TypeDeclaration\Rector\Class_\AddTestsVoidReturnTypeWhereNoReturnRector
+add-public-method-void-return-type Rector\TypeDeclaration\Rector\ClassLike\AddVoidReturnTypeWhereNoReturnRector
 add-public-protected-method-array-literal-return-type Rector\TypeDeclaration\Rector\ClassMethod\ReturnTypeFromReturnDirectArrayRector
 add-public-protected-method-array-variable-return-type Rector\TypeDeclaration\Rector\ClassMethod\ReturnTypeFromStrictNewArrayRector
 add-public-protected-method-bool-return-type Rector\TypeDeclaration\Rector\ClassMethod\BoolReturnTypeFromBooleanConstReturnsRector
@@ -122,6 +122,7 @@ add-return-type-will-change-attribute Rector\DowngradePhp81\Rector\ClassMethod\A
 add-scalar-array-return-tag-from-assigns Rector\TypeDeclaration\Rector\ClassMethod\AddReturnDocblockForScalarArrayFromAssignsRector
 add-see-test-annotation Rector\PHPUnit\CodeQuality\Rector\Class_\AddSeeTestAnnotationRector
 add-stub-intersection-var-to-stub-property Rector\PHPUnit\CodeQuality\Rector\Class_\AddStubIntersectionVarToStubPropertyRector
+add-tests-void-return-type-where-no-return Rector\TypeDeclaration\Rector\Class_\AddTestsVoidReturnTypeWhereNoReturnRector
 add-type-to-const Rector\Php83\Rector\ClassConst\AddTypeToConstRector
 add-union-return-type Rector\TypeDeclaration\Rector\ClassMethod\ReturnUnionTypeRector
 add-var-array-doc-from-constructor-param Rector\TypeDeclarationDocblocks\Rector\Class_\DocblockVarFromParamDocblockInConstructorRector
