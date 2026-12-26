@@ -1,7 +1,7 @@
 //! Replaces a function name passed as a string callback to a builtin,
 //! `array_map('trim', $items)`, with the first-class callable PHP 8.1 added,
-//! `array_map(trim(...), $items)`. Only builtins that just invoke the callback
-//! qualify. Inside a namespace the name is written fully qualified when the
+//! `array_map(trim(...), $items)`, at each parameter of the builtin typed
+//! `callable`. Inside a namespace the name is written fully qualified when the
 //! namespace declares or imports a function of the same name. A `'Foo::bar'`
 //! string names a static method and becomes `\Foo::bar(...)`.
 
@@ -18,28 +18,40 @@ use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier, te
 use rustor_base::rule::internal::tokens::{self, Trivia};
 use rustor_base::rule::internal::{funccall, nodewalk};
 
-/// Each invoke-only builtin with the position of its `callable $callback`
-/// parameter.
-const CALLBACK_POSITIONS: [(&str, usize); 19] = [
-    ("array_map", 0),
-    ("call_user_func", 0),
-    ("call_user_func_array", 0),
-    ("forward_static_call", 0),
-    ("forward_static_call_array", 0),
-    ("array_filter", 1),
-    ("array_walk", 1),
-    ("array_walk_recursive", 1),
-    ("array_reduce", 1),
-    ("array_find", 1),
-    ("array_find_key", 1),
-    ("array_any", 1),
-    ("array_all", 1),
-    ("usort", 1),
-    ("uasort", 1),
-    ("uksort", 1),
-    ("preg_replace_callback", 1),
-    ("mb_ereg_replace_callback", 1),
-    ("iterator_apply", 1),
+/// Each builtin with the positions of its parameters typed `callable`, as
+/// PHP 8.4 reflection gives them.
+const CALLBACK_POSITIONS: [(&str, &[usize]); 31] = [
+    ("array_all", &[1]),
+    ("array_any", &[1]),
+    ("array_filter", &[1]),
+    ("array_find", &[1]),
+    ("array_find_key", &[1]),
+    ("array_map", &[0]),
+    ("array_reduce", &[1]),
+    ("array_walk", &[1]),
+    ("array_walk_recursive", &[1]),
+    ("call_user_func", &[0]),
+    ("call_user_func_array", &[0]),
+    ("forward_static_call", &[0]),
+    ("forward_static_call_array", &[0]),
+    ("header_register_callback", &[0]),
+    ("iterator_apply", &[1]),
+    ("libxml_set_external_entity_loader", &[0]),
+    ("mb_ereg_replace_callback", &[1]),
+    ("preg_replace_callback", &[1]),
+    ("readline_callback_handler_install", &[1]),
+    ("readline_completion_function", &[0]),
+    ("register_shutdown_function", &[0]),
+    ("register_tick_function", &[0]),
+    ("session_set_save_handler", &[2, 3, 4, 5, 6, 7, 8]),
+    ("set_error_handler", &[0]),
+    ("set_exception_handler", &[0]),
+    ("spl_autoload_register", &[0]),
+    ("spl_autoload_unregister", &[0]),
+    ("uasort", &[1]),
+    ("uksort", &[1]),
+    ("unregister_tick_function", &[0]),
+    ("usort", &[1]),
 ];
 
 /// Functions acting on the scope of their caller, which neither form of
@@ -196,12 +208,20 @@ fn convert_callback<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>, scope
         return false;
     };
     let function = text(part.value).to_lowercase();
-    let Some(&(_, position)) = CALLBACK_POSITIONS.iter().find(|(name, _)| *name == function) else {
+    let Some(&(_, positions)) = CALLBACK_POSITIONS.iter().find(|(name, _)| *name == function) else {
         return false;
     };
-    let Some(index) = callback_argument(call.args.as_deref().unwrap_or_default(), position) else {
-        return false;
-    };
+    let mut changed = false;
+    for &position in positions {
+        if let Some(index) = callback_argument(call.args.as_deref().unwrap_or_default(), position) {
+            changed |= convert_argument(arena, call, index, scope);
+        }
+    }
+    changed
+}
+
+/// Turns the string at an argument index into a first-class callable.
+fn convert_argument<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>, index: usize, scope: &Scope) -> bool {
     let Some(Node::Argument(argument)) = call.args.as_mut().and_then(|args| args.get_mut(index)) else {
         return false;
     };
@@ -444,10 +464,18 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_registered_callback() {
+    fn converts_a_registered_callback() {
         assert(
             "<?php\nspl_autoload_register('loader');\nset_error_handler('handler');",
-            "<?php\nspl_autoload_register('loader');\nset_error_handler('handler');",
+            "<?php\nspl_autoload_register(loader(...));\nset_error_handler(handler(...));",
+        );
+    }
+
+    #[test]
+    fn converts_each_callable_parameter() {
+        assert(
+            "<?php\nsession_set_save_handler($open, 'close', 'read', 'write', 'destroy', 'gc');",
+            "<?php\nsession_set_save_handler($open, 'close', read(...), write(...), destroy(...), gc(...));",
         );
     }
 
