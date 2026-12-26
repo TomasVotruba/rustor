@@ -239,7 +239,7 @@ One core rule is smarter than Rector's on purpose, so do not compare its output 
 - `ReadOnlyPropertyRector` (`add-readonly-private-property`) keeps a property writable when reflection or a bound closure
   anywhere in the project may write it. Rector has no such check and adds `readonly`, so that write then fails with
   "Cannot modify readonly property". A call naming its class with `X::class` keeps only the property of that class
-  writable, any other call every property of that name.
+  writable, any other call every property of that name. `scripts/parity.py` does not count these differences.
 
 `entity-document-create-mock-to-direct-new` is ported from reco, but its Rector rule is deprecated, so it does not count
 above.
