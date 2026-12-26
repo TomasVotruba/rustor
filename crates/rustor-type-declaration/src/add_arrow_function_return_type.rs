@@ -196,19 +196,21 @@ fn proven_members(expr: &Node<'_>, flow: &TypeMap, php: Php) -> Option<Members> 
     if members.contains("static") && !php.php80 {
         return None;
     }
+    // a call's own union may be a template PHPStan resolves by the generics, a union of single-typed calls, as of
+    // the branches of a ternary, is not
     if members.len() > 1 {
-        let mut calls = false;
+        let mut union_call = false;
         inspect(expr, &mut |node| {
-            calls |= matches!(
+            union_call |= matches!(
                 node,
                 Node::ExprFunctionCall(_)
                     | Node::ExprMethodCall(_)
                     | Node::ExprNullsafeMethodCall(_)
                     | Node::ExprStaticCall(_)
-            );
-            !calls
+            ) && flow.get(node).is_none_or(|known| known.base().members().len() != 1);
+            !union_call
         });
-        if calls {
+        if union_call {
             return None;
         }
     }
@@ -2584,6 +2586,11 @@ class NodeBuilder implements NodeParentInterface
             (
                 "$f = fn (int|float $part) => $part",
                 "$f = fn (int|float $part): int|float => $part",
+            ),
+            // a union of single-typed calls
+            (
+                "$f = fn (object $item) => $item instanceof Item ? $item->name() : null",
+                "$f = fn (object $item): ?string => $item instanceof Item ? $item->name() : null",
             ),
             // what a call documents may make one of several types too wide
             (

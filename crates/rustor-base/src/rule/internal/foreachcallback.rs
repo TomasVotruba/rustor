@@ -359,7 +359,7 @@ fn can_fold(parts: &Loop<'_, '_>, function: &Node<'_>, types: &TypeMap) -> bool 
         return false;
     }
     for name in [Some(parts.value_name), parts.key_name].into_iter().flatten() {
-        if count_own_variable(function, name) != variablescope::count_variable(parts.foreach_node, name) {
+        if bound_by_reference(function, name) || read_outside_loop(function, parts.foreach_node, name) {
             return false;
         }
     }
@@ -377,26 +377,63 @@ fn is_typed_array(expr: &Node<'_>, types: &TypeMap) -> bool {
         .is_some_and(|known| !known.is_never() && known.atoms().iter().all(Atom::is_array))
 }
 
-/// The mentions of a variable in the function, those of a nested closure or arrow function taking it as a
-/// parameter left out: that one is another variable.
-fn count_own_variable(function: &Node<'_>, name: &str) -> usize {
-    let mut shadowed = 0;
-    nodewalk::inspect(function, &mut |node| {
-        let parameters = match node {
-            _ if std::ptr::eq(node, function) => return true,
-            Node::ExprClosure(closure) => closure.params.as_deref(),
-            Node::ExprArrowFunction(arrow) => arrow.params.as_deref(),
-            _ => return true,
-        };
-        let takes = parameters.unwrap_or_default().iter().any(
+/// Whether the function may read a loop variable outside the loop, where it holds the last item the loop left:
+/// a mention after the loop but as another foreach's target, or any mention once a loop around may run the code
+/// before it again. A nested closure or arrow function taking it as a parameter has another variable.
+fn read_outside_loop(function: &Node<'_>, foreach_node: &Node<'_>, name: &str) -> bool {
+    let foreach_id = node_id(foreach_node);
+    let repeated = nested_in_loop(function, foreach_id);
+    let takes = |parameters: Option<&[Node<'_>]>| {
+        parameters.unwrap_or_default().iter().any(
             |parameter| matches!(parameter, Node::Parameter(parameter) if variable_name(parameter.var.as_ref()) == Some(name)),
-        );
-        if takes {
-            shadowed += variablescope::count_variable(node, name);
+        )
+    };
+    let mut after = false;
+    let mut targets = HashSet::new();
+    let mut read = false;
+    nodewalk::inspect(function, &mut |node| {
+        if read || node_id(node) == foreach_id {
+            after = true;
+            return false;
         }
-        !takes
+        match node {
+            _ if std::ptr::eq(node, function) => {}
+            Node::ExprClosure(closure) if takes(closure.params.as_deref()) => return false,
+            Node::ExprArrowFunction(arrow) if takes(arrow.params.as_deref()) => return false,
+            Node::StmtForeach(foreach) => {
+                for target in [foreach.var.as_ref(), foreach.key.as_ref()].into_iter().flatten() {
+                    if foreach.ampersand_tkn.is_none() && variable_name(Some(target)) == Some(name) {
+                        targets.insert(node_id(target));
+                    }
+                }
+            }
+            Node::ExprVariable(_) if variable_name(Some(node)) == Some(name) => {
+                read = (after || repeated) && !targets.contains(&node_id(node));
+            }
+            _ => {}
+        }
+        true
     });
-    variablescope::count_variable(function, name) - shadowed
+    read
+}
+
+/// Whether a loop of the function around the node may run it again.
+fn nested_in_loop(function: &Node<'_>, target: usize) -> bool {
+    let mut nested = false;
+    nodewalk::inspect(function, &mut |node| {
+        let is_loop = matches!(
+            node,
+            Node::StmtFor(_) | Node::StmtForeach(_) | Node::StmtWhile(_) | Node::StmtDo(_)
+        );
+        if is_loop && node_id(node) != target {
+            nodewalk::inspect(node, &mut |inner| {
+                nested |= node_id(inner) == target;
+                !nested
+            });
+        }
+        !nested
+    });
+    nested
 }
 
 /// Whether a variable is provably an array: a parameter typed `array`, or a local only ever assigned

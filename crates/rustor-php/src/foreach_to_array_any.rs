@@ -402,6 +402,53 @@ function run(array $animals)
     }
 
     #[test]
+    fn folds_a_loop_whose_value_another_loop_reuses() {
+        check(
+            r"<?php
+function run(array $excluded, array $included, string $name): bool
+{
+    foreach ($excluded as $pattern) {
+        echo $pattern;
+    }
+    foreach ($included as $pattern) {
+        if (str_contains($name, $pattern)) {
+            return true;
+        }
+    }
+    return false;
+}",
+            r"<?php
+function run(array $excluded, array $included, string $name): bool
+{
+    foreach ($excluded as $pattern) {
+        echo $pattern;
+    }
+    return array_any($included, fn($pattern) => str_contains($name, $pattern));
+}",
+        );
+    }
+
+    #[test]
+    fn leaves_a_loop_inside_a_loop_reading_its_value_untouched() {
+        let source = r"<?php
+function run(array $animals, int $times): void
+{
+    for ($i = 0; $i < $times; $i++) {
+        echo $animal;
+        $found = false;
+        foreach ($animals as $animal) {
+            if ($animal === 'cat') {
+                $found = true;
+                break;
+            }
+        }
+        echo $found;
+    }
+}";
+        check(source, source);
+    }
+
+    #[test]
     fn leaves_a_condition_with_an_assignment_untouched() {
         let source = r"<?php
 function run(array $animals)
