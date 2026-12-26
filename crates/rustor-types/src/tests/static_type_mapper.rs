@@ -46,6 +46,24 @@ fn maps_iterable_type_to_generic_doc_type_node() {
     assert_eq!(Type::parse("iterable<class-string>"), Some(iterable));
 }
 
+/// `T[]` is an array of T, `list<T>` one keyed by int.
+#[test]
+fn maps_array_and_list_doc_types() {
+    let array_of = |key: Option<Type>, value: Type| {
+        Type::from(Atom::Array(Some(Rc::new(Items {
+            key,
+            value: Some(value),
+        }))))
+    };
+    let foo = Type::from(Atom::class("App\\Foo"));
+    assert_eq!(Type::parse("App\\Foo[]"), Some(array_of(None, foo.clone())));
+    assert_eq!(Type::parse("App\\Foo[][]"), Some(array_of(None, array_of(None, foo))));
+    let list = array_of(Some(Atom::Int.into()), Atom::String.into());
+    assert_eq!(Type::parse("list<string>"), Some(list.clone()));
+    assert_eq!(Type::parse("non-empty-list<string>"), Some(list));
+    assert_eq!(Type::parse("list<int, string>"), None);
+}
+
 /// The flow pass knows no mixed type: it leaves out what it cannot prove.
 #[test]
 fn maps_mixed_type_to_identifier() {
