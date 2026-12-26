@@ -20,6 +20,7 @@ use rustor_base::rule::internal::nodewalk::{
     clone, comment_text, inspect, leading_token, line_indentations, set_leading_trivia,
 };
 use rustor_base::rule::internal::phpunit::{TestClasses, call_arguments, call_of};
+use rustor_base::rule::internal::snippet;
 use rustor_base::rule::internal::tokens::{self, Trivia};
 
 /// Rewrites `$this->callback(fn ($args) => count($args) === 2 && $args[0] === 'a')`
@@ -27,7 +28,9 @@ use rustor_base::rule::internal::tokens::{self, Trivia};
 /// `$this->assertSame('a', $args[0]);` inside a test case.
 ///
 /// The closure ends with `return true;` and returns `bool`, as PHPUnit's callback constraint requires. An isset()
-/// of array keys asserts each key and that its value is not null.
+/// of array keys asserts each key and that its value is not null, unless another check proves it.
+///
+/// Unlike in Rector, a compared value read from outside the callback is the expected one on either side.
 #[derive(Default)]
 pub struct WithCallbackIdenticalToStandaloneAsserts {
     class_registry: Option<Arc<Registry>>,
@@ -151,9 +154,17 @@ fn refactor_closure<'a>(arena: &'a Arena, node: &mut Node<'a>, line_indentation:
     let Some(expr) = typed.expr.take() else {
         return false;
     };
+    let mut outer = vec!["$this".to_string()];
+    for closure_use in closure.uses.iter().flatten() {
+        if let Node::ExprClosureUse(closure_use) = closure_use
+            && let Some(name) = closure_use.var.as_ref().and_then(variable_name)
+        {
+            outer.push(name.to_string());
+        }
+    }
     let indent = format!("{line_indentation}{}", indent_unit(line_indentation));
     statements.pop();
-    statements.extend(create_asserts(arena, expr, is_static, &indent));
+    statements.extend(create_asserts(arena, expr, &outer, is_static, &indent));
     statements.push(return_true(arena, &indent));
     return_bool(arena, &mut closure.colon_tkn, &mut closure.return_type);
     true
@@ -189,12 +200,15 @@ fn arrow_to_closure<'a>(arena: &'a Arena, node: &mut Node<'a>, indent: &str) -> 
     }
     plan(expr)?;
     let uses = outer_variables(arrow);
+    let mut outer = uses.clone();
+    outer.push("$this".to_string());
     let body_indentation = format!("{indent}{}", indent_unit(indent));
     let expr = arrow.expr.take()?;
     let mut statements = Vec::new_in(arena);
     statements.extend(create_asserts(
         arena,
         expr,
+        &outer,
         arrow.static_tkn.is_some(),
         &body_indentation,
     ));
@@ -375,21 +389,57 @@ fn take_plain_argument<'a>(argument: Node<'a>) -> Option<Node<'a>> {
 }
 
 /// Turns the checks of an expr [`plan`] accepted into assert statements.
-fn create_asserts<'a>(arena: &'a Arena, expr: Node<'a>, is_static: bool, indent: &str) -> std::vec::Vec<Node<'a>> {
+/// The outer variables are those the callback reads from the test method.
+fn create_asserts<'a>(
+    arena: &'a Arena,
+    expr: Node<'a>,
+    outer: &[String],
+    is_static: bool,
+    indent: &str,
+) -> std::vec::Vec<Node<'a>> {
+    let not_null: std::vec::Vec<String> = checks(&expr).into_iter().filter_map(proven_not_null).collect();
     take_checks(expr)
         .into_iter()
         .flat_map(|check| match check {
-            Node::ExprIsset(isset) => isset_asserts(arena, isset),
-            check => assert_for(arena, check).into_iter().collect(),
+            Node::ExprIsset(isset) => isset_asserts(arena, isset, &not_null),
+            check => assert_for(arena, check, outer).into_iter().collect(),
         })
         .map(|(method, arguments)| assert_statement(arena, is_static, method, arguments, indent))
         .collect()
 }
 
+/// The source of the value a check proves to be not null: an instance of a class, or identical to a literal.
+fn proven_not_null(check: &Node<'_>) -> Option<String> {
+    let value = match check {
+        Node::ExprInstanceOf(typed) => typed.expr.as_ref()?,
+        Node::ExprBinaryIdentical(typed) => match (typed.left.as_ref()?, typed.right.as_ref()?) {
+            (value, literal) if is_not_null_literal(literal) => value,
+            (literal, value) if is_not_null_literal(literal) => value,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(snippet::print(value).trim().to_string())
+}
+
+fn is_not_null_literal(expr: &Node<'_>) -> bool {
+    match expr {
+        Node::ScalarString(_) | Node::ScalarLnumber(_) | Node::ScalarDnumber(_) | Node::ExprArray(_) => true,
+        Node::ExprConstFetch(fetch) => funccall::single_name_part(fetch.r#const.as_ref()).is_some_and(|name| {
+            ["true", "false"]
+                .iter()
+                .any(|bool| text(name.value).eq_ignore_ascii_case(bool))
+        }),
+        _ => false,
+    }
+}
+
 /// `assertArrayHasKey()` and `assertNotNull()` for each key an isset() checks, as isset() is false for a null value.
+/// A value another check proves to be not null needs no `assertNotNull()`.
 fn isset_asserts<'a>(
     arena: &'a Arena,
     isset: &mut ExprIsset<'a>,
+    not_null: &[String],
 ) -> std::vec::Vec<(&'static str, std::vec::Vec<Node<'a>>)> {
     let mut asserts = std::vec::Vec::new();
     for var in isset.vars.take().into_iter().flatten() {
@@ -401,13 +451,19 @@ fn isset_asserts<'a>(
         };
         let (array, key) = (clone(arena, array), clone(arena, key));
         asserts.push(("assertArrayHasKey", vec![key, array]));
-        asserts.push(("assertNotNull", vec![var]));
+        if !not_null.iter().any(|value| value == snippet::print(&var).trim()) {
+            asserts.push(("assertNotNull", vec![var]));
+        }
     }
     asserts
 }
 
 /// The assert method and arguments that state one check.
-fn assert_for<'a>(arena: &'a Arena, mut check: Node<'a>) -> Option<(&'static str, std::vec::Vec<Node<'a>>)> {
+fn assert_for<'a>(
+    arena: &'a Arena,
+    mut check: Node<'a>,
+    outer: &[String],
+) -> Option<(&'static str, std::vec::Vec<Node<'a>>)> {
     let method = assert_method(&check)?;
     let arguments = match &mut check {
         Node::ExprMethodCall(_) => return Some((method, vec![check])),
@@ -429,17 +485,23 @@ fn assert_for<'a>(arena: &'a Arena, mut check: Node<'a>) -> Option<(&'static str
             };
             vec![class, typed.expr.take()?]
         }
-        Node::ExprBinaryIdentical(typed) => compare_arguments(method, typed.left.take()?, typed.right.take()?)?,
-        Node::ExprBinaryEqual(typed) => compare_arguments(method, typed.left.take()?, typed.right.take()?)?,
+        Node::ExprBinaryIdentical(typed) => compare_arguments(method, typed.left.take()?, typed.right.take()?, outer)?,
+        Node::ExprBinaryEqual(typed) => compare_arguments(method, typed.left.take()?, typed.right.take()?, outer)?,
         _ => return None,
     };
     Some((method, arguments))
 }
 
 /// The expected value goes first: the right side, or a yoda-style left side.
-fn compare_arguments<'a>(method: &str, left: Node<'a>, right: Node<'a>) -> Option<std::vec::Vec<Node<'a>>> {
+fn compare_arguments<'a>(
+    method: &str,
+    left: Node<'a>,
+    right: Node<'a>,
+    outer: &[String],
+) -> Option<std::vec::Vec<Node<'a>>> {
     if method != "assertCount" {
-        if is_expected_like(&left) && !is_expected_like(&right) {
+        let left_is_expected = is_expected_like(&left) || reads_only(&left, outer);
+        if left_is_expected && !is_expected_like(&right) && !reads_only(&right, outer) {
             return Some(vec![left, right]);
         }
         return Some(vec![right, left]);
@@ -449,6 +511,19 @@ fn compare_arguments<'a>(method: &str, left: Node<'a>, right: Node<'a>) -> Optio
     };
     let counted = take_plain_argument(call.args.take()?.into_iter().next()?)?;
     Some(vec![right, counted])
+}
+
+/// Tells whether expr reads variables, all of them outer ones.
+fn reads_only(expr: &Node<'_>, outer: &[String]) -> bool {
+    let (mut reads, mut only_outer) = (false, true);
+    inspect(expr, &mut |node| {
+        if matches!(node, Node::ExprVariable(_)) {
+            reads = true;
+            only_outer &= variable_name(node).is_some_and(|name| outer.iter().any(|known| known == name));
+        }
+        only_outer
+    });
+    reads && only_outer
 }
 
 /// A literal, a constant or an array of them, as an expected value is written.
@@ -724,7 +799,7 @@ mod tests {
     #[test]
     fn asserts_each_key_an_isset_checks() {
         let source = "<?php\nfinal class IssetMultipleKeys extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(fn ($args) => isset($args['first'], $args['second']) && $args['first'] === 'some_value'));\n    }\n}";
-        let expected = "<?php\nfinal class IssetMultipleKeys extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            $this->assertArrayHasKey('first', $args);\n            $this->assertNotNull($args['first']);\n            $this->assertArrayHasKey('second', $args);\n            $this->assertNotNull($args['second']);\n            $this->assertSame('some_value', $args['first']);\n            return true;\n        }));\n    }\n}";
+        let expected = "<?php\nfinal class IssetMultipleKeys extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            $this->assertArrayHasKey('first', $args);\n            $this->assertArrayHasKey('second', $args);\n            $this->assertNotNull($args['second']);\n            $this->assertSame('some_value', $args['first']);\n            return true;\n        }));\n    }\n}";
         assert_rule(&WithCallbackIdenticalToStandaloneAsserts::default(), source, expected);
     }
 
@@ -739,6 +814,20 @@ mod tests {
     fn keeps_a_yoda_expected_value_first() {
         let source = "<?php\nfinal class YodaCompare extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($c): bool {\n            return 'example.com' === $c->getHost() && 'x' === $c->getName();\n        }), $this->callback(fn ($item): bool => self::URL === $item->getUrl()), $this->callback(fn ($m): bool => ['a' => 1] === json_decode($m, true)));\n    }\n}";
         let expected = "<?php\nfinal class YodaCompare extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($c): bool {\n            $this->assertSame('example.com', $c->getHost());\n            $this->assertSame('x', $c->getName());\n            return true;\n        }), $this->callback(function ($item): bool {\n            $this->assertSame(self::URL, $item->getUrl());\n            return true;\n        }), $this->callback(function ($m): bool {\n            $this->assertSame(['a' => 1], json_decode($m, true));\n            return true;\n        }));\n    }\n}";
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts::default(), source, expected);
+    }
+
+    #[test]
+    fn keeps_a_value_from_outside_the_callback_first() {
+        let source = "<?php\nfinal class OuterCompare extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(static fn (array $context): bool => $operation === $context['operation'] && $context['item'] === $item), $this->callback(function ($arg) use ($expected): bool {\n            $name = $arg->getName();\n            return $expected->name === $name && $this->id === $arg->getId() && $name === $arg->name;\n        }));\n    }\n}";
+        let expected = "<?php\nfinal class OuterCompare extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(static function (array $context) use ($operation, $item): bool {\n            self::assertSame($operation, $context['operation']);\n            self::assertSame($item, $context['item']);\n            return true;\n        }), $this->callback(function ($arg) use ($expected): bool {\n            $name = $arg->getName();\n            $this->assertSame($expected->name, $name);\n            $this->assertSame($this->id, $arg->getId());\n            $this->assertSame($arg->name, $name);\n            return true;\n        }));\n    }\n}";
+        assert_rule(&WithCallbackIdenticalToStandaloneAsserts::default(), source, expected);
+    }
+
+    #[test]
+    fn asserts_not_null_only_where_no_other_check_proves_it() {
+        let source = "<?php\nfinal class IssetProven extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(fn ($c) => isset($c['a']) && $c['a'] === ['x'] && isset($c['b']) && false === $c['b'] && isset($c['c']) && $c['c'] instanceof $type && isset($c['d']) && $c['d'] === $c['e'] && isset($c['f']) && $c['f'] == 'x'));\n    }\n}";
+        let expected = "<?php\nfinal class IssetProven extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($c) use ($type): bool {\n            $this->assertArrayHasKey('a', $c);\n            $this->assertSame(['x'], $c['a']);\n            $this->assertArrayHasKey('b', $c);\n            $this->assertSame(false, $c['b']);\n            $this->assertArrayHasKey('c', $c);\n            $this->assertInstanceOf($type, $c['c']);\n            $this->assertArrayHasKey('d', $c);\n            $this->assertNotNull($c['d']);\n            $this->assertSame($c['e'], $c['d']);\n            $this->assertArrayHasKey('f', $c);\n            $this->assertNotNull($c['f']);\n            $this->assertEquals('x', $c['f']);\n            return true;\n        }));\n    }\n}";
         assert_rule(&WithCallbackIdenticalToStandaloneAsserts::default(), source, expected);
     }
 
