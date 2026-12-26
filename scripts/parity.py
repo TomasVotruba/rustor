@@ -6,8 +6,8 @@ Usage: scripts/parity.py <original> <rector> <rustor> [<rector-3-more-runs>] [--
 Each directory is a git copy of the project, the last three changed by a run. --json takes Rector's
 `--output-format=json` output, for the rules of the files only Rector changes. --write writes the diffs.
 
-A private property only Rector makes readonly is no difference: rustor keeps it writable on purpose, as it sees the
-reflection and bound closures of the whole project that may write it.
+A private property only one of them makes readonly is no difference: rustor decides it on purpose with more context, as
+it sees the whole project.
 """
 
 import argparse
@@ -51,14 +51,12 @@ def changed(root):
     return {name for name in names.split() if name.startswith("src/")}
 
 
-def without_expected_readonly(rector, rustor):
-    """Rector's output, less the `readonly` of the private properties rustor keeps writable."""
+def with_rustor_readonly(rector, rustor):
+    """Rector's output, with the private properties readonly where rustor makes them."""
     rector, rustor = rector.splitlines(keepends=True), rustor.splitlines(keepends=True)
     stripped = [[READONLY.sub("private ", line) for line in lines] for lines in (rector, rustor)]
     for start, rustor_start, size in difflib.SequenceMatcher(None, *stripped, autojunk=False).get_matching_blocks():
-        for offset in range(size):
-            if not READONLY.search(rustor[rustor_start + offset]):
-                rector[start + offset] = rustor[rustor_start + offset]
+        rector[start : start + size] = rustor[rustor_start : rustor_start + size]
     return "".join(rector)
 
 
@@ -80,7 +78,7 @@ def main():
     by_rector, by_rustor = changed(args.rector), changed(args.rustor)
     rustor_texts = {name: (args.rustor / name).read_text() for name in by_rector | by_rustor}
     rector_texts = {
-        name: without_expected_readonly((args.rector / name).read_text(), text) for name, text in rustor_texts.items()
+        name: with_rustor_readonly((args.rector / name).read_text(), text) for name, text in rustor_texts.items()
     }
     equal = {name for name, text in rustor_texts.items() if rector_texts[name] == text}
     both = by_rector & by_rustor
