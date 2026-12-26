@@ -17,8 +17,10 @@ use crate::nodeutil::{identifier_name, node_id, text};
 enum Math {
     /// `+`, `-` and `*`
     Keep,
-    /// `/` and `**`, that may turn two ints into a float
+    /// `/`, that may turn two ints into a float
     Widen,
+    /// `**`, like `/`, but PHPStan puts the float first
+    Pow,
     /// `%`, `<<` and `>>`
     Int,
 }
@@ -234,7 +236,7 @@ impl<'a> Flow<'a, '_> {
                 })
             }
             Node::ExprAssignPow(assign) => self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |l, r| {
-                math(Math::Widen, l?, r?)
+                math(Math::Pow, l?, r?)
             }),
             Node::ExprAssignMod(assign) => self.compound(assign.var.as_ref()?, assign.expr.as_ref()?, |l, r| {
                 math(Math::Int, l?, r?)
@@ -261,7 +263,7 @@ impl<'a> Flow<'a, '_> {
             Node::ExprBinaryMinus(binary) => self.math(Math::Keep, binary.left.as_ref(), binary.right.as_ref()),
             Node::ExprBinaryMul(binary) => self.math(Math::Keep, binary.left.as_ref(), binary.right.as_ref()),
             Node::ExprBinaryDiv(binary) => self.math(Math::Widen, binary.left.as_ref(), binary.right.as_ref()),
-            Node::ExprBinaryPow(binary) => self.math(Math::Widen, binary.left.as_ref(), binary.right.as_ref()),
+            Node::ExprBinaryPow(binary) => self.math(Math::Pow, binary.left.as_ref(), binary.right.as_ref()),
             Node::ExprBinaryMod(binary) => {
                 let (left, right) = self.operands(binary.left.as_ref(), binary.right.as_ref());
                 match right {
@@ -285,8 +287,8 @@ impl<'a> Flow<'a, '_> {
                 let (left, right) = self.operands(binary.left.as_ref(), binary.right.as_ref());
                 bitwise(&left?, &right?)
             }
-            Node::ExprUnaryMinus(minus) => self.optional(minus.expr.as_ref()).filter(is_number),
-            Node::ExprUnaryPlus(plus) => self.optional(plus.expr.as_ref()).filter(is_number),
+            Node::ExprUnaryMinus(minus) => self.optional(minus.expr.as_ref()).and_then(signed),
+            Node::ExprUnaryPlus(plus) => self.optional(plus.expr.as_ref()).and_then(signed),
             Node::ExprPreInc(step) => self.step(step.var.as_ref()).1,
             Node::ExprPreDec(step) => self.step(step.var.as_ref()).1,
             Node::ExprPostInc(step) => self.step(step.var.as_ref()).0,
@@ -859,27 +861,63 @@ pub(super) fn keep_math(left: &Type, right: &Type) -> Option<Type> {
     math(Math::Keep, left, right)
 }
 
-fn math(operator: Math, left: &Type, right: &Type) -> Option<Type> {
-    if !is_number(left) || !is_number(right) {
+/// The number an operand atom counts as in arithmetic: `null`, `true` and `false` count as ints.
+fn number_atom(atom: &Atom) -> Option<Atom> {
+    match atom.base() {
+        Atom::Int | Atom::Null | Atom::True | Atom::False => Some(Atom::Int),
+        Atom::Float => Some(Atom::Float),
+        _ => None,
+    }
+}
+
+/// The operand of a unary `-` or `+`: a number keeps its type, `null` and the booleans among numbers give ints.
+fn signed(known: Type) -> Option<Type> {
+    if is_number(&known) {
+        return Some(known);
+    }
+    if known.is_never() {
         return None;
     }
+    known
+        .atoms()
+        .iter()
+        .map(number_atom)
+        .collect::<Option<Vec<_>>>()
+        .map(|atoms| atoms.into_iter().collect())
+}
+
+fn math(operator: Math, left: &Type, right: &Type) -> Option<Type> {
+    let numbers = |known: &Type| -> Option<Vec<Atom>> {
+        if known.is_never() {
+            return None;
+        }
+        known.atoms().iter().map(number_atom).collect()
+    };
+    let (left, right) = (numbers(left)?, numbers(right)?);
     if operator == Math::Int {
         return Some(Atom::Int.into());
     }
-    let mut atoms = Vec::new();
-    for left in left.atoms() {
-        for right in right.atoms() {
-            if left.base() == Atom::Int && right.base() == Atom::Int {
-                atoms.push(Atom::Int);
-                if operator == Math::Widen {
-                    atoms.push(Atom::Float);
-                }
+    let (mut int, mut float) = (false, false);
+    for left in &left {
+        for right in &right {
+            if *left == Atom::Int && *right == Atom::Int {
+                int = true;
+                float |= operator != Math::Keep;
             } else {
-                atoms.push(Atom::Float);
+                float = true;
             }
         }
     }
-    Some(atoms.into_iter().collect())
+    let atoms = match operator {
+        Math::Pow => [(float, Atom::Float), (int, Atom::Int)],
+        _ => [(int, Atom::Int), (float, Atom::Float)],
+    };
+    Some(
+        atoms
+            .into_iter()
+            .filter_map(|(known, atom)| known.then_some(atom))
+            .collect(),
+    )
 }
 
 fn bitwise(left: &Type, right: &Type) -> Option<Type> {

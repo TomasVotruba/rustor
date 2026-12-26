@@ -364,11 +364,11 @@ mod tests {
     }
 
     #[test]
-    fn leaves_a_nullable_parameter_untouched() {
+    fn types_a_nullable_parameter_by_null_counting_as_zero() {
         assert_rule(
             &AddMethodStrictNumericReturnType::new(),
             &method("public ", "?int $value", "", "return $value + 1;"),
-            &method("public ", "?int $value", "", "return $value + 1;"),
+            &method("public ", "?int $value", ": int", "return $value + 1;"),
         );
     }
 
