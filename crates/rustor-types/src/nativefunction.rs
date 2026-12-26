@@ -245,6 +245,50 @@ fn pathinfo_type(args: &[Node<'_>]) -> Option<&'static str> {
     .then_some("string")
 }
 
+/// Types `var_export()`, `print_r()` and `highlight_string()` by their `$return` flag, as PHPStan's stubs do:
+/// `string` when it is `true`, what printing gives when it is another literal or left out, both otherwise.
+pub fn printing_type(expr: &Node<'_>) -> Option<&'static str> {
+    let Node::ExprFunctionCall(call) = expr else {
+        return None;
+    };
+    let name = text(single_name_part(call.function.as_ref())?.value).to_ascii_lowercase();
+    let printed = match name.as_str() {
+        "var_export" => "null",
+        "print_r" | "highlight_string" => "true",
+        _ => return None,
+    };
+    let mut flag = None;
+    for (position, argument) in call.args.iter().flatten().enumerate() {
+        let Node::Argument(argument) = argument else {
+            return None;
+        };
+        if argument.variadic_tkn.is_some() || argument.placeholder_tkn.is_some() {
+            return None;
+        }
+        let named = argument.name.as_ref().map(|name| identifier_name(Some(name)));
+        if named.map_or(position == 1, |name| name == Some("return")) {
+            flag = Some(argument.expr.as_ref()?);
+        }
+    }
+    let Some(flag) = flag else {
+        return Some(printed);
+    };
+    if is_constant(flag, "true") {
+        return Some("string");
+    }
+    let literal = is_constant(flag, "false")
+        || is_constant(flag, "null")
+        || matches!(
+            flag,
+            Node::ScalarLnumber(_) | Node::ScalarDnumber(_) | Node::ScalarString(_)
+        );
+    Some(match (literal, printed) {
+        (true, _) => printed,
+        (false, "null") => "?string",
+        (false, _) => "string|true",
+    })
+}
+
 /// The positional arguments, None when one is named, unpacked or a placeholder.
 fn positional<'t, 'a>(args: &'t [Node<'a>]) -> Option<Vec<&'t Node<'a>>> {
     args.iter()
