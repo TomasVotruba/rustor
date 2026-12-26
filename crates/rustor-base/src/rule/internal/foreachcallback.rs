@@ -12,12 +12,12 @@ use php_parser::ast::{
     Arena, ExprArrowFunction, ExprBooleanNot, ExprBrackets, IntoNode, Node, Parameter, StmtForeach, StmtIf,
     Vec as ArenaVec,
 };
-use php_parser::token::{Token, TokenId};
+use php_parser::token::TokenId;
 
 use super::flow::{Atom, TypeMap};
 use super::nodeutil::{identifier_name, node_id, text};
 use super::nodewalk::{self, comment_text, indentation, leading_token, set_leading_trivia, token_comments};
-use super::{arrayvariable, funccall, methodreturn, nativefunction, tokens, variablescope};
+use super::{arrayvariable, blankline, funccall, methodreturn, nativefunction, tokens, variablescope};
 
 /// What the loop assigns to the result variable before breaking.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,20 +74,16 @@ pub fn rewrite<'a>(arena: &'a Arena, root: &mut Node<'a>, types: &TypeMap, shape
         let mut close_up_next = false;
         while let Some(mut statement) = all.next() {
             if std::mem::take(&mut close_up_next) {
-                close_up(arena, &mut statement);
+                blankline::close_up(arena, &mut statement);
             }
             match decisions.get(&node_id(&statement)) {
                 Some(Pattern::Assign) => {
                     let is_first = statements.len() == 1;
                     if let Some(mut initial) = statements.pop() {
                         if fold_assign(arena, &mut initial, &mut statement, shape) {
-                            // Rector's printer drops the two statements and adds the fold below the one before, or
-                            // the one after right below the fold
-                            if is_first {
-                                close_up_next = true;
-                            } else {
-                                close_up(arena, &mut initial);
-                            }
+                            // Rector removes the two statements and adds the fold, without their comments
+                            blankline::place_added(arena, &mut initial, is_first, false);
+                            close_up_next = is_first;
                             statements.push(initial);
                         } else {
                             statements.push(initial);
@@ -100,6 +96,10 @@ pub fn rewrite<'a>(arena: &'a Arena, root: &mut Node<'a>, types: &TypeMap, shape
                 Some(Pattern::Return) => match all.next() {
                     Some(mut next) => {
                         if fold_return(arena, &mut statement, &mut next, shape) {
+                            // Rector removes the loop and the return and adds the fold, without their comments
+                            let is_first = statements.is_empty();
+                            blankline::place_added(arena, &mut next, is_first, false);
+                            close_up_next = is_first;
                             statements.push(next);
                         } else {
                             statements.push(statement);
@@ -634,30 +634,6 @@ fn bound_by_reference(function: &Node<'_>, name: &str) -> bool {
     bound
 }
 
-/// Moves a statement right below the one before it: the blank lines ahead of it, or of its first comment, go.
-fn close_up<'a>(arena: &'a Arena, statement: &mut Node<'a>) {
-    let indent = indentation(statement);
-    let Some(trivia) = leading_token(statement).and_then(|leading| leading.free_floating) else {
-        return;
-    };
-    let split = trivia
-        .iter()
-        .position(|token| token.id != TokenId::T_WHITESPACE)
-        .unwrap_or(trivia.len());
-    let newlines: usize = trivia[..split]
-        .iter()
-        .map(|token| token.bytes().iter().filter(|byte| **byte == b'\n').count())
-        .sum();
-    if newlines < 2 {
-        return;
-    }
-    let mut closed = tokens::whitespace(arena, &format!("\n{indent}"))
-        .unwrap_or_default()
-        .to_vec();
-    closed.extend_from_slice(&trivia[split..]);
-    set_leading_trivia(arena, statement, Some(arena.alloc_slice_copy(&closed)));
-}
-
 /// Puts the folded call in place of the initial value of `$result = INITIAL;`.
 fn fold_assign<'a>(arena: &'a Arena, initial: &mut Node<'a>, foreach_node: &mut Node<'a>, shape: &Shape) -> bool {
     let Node::StmtExpression(initial_statement) = initial else {
@@ -680,16 +656,10 @@ fn fold_assign<'a>(arena: &'a Arena, initial: &mut Node<'a>, foreach_node: &mut 
 
 /// Puts the folded call in the final `return`, which takes over the loop's leading trivia.
 fn fold_return<'a>(arena: &'a Arena, foreach_node: &mut Node<'a>, next: &mut Node<'a>, shape: &Shape) -> bool {
-    let foreach_indent = indentation(foreach_node);
     let Node::StmtForeach(foreach) = &*foreach_node else {
         return false;
     };
-    let mut trivia = foreach.foreach_tkn.and_then(|token| token.free_floating);
-    // Rector prints the new return right below the statement before it
-    let newlines = |token: &Token<'_>| token.bytes().iter().filter(|byte| **byte == b'\n').count();
-    if tokens::whitespace_only(trivia) && trivia.unwrap_or_default().iter().map(newlines).sum::<usize>() > 1 {
-        trivia = tokens::whitespace(arena, &format!("\n{foreach_indent}"));
-    }
+    let trivia = foreach.foreach_tkn.and_then(|token| token.free_floating);
     let Node::StmtReturn(final_return) = next else {
         return false;
     };

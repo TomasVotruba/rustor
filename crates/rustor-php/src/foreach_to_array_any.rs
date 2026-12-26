@@ -252,6 +252,57 @@ function run(array $numbers)
     }
 
     #[test]
+    fn prints_an_early_return_fold_as_rector_adds_it() {
+        // below a statement: on the next line, the loop's comment gone
+        check(
+            r"<?php
+function run(array $numbers)
+{
+    $a = 1;
+
+    // search
+    foreach ($numbers as $number) {
+        if ($number > $a) {
+            return true;
+        }
+    }
+
+    return false;
+}",
+            r"<?php
+function run(array $numbers)
+{
+    $a = 1;
+    return array_any($numbers, fn($number) => $number > $a);
+}",
+        );
+        // opening the list: the statement after goes right below it
+        check(
+            r"<?php
+function run(array $numbers)
+{
+    foreach ($numbers as $number) {
+        if ($number > 10) {
+            return true;
+        }
+    }
+
+    return false;
+
+    // after
+    echo 1;
+}",
+            r"<?php
+function run(array $numbers)
+{
+    return array_any($numbers, fn($number) => $number > 10);
+    // after
+    echo 1;
+}",
+        );
+    }
+
+    #[test]
     fn passes_the_key_when_the_condition_reads_it() {
         check(
             r"<?php
@@ -326,7 +377,7 @@ class Zoo
     }
 
     #[test]
-    fn keeps_the_comment_above_the_initial_assignment() {
+    fn drops_the_comment_above_the_initial_assignment_as_rector_does() {
         check(
             r"<?php
 function run(array $animals)
@@ -344,7 +395,6 @@ function run(array $animals)
             r"<?php
 function run(array $animals)
 {
-    // look for a cat
     $found = array_any($animals, fn($animal) => $animal === 'cat');
     return $found;
 }",
