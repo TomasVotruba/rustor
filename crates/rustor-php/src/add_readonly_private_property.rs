@@ -1,6 +1,9 @@
 //! Marks a typed private property `readonly` when the constructor is the only
 //! thing that ever writes it (PHP 8.1+). Marking a whole class `readonly` is
 //! left to the readonly-class rule.
+//!
+//! Smarter than Rector on purpose, do not change it to match: a property that reflection or a bound closure may write
+//! stays writable, where Rector has no such check.
 
 mod narrowing;
 mod references;
@@ -2186,12 +2189,8 @@ $d = new \ReflectionProperty(Config::class, 'delta');
 $e = (new \ReflectionClass(Config::class))->getProperty('epsilon');"#,
         );
         let reflected = collector.reflected();
-        // a call naming no class reaches no property, as in Rector
-        for name in ["alpha", "beta", "gamma"] {
-            assert!(
-                !reflected.writes(Some("Config"), name),
-                "{name} recorded: {reflected:?}"
-            );
+        for want in ["alpha", "beta", "gamma"] {
+            assert!(reflected.writes(None, want), "{want} not recorded: {reflected:?}");
         }
         // a property of the class the call names, of no other
         for want in ["delta", "epsilon"] {
@@ -2222,6 +2221,28 @@ final class Config
         let rule = AddReadonlyPrivateProperty::new(Some(Version::new(8, 1)))
             .with_reflected_properties(collector.reflected().clone());
         assert_rule(&rule, source, source);
+    }
+
+    #[test]
+    fn keeps_property_reflected_without_a_class_name_writable() {
+        let source = r#"<?php
+final class Config
+{
+    public function __construct(private string $name)
+    {
+    }
+}"#;
+        for call in [
+            "$r = new \\ReflectionProperty($object, 'name');",
+            "$r = new \\ReflectionProperty(self::class, 'name');",
+            "$r = $reflection->getProperty('name');",
+            "(function () { $this->name = 'x'; })->call($object);",
+        ] {
+            let collector = collected(&format!("<?php {call}"));
+            let rule = AddReadonlyPrivateProperty::new(Some(Version::new(8, 1)))
+                .with_reflected_properties(collector.reflected().clone());
+            assert_rule(&rule, source, source);
+        }
     }
 
     #[test]
@@ -2287,10 +2308,10 @@ $alter = Closure::bind(static function (User $user) { $user->beta = 'x'; }, null
                 "{want} recorded for any class: {reflected:?}"
             );
         }
-        // call() binds the scope of the object, which names no class
+        // call() binds the scope of the object, which is unknown here
         assert!(
-            !reflected.writes(Some("User"), "delta"),
-            "delta recorded: {reflected:?}"
+            reflected.writes(Some("Other"), "delta"),
+            "delta not recorded: {reflected:?}"
         );
     }
 

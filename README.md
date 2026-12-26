@@ -234,6 +234,13 @@ Two phpunit rules differ from Rector on purpose, as in reco:
   ([rector-phpunit#862](https://github.com/rectorphp/rector-phpunit/pull/862)): `at($index)` is a call index, so all
   `at()` expectations of a mock collapse into one `exactly(n)` expectation, or none changes.
 
+One core rule is smarter than Rector's on purpose, so do not compare its output with Rector or change it to match:
+
+- `ReadOnlyPropertyRector` (`add-readonly-private-property`) keeps a property writable when reflection or a bound closure
+  anywhere in the project may write it. Rector has no such check and adds `readonly`, so that write then fails with
+  "Cannot modify readonly property". A call naming its class with `X::class` keeps only the property of that class
+  writable, any other call every property of that name.
+
 `entity-document-create-mock-to-direct-new` is ported from reco, but its Rector rule is deprecated, so it does not count
 above.
 
