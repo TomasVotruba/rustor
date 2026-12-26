@@ -10,7 +10,8 @@ use super::tokens;
 /// Declares the given built-in type on the parameter. The variable's own
 /// leading trivia moves ahead of the new type, and a single space goes between
 /// the type and the variable, so `, $count` becomes `, int $count`. A leading
-/// `?` declares the nullable form, `?int $count`.
+/// `?` declares the nullable form, `?int $count`. A by-reference parameter keeps its `&` with the variable,
+/// `array &$row`.
 pub fn add_type<'a>(arena: &'a Arena, parameter: &mut Parameter<'a>, type_name: &str) {
     let Some(Node::ExprVariable(variable)) = &mut parameter.var else {
         return;
@@ -18,9 +19,13 @@ pub fn add_type<'a>(arena: &'a Arena, parameter: &mut Parameter<'a>, type_name: 
     let Some(Node::Identifier(name)) = &mut variable.name else {
         return;
     };
-    let Some(name_token) = name.identifier_tkn else {
+    let Some(mut name_token) = name.identifier_tkn else {
         return;
     };
+    let ampersand = parameter.ampersand_tkn;
+    if let Some(ampersand) = ampersand {
+        name_token = ampersand;
+    }
 
     let (bare_name, nullable) = match type_name.strip_prefix('?') {
         Some(bare_name) => (bare_name, true),
@@ -39,7 +44,11 @@ pub fn add_type<'a>(arena: &'a Arena, parameter: &mut Parameter<'a>, type_name: 
         set_leading_trivia(arena, &mut type_node, name_token.free_floating);
     }
     parameter.r#type = Some(type_node);
-    name.identifier_tkn = Some(tokens::with_trivia(arena, name_token, tokens::whitespace(arena, " ")));
+    let spaced = Some(tokens::with_trivia(arena, name_token, tokens::whitespace(arena, " ")));
+    match ampersand {
+        Some(_) => parameter.ampersand_tkn = spaced,
+        None => name.identifier_tkn = spaced,
+    }
 }
 
 /// Whether a parameter is a plain, untyped, by-value, non-variadic,

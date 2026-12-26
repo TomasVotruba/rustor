@@ -179,6 +179,15 @@ impl AddArrayCallbackClosureParamType {
             collector: None,
         }
     }
+
+    /// Like [`Self::dim_fetch`], reading the types methods declare.
+    pub fn dim_fetch_with_collector(php_version: Option<Version>, collector: Arc<Collector>) -> Self {
+        AddArrayCallbackClosureParamType {
+            php_version,
+            mode: Mode::DimFetch,
+            collector: Some(collector),
+        }
+    }
 }
 
 impl Rule for AddArrayCallbackClosureParamType {
@@ -477,6 +486,7 @@ impl ClosureTyper {
                 Mode::DimFetch => {
                     if self.holds_documented_objects(arguments[definition.array_index])
                         || self.may_hold_non_arrays(arguments[definition.array_index], current)
+                        || self.flow_holds_non_arrays(arguments[definition.array_index])
                     {
                         continue;
                     }
@@ -542,7 +552,7 @@ impl ClosureTyper {
             let Node::Parameter(parameter) = parameter else {
                 continue;
             };
-            if !methodparam::is_typeable(parameter) {
+            if !is_typeable_item(parameter) {
                 continue;
             }
             let (mut type_name, mut state) = self.resolve_items(array_expr, current);
@@ -714,6 +724,27 @@ impl ClosureTyper {
         }
     }
 
+    /// Whether the flow pass proves the array maybe something else once null and false are left out, or its items
+    /// maybe something other than arrays, as Rector's `hasNonArrayItems()` reads them.
+    fn flow_holds_non_arrays(&self, array_expr: &Node<'_>) -> bool {
+        let Some(known) = self.types.documented(array_expr) else {
+            return false;
+        };
+        known
+            .atoms()
+            .iter()
+            .filter(|atom| !matches!(atom, Atom::Null | Atom::False))
+            .any(|atom| match atom {
+                Atom::Array(items) => items
+                    .as_ref()
+                    .and_then(|items| items.value.as_ref())
+                    .is_some_and(|value| !value.atoms().iter().all(Atom::is_array)),
+                // a `@param` may document an iterable as an array, see may_hold_non_arrays()
+                Atom::Iterable(_) => false,
+                _ => true,
+            })
+    }
+
     /// Whether the rule's mode may change the item parameter.
     fn is_eligible(&self, parameter: &Parameter<'_>, callback: &Node<'_>) -> bool {
         match self.mode {
@@ -724,11 +755,11 @@ impl ClosureTyper {
                     && parameter.variadic_tkn.is_none()
             }
             Mode::DimFetch => {
-                methodparam::is_typeable(parameter)
+                is_typeable_item(parameter)
                     && parameter_name(parameter)
                         .is_some_and(|name| reads_offset_unguarded(callback_body(callback), name))
             }
-            Mode::Fill => methodparam::is_typeable(parameter),
+            Mode::Fill => is_typeable_item(parameter),
         }
     }
 
@@ -1382,6 +1413,21 @@ fn is_cast_against(callback: &Node<'_>, parameter: &Parameter<'_>, type_name: &s
         });
     }
     found
+}
+
+/// Whether the parameter has no type and no default, by reference or not, as Rector types either.
+fn is_typeable_item(parameter: &Parameter<'_>) -> bool {
+    if parameter.ampersand_tkn.is_none() {
+        return methodparam::is_typeable(parameter);
+    }
+    let is_plain_variable = matches!(
+        &parameter.var,
+        Some(Node::ExprVariable(variable)) if matches!(&variable.name, Some(Node::Identifier(name)) if name.identifier_tkn.is_some())
+    );
+    is_plain_variable
+        && parameter.default_value.is_none()
+        && parameter.r#type.is_none()
+        && parameter.variadic_tkn.is_none()
 }
 
 /// Whether a range() call takes two int bounds - integer literals or
@@ -2548,6 +2594,50 @@ final class Names
     }
 
     /// rector-src#9364: array_map() over strings, or over what may be no array at all.
+    /// symfony/symfony: LintCommand::displayJson() walks its rows by reference.
+    #[test]
+    fn types_by_reference_parameters() {
+        let source = "<?php\n/**\n * @param string[] $names\n */\nfunction run(array $rows, array $names)\n{\n    array_walk($rows, static function (&$row) { unset($row['Scheme']); });\n    array_walk($names, static function (&$name) { $name = trim($name); });\n    return array_map(static function (&$name) { return $name; }, $names);\n}";
+        let offset_read = source.replace("function (&$row)", "function (array &$row)");
+        assert_rule(&AddArrayCallbackClosureParamType::dim_fetch(None), source, &offset_read);
+        let filled = source.replace("function (&$name)", "function (string &$name)");
+        assert_rule(&AddArrayCallbackClosureParamType::new(None), source, &filled);
+    }
+
+    /// symfony/symfony: RemoveMissingDependenciesPass filters `$container->getParameter()`, which returns a scalar too.
+    #[test]
+    fn dim_fetch_skips_a_call_returning_maybe_no_array() {
+        let source = r#"<?php
+class Container
+{
+    public function getParameter(string $name): array|bool|string|int|float|\UnitEnum|null {}
+
+    public function getList(): array {}
+}
+
+class Builder extends Container {}
+
+class Pass
+{
+    public function process(Builder $container): array
+    {
+        $kept = array_filter($container->getParameter('ids'), static fn ($item) => $item['id'] !== 'a');
+        return array_filter($container->getList(), static fn ($item) => $item['id'] !== 'a');
+    }
+}"#;
+        let expected = source.replace(
+            "array_filter($container->getList(), static fn ($item)",
+            "array_filter($container->getList(), static fn (array $item)",
+        );
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::dim_fetch_with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
+
     #[test]
     fn dim_fetch_skips_items_maybe_not_arrays() {
         let rule = AddArrayCallbackClosureParamType::dim_fetch(None);
