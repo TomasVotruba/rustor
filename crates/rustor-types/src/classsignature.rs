@@ -73,6 +73,9 @@ pub struct Parameter {
     /// The `@param` type of a parameter without a native type, union members fully qualified and generics
     /// dropped; empty otherwise.
     pub doc_type: String,
+    /// The `@param` type as the flow pass reads it, generics kept and class names fully qualified; empty when
+    /// absent or unreadable.
+    pub flow_doc_type: String,
     /// The modifiers of a promoted parameter, lower case and space separated; empty otherwise.
     pub modifiers: String,
 }
@@ -430,22 +433,25 @@ impl Collector {
                 else {
                     continue;
                 };
-                if signature
-                    .params
-                    .iter()
-                    .all(|parameter| !parameter.r#type.text.is_empty())
-                {
-                    continue;
-                }
                 let Some((_, doc)) = crate::docblock::doc_comment(crate::docblock::method_leading_token(method)) else {
                     continue;
                 };
                 let imports = imports.get_or_insert_with(|| crate::docclass::collect(root));
-                let doc_types = param_doc_types(doc, imports);
+                let resolve = |name: &str| match name.strip_prefix('\\') {
+                    Some(rest) => rest.to_string(),
+                    None => imports.resolve(name).unwrap_or_else(|| name.to_string()),
+                };
+                let doc_texts = param_doc_texts(doc);
                 for parameter in signature.params.iter_mut() {
+                    let Some(type_text) = doc_texts.get(parameter.name.as_str()) else {
+                        continue;
+                    };
                     if parameter.r#type.text.is_empty() {
-                        parameter.doc_type = doc_types.get(&parameter.name).cloned().unwrap_or_default();
+                        parameter.doc_type = resolve_doc_type(type_text, imports).unwrap_or_default();
                     }
+                    parameter.flow_doc_type = crate::flow::Type::parse_doc(type_text, &resolve)
+                        .map(|documented| documented.members().join("|"))
+                        .unwrap_or_default();
                 }
             }
             true
@@ -1238,9 +1244,8 @@ pub(crate) const DOC_KEYWORDS: [&str; 20] = [
     "string", "void", "false", "true", "self", "static", "never", "resource",
 ];
 
-/// Reads the `@param` types of a doc comment by parameter name, each union member with generics dropped and class
-/// names fully qualified, as in `Doctrine\Common\Collections\Collection|null`. A type it cannot read is left out.
-fn param_doc_types(doc: &str, imports: &crate::docclass::Imports) -> HashMap<String, String> {
+/// The `@param` types of a doc comment as written, by parameter name.
+fn param_doc_texts(doc: &str) -> HashMap<&str, &str> {
     let mut types = HashMap::new();
     let mut text = doc;
     while let Some(index) = text.find("@param") {
@@ -1256,9 +1261,7 @@ fn param_doc_types(doc: &str, imports: &crate::docclass::Imports) -> HashMap<Str
             .bytes()
             .position(|byte| !(byte == b'_' || byte >= 0x80 || byte.is_ascii_alphanumeric()))
             .unwrap_or(after.len());
-        if let Some(resolved) = resolve_doc_type(type_text, imports) {
-            types.insert(after[..end].to_string(), resolved);
-        }
+        types.insert(&after[..end], type_text);
     }
     types
 }
@@ -1488,6 +1491,7 @@ fn parameters(params: &[Node<'_>]) -> Option<Vec<Parameter>> {
             default: Literal::default(),
             default_source: String::new(),
             doc_type: String::new(),
+            flow_doc_type: String::new(),
             modifiers: modifiers_of(parameter.modifiers.as_deref()),
         };
         if let Some(default) = &parameter.default_value {
