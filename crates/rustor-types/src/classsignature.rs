@@ -244,8 +244,8 @@ pub struct Collector {
     /// trait name -> the declared type of each property, keyed as [`Class::properties`]; None for a trait declared
     /// twice, using another trait or declaring a property with hooks
     trait_property_types: HashMap<String, Option<HashMap<String, Type>>>,
-    /// trait name -> the constants it declares; None for a trait declared twice or using another trait
-    trait_constants: HashMap<String, Option<HashSet<String>>>,
+    /// trait name -> the constants it declares and the traits it uses; None for a trait declared twice
+    trait_constants: HashMap<String, Option<TraitConstants>>,
     /// The namespaced constants declared with `const`, normalized
     namespaced_constants: HashSet<String>,
     /// constant name as declared -> the scalar `const` gives it, None when declared twice with
@@ -2815,6 +2815,9 @@ fn portable_value(recorded: &mut ClassConstant, value: &Node<'_>, namespace: &st
     }
 }
 
+/// The constants a trait declares, and the traits it uses by lowercased fully qualified name.
+type TraitConstants = (HashSet<String>, Vec<String>);
+
 impl Collector {
     /// The constant an object of the class reads by the name: its own
     /// declaration, else the first one walking up its parents. None when a
@@ -2842,15 +2845,23 @@ impl Collector {
         None
     }
 
-    /// Whether every trait the class uses is known and declares no constant by the name.
+    /// Whether no trait the class uses, nor a trait those use, declares a constant by the name, and none is declared
+    /// twice.
     fn traits_lack_constant(&self, declaration: &Class, constant_name: &str) -> bool {
+        let mut seen = HashSet::new();
+        let mut pending: Vec<&String> = declaration.traits.iter().collect();
+        while let Some(trait_name) = pending.pop() {
+            if !seen.insert(trait_name) {
+                continue;
+            }
+            match self.trait_constants.get(trait_name) {
+                Some(Some((constants, used))) if !constants.contains(constant_name) => pending.extend(used),
+                // a trait no file declares, as of a vendor package, counts as declaring none
+                None => {}
+                _ => return false,
+            }
+        }
         !declaration.traits.is_empty()
-            && declaration.traits.iter().all(|trait_name| {
-                self.trait_constants
-                    .get(trait_name)
-                    .and_then(Option::as_ref)
-                    .is_some_and(|constants| !constants.contains(constant_name))
-            })
     }
 
     fn record_trait_constants(&mut self, trait_key: String, node: &StmtTrait<'_>) {
@@ -2858,23 +2869,24 @@ impl Collector {
             *existing = None;
             return;
         }
-        let mut constants = Some(HashSet::new());
+        let mut constants = HashSet::new();
+        let mut used = Vec::new();
         for statement in node.stmts.iter().flatten() {
             match statement {
-                Node::StmtTraitUse(_) => constants = None,
+                Node::StmtTraitUse(trait_use) => used.extend(resolved_list(trait_use.traits.as_deref())),
                 Node::StmtClassConstList(list) => {
                     for constant in list.consts.iter().flatten() {
-                        if let (Some(names), Node::StmtConstant(constant)) = (constants.as_mut(), constant)
+                        if let Node::StmtConstant(constant) = constant
                             && let Some(name) = identifier_name(constant.name.as_ref())
                         {
-                            names.insert(name.to_string());
+                            constants.insert(name.to_string());
                         }
                     }
                 }
                 _ => {}
             }
         }
-        self.trait_constants.insert(trait_key, constants);
+        self.trait_constants.insert(trait_key, Some((constants, used)));
     }
 
     /// The scalar a constant the collected files declare with `const` holds, by fully qualified name.
