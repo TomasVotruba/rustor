@@ -8,6 +8,7 @@ use super::nodeutil::{identifier_name, text};
 
 mod bools;
 mod constants;
+mod method_items;
 mod methods;
 mod parameters;
 mod php80;
@@ -492,6 +493,16 @@ pub fn method_return_type(class_name: &str, method_name: &str) -> Option<&'stati
             .ok()?;
         Some(methods::METHOD_RETURNS[index].2)
     })
+}
+
+/// The declared type of the items of the array a native class's method returns, as Rector reads them.
+pub fn method_array_items(class_name: &str, method_name: &str) -> Option<&'static str> {
+    let class_name = class_name.strip_prefix('\\').unwrap_or(class_name).to_lowercase();
+    let method_name = method_name.to_lowercase();
+    let index = method_items::METHOD_ITEMS
+        .binary_search_by(|(class, method, _)| (*class, *method).cmp(&(class_name.as_str(), method_name.as_str())))
+        .ok()?;
+    Some(method_items::METHOD_ITEMS[index].2)
 }
 
 /// The item class of the array a native class's method returns when it does
