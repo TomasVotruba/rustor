@@ -12,31 +12,27 @@ use rustor_base::rule::internal::doctrine::last_name_part;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::inspect;
 
-/// The properties written through reflection or a bound closure: of the class the call names with `X::class`, else
-/// of any class by that name, which errs towards writable.
+/// The properties written through reflection or a bound closure, of the class the call names with `X::class`. As in
+/// Rector, a call naming no class leaves every property readonly.
 #[derive(Clone, Debug, Default)]
 pub struct ReflectedProperties {
-    by_name: HashSet<String>,
     /// `class::name`, the class lowercased without a leading `\`
     by_class: HashSet<String>,
 }
 
 impl ReflectedProperties {
-    /// Whether the property of the class, or of an unknown class, may be written through reflection.
+    /// Whether the property of the class may be written through reflection.
     pub fn writes(&self, class_fqn: Option<&str>, name: &str) -> bool {
-        self.by_name.contains(name)
-            || class_fqn.is_some_and(|class_fqn| self.by_class.contains(&class_key(class_fqn, name)))
+        class_fqn.is_some_and(|class_fqn| self.by_class.contains(&class_key(class_fqn, name)))
     }
 
     fn insert(&mut self, class_fqn: Option<&str>, name: String) {
-        match class_fqn {
-            Some(class_fqn) => self.by_class.insert(class_key(class_fqn, &name)),
-            None => self.by_name.insert(name),
-        };
+        if let Some(class_fqn) = class_fqn {
+            self.by_class.insert(class_key(class_fqn, &name));
+        }
     }
 
     fn extend(&mut self, other: ReflectedProperties) {
-        self.by_name.extend(other.by_name);
         self.by_class.extend(other.by_class);
     }
 }

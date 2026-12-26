@@ -2186,8 +2186,12 @@ $d = new \ReflectionProperty(Config::class, 'delta');
 $e = (new \ReflectionClass(Config::class))->getProperty('epsilon');"#,
         );
         let reflected = collector.reflected();
-        for want in ["alpha", "beta", "gamma"] {
-            assert!(reflected.writes(None, want), "{want} not recorded: {reflected:?}");
+        // a call naming no class reaches no property, as in Rector
+        for name in ["alpha", "beta", "gamma"] {
+            assert!(
+                !reflected.writes(Some("Config"), name),
+                "{name} recorded: {reflected:?}"
+            );
         }
         // a property of the class the call names, of no other
         for want in ["delta", "epsilon"] {
@@ -2283,10 +2287,10 @@ $alter = Closure::bind(static function (User $user) { $user->beta = 'x'; }, null
                 "{want} recorded for any class: {reflected:?}"
             );
         }
-        // call() binds the scope of the object, which is unknown here
+        // call() binds the scope of the object, which names no class
         assert!(
-            reflected.writes(Some("Other"), "delta"),
-            "delta not recorded: {reflected:?}"
+            !reflected.writes(Some("User"), "delta"),
+            "delta recorded: {reflected:?}"
         );
     }
 
