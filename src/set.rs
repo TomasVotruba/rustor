@@ -194,7 +194,6 @@ const DEAD_CODE: &[&str] = &[
     "remove-unused-promoted-property",
     "remove-unused-private-method-param",
     "remove-tests-overridden-private-method-param",
-    "remove-unused-public-method-param",
     "remove-unused-private-method",
     "remove-unreachable-statement",
     "remove-unused-variable-assign",
