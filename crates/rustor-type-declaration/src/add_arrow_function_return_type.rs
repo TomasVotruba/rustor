@@ -1932,6 +1932,10 @@ class NodeBuilder implements NodeParentInterface
                 "fn ($value) => \\in_array($value, [])",
                 "fn ($value): bool => \\in_array($value, [])",
             ),
+            (
+                "fn ($values) => array_any($values, 'is_int')",
+                "fn ($values): bool => array_any($values, 'is_int')",
+            ),
             // pathinfo() with a flag returns one part of the path
             (
                 "fn (string $p) => pathinfo($p, PATHINFO_FILENAME)",

@@ -316,6 +316,20 @@ impl<'a> Flow<'a, '_> {
             }
             return (holds, fails);
         }
+        // PHPStan reads the array of `array_key_exists()` as an array either way, where nothing told its type
+        if single_name_part(call.function.as_ref()).is_some_and(|part| {
+            let name = text(part.value);
+            name.eq_ignore_ascii_case("array_key_exists") || name.eq_ignore_ascii_case("key_exists")
+        }) && let Some([Node::Argument(key), Node::Argument(array)]) = call.args.as_deref()
+            && key.name.is_none()
+            && key.variadic_tkn.is_none()
+            && array.name.is_none()
+            && array.variadic_tkn.is_none()
+            && let Some(place @ Place::Variable(_)) = array.expr.as_ref().and_then(subject)
+            && self.known(&env, place).is_none()
+        {
+            return self.split(env, place, |_| (Some(Atom::ARRAY.into()), Some(Atom::ARRAY.into())));
+        }
         let checked = single_name_part(call.function.as_ref()).and_then(|part| {
             Some(match text(part.value).to_ascii_lowercase().as_str() {
                 "is_string" => Type::from(Atom::String),
