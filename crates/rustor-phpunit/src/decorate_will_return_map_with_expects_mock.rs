@@ -1,22 +1,21 @@
-//! Adds `->expects($this->atLeast(N))` to a mock whose `willReturnMap()` lists
-//! N entries and sets no expectation, so a map nobody reads fails the test.
+//! Adds `->expects($this->atLeastOnce())` to a mock whose `willReturnMap()` sets
+//! no expectation, so a map nobody reads fails the test. Rector expects as many
+//! calls as the map has rows, but a row is a possible call, not a required one.
 //! Only test methods are touched - setUp() and helpers may build mocks a test
 //! never calls - and only a receiver proven a MockObject, never a Stub.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::Arc;
 
-use php_parser::ast::{ExprMethodCall, IntoNode, Node, ScalarLnumber, StmtClass, StmtClassMethod};
-use php_parser::token::TokenId;
+use php_parser::ast::{ExprMethodCall, Node, StmtClass, StmtClassMethod};
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::phpunit::{TestClasses, is_mock_object, is_test_method, new_this_call};
-use rustor_base::rule::internal::tokens;
 
-/// Decorates willReturnMap() mocks with an atLeast() expectation.
+/// Decorates willReturnMap() mocks with an atLeastOnce() expectation.
 #[derive(Default)]
 pub struct DecorateWillReturnMapWithExpectsMock {
     class_registry: Option<Arc<Registry>>,
@@ -42,7 +41,7 @@ impl Rule for DecorateWillReturnMapWithExpectsMock {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
-        let mut counts: HashMap<*const ExprMethodCall<'_>, usize> = HashMap::new();
+        let mut undecorated: HashSet<*const ExprMethodCall<'_>> = HashSet::new();
         inspect(root, &mut |node| {
             let Node::StmtClass(class) = node else {
                 return true;
@@ -64,34 +63,27 @@ impl Rule for DecorateWillReturnMapWithExpectsMock {
                 }
                 inspect(body, &mut |child| {
                     if let Node::StmtExpression(expression) = child
-                        && let Some((topmost, count)) = decoration(expression.expr.as_ref(), method, class)
+                        && let Some(topmost) = decoration(expression.expr.as_ref(), method, class)
                     {
-                        counts.insert(topmost as *const _, count);
+                        undecorated.insert(topmost as *const _);
                     }
                     true
                 });
             }
             true
         });
-        if counts.is_empty() {
+        if undecorated.is_empty() {
             return false;
         }
         inspect_mut(root, &mut |node| {
             let Node::ExprMethodCall(call) = node else {
                 return true;
             };
-            let Some(&count) = counts.get(&(&**call as *const ExprMethodCall<'_>)) else {
+            if !undecorated.contains(&(&**call as *const ExprMethodCall<'_>)) {
                 return true;
-            };
-            let number = tokens::token(arena, TokenId::T_LNUMBER, &count.to_string());
-            let number = ScalarLnumber {
-                number_tkn: Some(number),
-                value: number.value,
-                ..Default::default()
             }
-            .node(arena);
-            let at_least = new_this_call(arena, "atLeast", vec![number]);
-            let mut expects = new_this_call(arena, "expects", vec![at_least]);
+            let at_least_once = new_this_call(arena, "atLeastOnce", vec![]);
+            let mut expects = new_this_call(arena, "expects", vec![at_least_once]);
             if let Node::ExprMethodCall(expects) = &mut expects {
                 expects.var = call.var.take();
             }
@@ -103,12 +95,12 @@ impl Rule for DecorateWillReturnMapWithExpectsMock {
 }
 
 /// The topmost call of a `willReturnMap([...])` chain lacking expects() on a
-/// mock, with the number of map entries.
+/// mock. An empty map expects no call.
 fn decoration<'t, 'a>(
     expr: Option<&'t Node<'a>>,
     method: &StmtClassMethod<'a>,
     class: &StmtClass<'a>,
-) -> Option<(&'t ExprMethodCall<'a>, usize)> {
+) -> Option<&'t ExprMethodCall<'a>> {
     let Some(Node::ExprMethodCall(call)) = expr else {
         return None;
     };
@@ -138,13 +130,12 @@ fn decoration<'t, 'a>(
     {
         return None;
     }
-    let count = array
+    array
         .items
         .iter()
         .flatten()
-        .filter(|item| matches!(item, Node::ExprArrayItem(item) if item.val.is_some()))
-        .count();
-    Some((topmost, count))
+        .any(|item| matches!(item, Node::ExprArrayItem(item) if item.val.is_some()))
+        .then_some(topmost)
 }
 
 #[cfg(test)]
@@ -171,7 +162,7 @@ final class SomeTest extends \PHPUnit\Framework\TestCase
     public function test()
     {
         $someMock = $this->createMock(\stdClass::class);
-        $someMock->expects($this->atLeast(2))->method('some')->willReturnMap([1, 2]);
+        $someMock->expects($this->atLeastOnce())->method('some')->willReturnMap([1, 2]);
     }
 }"#,
         );
@@ -208,7 +199,7 @@ final class SomeTest extends TestCase
     #[\PHPUnit\Framework\Attributes\Test]
     public function itMaps()
     {
-        $this->service->expects($this->atLeast(3))
+        $this->service->expects($this->atLeastOnce())
             ->method('run')
             ->willReturnMap([
                 ['a', 1],
@@ -247,6 +238,20 @@ final class SomeTest extends \PHPUnit\Framework\TestCase
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn keeps_an_empty_map() {
+        let source = r#"<?php
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $someMock = $this->createMock(\stdClass::class);
+        $someMock->method('some')->willReturnMap([]);
+    }
+}"#;
+        assert_rule(&DecorateWillReturnMapWithExpectsMock::default(), source, source);
     }
 
     #[test]
