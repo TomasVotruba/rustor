@@ -1779,7 +1779,9 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         ),
         Box::new(narrow_array_collection_union_return_tag::NarrowArrayCollectionUnionReturnTag),
         Box::new(narrow_bool_return_tag::NarrowBoolReturnTag),
-        Box::new(narrow_nullable_return_type::NarrowNullableReturnType::new()),
+        Box::new(narrow_nullable_return_type::NarrowNullableReturnType::with_collector(
+            signatures(),
+        )),
         Box::new(narrow_object_return_type::NarrowObjectReturnType::with_registry(
             data.php_version,
             Some(registry()),
