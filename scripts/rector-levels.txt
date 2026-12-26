@@ -145,7 +145,6 @@ dead-code RemoveDeadLoopRector
 dead-code RemoveUnusedPromotedPropertyRector
 dead-code RemoveUnusedPrivateMethodParameterRector
 dead-code RemoveTestsOverriddenPrivateMethodParameterRector
-dead-code RemoveUnusedPublicMethodParameterRector
 dead-code RemoveUnusedPrivateMethodRector
 dead-code RemoveUnreachableStatementRector
 dead-code RemoveUnusedVariableAssignRector
