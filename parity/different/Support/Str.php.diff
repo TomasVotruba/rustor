@@ -1,18 +1,6 @@
 --- a/src/Illuminate/Support/Str.php
 +++ b/src/Illuminate/Support/Str.php
-@@ -243,9 +243,8 @@
-      *
-      * @param  string  $subject
-      * @param  int  $index
--     * @return string|false
--     */
--    public static function charAt($subject, $index): bool|string
-+     */
-+    public static function charAt($subject, $index): false|string
-     {
-         $length = mb_strlen($subject);
- 
-@@ -392,7 +391,7 @@
+@@ -391,7 +391,7 @@
       * @param  array<string>|string  $characters
       * @return ($string is '' ? '' : string)
       */
@@ -21,7 +9,7 @@
      {
          if (is_string($characters)) {
              return preg_replace('/'.preg_quote($characters, '/').'+/u', $characters, $string);
-@@ -400,7 +399,7 @@
+@@ -399,7 +399,7 @@
  
          return array_reduce(
              $characters,
@@ -30,7 +18,7 @@
              $string
          );
      }
-@@ -451,7 +450,7 @@
+@@ -450,7 +450,7 @@
       * @param  array{radius?: int|float, omission?: string}  $options
       * @return string|null
       */
@@ -39,37 +27,7 @@
      {
          $radius = $options['radius'] ?? 100;
          $omission = $options['omission'] ?? '...';
-@@ -895,9 +894,8 @@
-      *
-      * @param  string  $pattern
-      * @param  string  $subject
--     * @return string
--     */
--    public static function match($pattern, $subject)
-+     */
-+    public static function match($pattern, $subject): string
-     {
-         preg_match($pattern, $subject, $matches);
- 
-@@ -1005,7 +1003,7 @@
-      * @param  string|null  $default
-      * @return array<int, string|null>
-      */
--    public static function parseCallback($callback, $default = null)
-+    public static function parseCallback($callback, $default = null): array
-     {
-         if (static::contains($callback, "@anonymous\0")) {
-             if (static::substrCount($callback, '@') > 1) {
-@@ -1323,7 +1321,7 @@
- 
-             $subject = static::isAscii($term)
-                 ? str_ireplace($term, $replacement, $subject)
--                : preg_replace_callback('/'.preg_quote($term, '/').'/iu', fn () => $replacement, $subject);
-+                : preg_replace_callback('/'.preg_quote($term, '/').'/iu', fn (): string => $replacement, $subject);
-         }
- 
-         return $subject;
-@@ -1588,7 +1586,7 @@
+@@ -1586,7 +1586,7 @@
              if (str_contains($lowercaseWord, '-')) {
                  $hyphenatedWords = explode('-', $lowercaseWord);
  
@@ -78,7 +36,7 @@
                      return (in_array($part, $minorWords) && mb_strlen($part) <= 3)
                          ? $part
                          : mb_strtoupper(mb_substr($part, 0, 1)).mb_substr($part, 1);
-@@ -1797,7 +1795,7 @@
+@@ -1795,7 +1795,7 @@
       * @param  bool  $normalize  When true, all-uppercase words (e.g. acronyms) are lowercased before conversion so "CBOR" becomes "Cbor" instead of "CBOR".
       * @return ($value is '' ? '' : string)
       */
@@ -87,39 +45,3 @@
      {
          if ($normalize) {
              $value = preg_replace_callback(
-@@ -1867,7 +1865,7 @@
-      * @param  int|int[]|null  $length
-      * @return string|string[]
-      */
--    public static function substrReplace($string, $replace, $offset = 0, $length = null)
-+    public static function substrReplace($string, $replace, $offset = 0, $length = null): string|array
-     {
-         if (! is_array($string) && (is_array($offset) || is_array($length))) {
-             return substr_replace($string, $replace, $offset, $length);
-@@ -1954,7 +1952,7 @@
-      * @param  bool  $strict
-      * @return ($strict is true ? ($string is '' ? '' : string|false) : ($string is '' ? '' : string))
-      */
--    public static function fromBase64($string, $strict = false)
-+    public static function fromBase64($string, $strict = false): string|false
-     {
-         return base64_decode($string, $strict);
-     }
-@@ -2003,7 +2001,7 @@
-      * @param  string  $string
-      * @return ($string is '' ? array{} : string[])
-      */
--    public static function ucsplit($string)
-+    public static function ucsplit($string): array|false
-     {
-         return preg_split('/(?=\p{Lu})/u', $string, -1, PREG_SPLIT_NO_EMPTY);
-     }
-@@ -2054,7 +2052,7 @@
- 
-         $index = 0;
- 
--        return implode($break, array_map(function (string $segment) use (&$replaced, &$index) {
-+        return implode($break, array_map(function ($segment) use (&$replaced, &$index) {
-             return preg_replace_callback('/\x1A/', function () use (&$replaced, &$index) {
-                 return $replaced[$index++];
-             }, $segment);

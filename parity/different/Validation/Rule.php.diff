@@ -24,15 +24,3 @@
      {
          return new Rules\DoesntContain(...func_get_args());
      }
-@@ -825,9 +823,8 @@
-      * @param  string  $attribute
-      * @param  array  $rules
-      * @param  array|null  $data
--     * @return object|\stdClass
--     */
--    public static function compile($attribute, $rules, $data = null)
-+     */
-+    public static function compile($attribute, $rules, $data = null): object
-     {
-         $parser = new ValidationRuleParser(
-             Arr::undot(Arr::wrap($data))

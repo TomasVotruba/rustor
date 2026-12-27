@@ -1,0 +1,28 @@
+--- a/src/Illuminate/View/DynamicComponent.php
++++ b/src/Illuminate/View/DynamicComponent.php
+@@ -156,10 +156,8 @@
+ 
+     /**
+      * Compile the bindings for the component.
+-     *
+-     * @return string
+-     */
+-    protected function compileBindings(array $bindings)
++     */
++    protected function compileBindings(array $bindings): string
+     {
+         return (new Collection($bindings))
+             ->map(fn ($key): string => ':'.$key.'="$'.Str::camel(str_replace([':', '.'], ' ', $key)).'"')
+@@ -168,10 +166,8 @@
+ 
+     /**
+      * Compile the slots for the component.
+-     *
+-     * @return string
+-     */
+-    protected function compileSlots(array $slots)
++     */
++    protected function compileSlots(array $slots): string
+     {
+         return (new Collection($slots))
+             ->reject(fn ($slot, $name): bool => $name === '__default')

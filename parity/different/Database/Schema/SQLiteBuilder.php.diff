@@ -1,0 +1,20 @@
+--- a/src/Illuminate/Database/Schema/SQLiteBuilder.php
++++ b/src/Illuminate/Database/Schema/SQLiteBuilder.php
+@@ -29,7 +29,7 @@
+     }
+ 
+     /** @inheritDoc */
+-    public function getTables($schema = null)
++    public function getTables($schema = null): array
+     {
+         try {
+             $withSize = $this->connection->scalar($this->grammar->compileDbstatExists());
+@@ -59,7 +59,7 @@
+     }
+ 
+     /** @inheritDoc */
+-    public function getViews($schema = null)
++    public function getViews($schema = null): array
+     {
+         $schema ??= array_column($this->getSchemas(), 'name');
+ 

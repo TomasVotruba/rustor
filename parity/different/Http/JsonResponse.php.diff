@@ -1,23 +1,14 @@
 --- a/src/Illuminate/Http/JsonResponse.php
 +++ b/src/Illuminate/Http/JsonResponse.php
-@@ -46,7 +46,7 @@
-      * @param  string|null  $callback
-      * @return $this
-      */
--    public function withCallback($callback = null): static
-+    public function withCallback($callback = null): \Symfony\Component\HttpFoundation\JsonResponse
-     {
-         return $this->setCallback($callback);
-     }
-@@ -64,6 +64,8 @@
- 
+@@ -65,6 +65,8 @@
      /**
       * {@inheritdoc}
-+     *
-+     * @return static
       *
++     * @return static
++     *
       * @throws \InvalidArgumentException
       */
+     #[\Override]
 @@ -110,6 +112,8 @@
  
      /**

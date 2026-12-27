@@ -12,29 +12,25 @@
      {
          if (method_exists($event, 'broadcastWith') &&
              ! is_null($payload = $event->broadcastWith())) {
-@@ -153,11 +152,9 @@
-     /**
+@@ -154,9 +153,8 @@
       * Get the channels for the given connection.
       *
--     * @param  array  $channels
       * @param  string|null  $connection
 -     * @return array
 -     */
--    protected function getConnectionChannels($channels, $connection)
+-    protected function getConnectionChannels(array $channels, $connection)
 +     */
 +    protected function getConnectionChannels(array $channels, $connection): array
      {
          return is_array($channels[$connection ?? ''] ?? null)
              ? $channels[$connection ?? '']
-@@ -167,11 +164,9 @@
-     /**
+@@ -167,9 +165,8 @@
       * Get the payload for the given connection.
       *
--     * @param  array  $payload
       * @param  string|null  $connection
 -     * @return array
 -     */
--    protected function getConnectionPayload($payload, $connection)
+-    protected function getConnectionPayload(array $payload, $connection)
 +     */
 +    protected function getConnectionPayload(array $payload, $connection): array
      {

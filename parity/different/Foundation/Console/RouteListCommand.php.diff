@@ -1,37 +1,19 @@
 --- a/src/Illuminate/Foundation/Console/RouteListCommand.php
 +++ b/src/Illuminate/Foundation/Console/RouteListCommand.php
-@@ -190,7 +190,7 @@
-      */
-     protected function pluckColumns(array $routes): array
-     {
--        return array_map(function ($route) {
-+        return array_map(function ($route): array {
-             return Arr::only($route, $this->getColumns());
-         }, $routes);
-     }
-@@ -325,10 +325,8 @@
- 
+@@ -243,11 +243,9 @@
      /**
-      * Get the table headers for the visible columns.
+      * Get the file path and line number for a closure-based route.
+      *
+-     * @return string|null
 -     *
--     * @return array
--     */
--    protected function getHeaders()
-+     */
-+    protected function getHeaders(): array
-     {
-         return Arr::only($this->headers, array_keys($this->getColumns()));
-     }
-@@ -365,7 +363,7 @@
-      * @param  \Illuminate\Support\Collection  $routes
-      * @return string
+      * @throws \ReflectionException
       */
--    protected function asJson($routes)
-+    protected function asJson($routes): string|false
+-    protected function getClosurePath(Route $route)
++    protected function getClosurePath(Route $route): ?string
      {
-         return $routes
-             ->map(function ($route) {
-@@ -449,10 +447,9 @@
+         if (! $route->action['uses'] instanceof Closure) {
+             return null;
+@@ -451,10 +449,9 @@
      /**
       * Get the formatted action for display on the CLI.
       *

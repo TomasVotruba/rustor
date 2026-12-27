@@ -37,35 +37,7 @@
      {
          if (! $this->{$relation}) {
              return $this;
-@@ -2879,6 +2877,7 @@
-     /**
-      * Handle dynamic method calls into the model.
-      *
-+     * @param  array  $parameters
-      * @return mixed
-      */
-     public function __call(string $method, array $parameters)
-@@ -2902,6 +2901,7 @@
-     /**
-      * Handle dynamic static method calls into the model.
-      *
-+     * @param  array  $parameters
-      * @return mixed
-      */
-     public static function __callStatic(string $method, array $parameters)
-@@ -2918,9 +2918,9 @@
-      */
-     public function __toString(): string
-     {
--        return (string) ($this->escapeWhenCastingToString
-+        return $this->escapeWhenCastingToString
-             ? e($this->toJson())
--            : $this->toJson());
-+            : $this->toJson();
-     }
- 
-     /**
-@@ -2952,14 +2952,6 @@
+@@ -2954,14 +2952,6 @@
  
          $keys = get_object_vars($this);
  

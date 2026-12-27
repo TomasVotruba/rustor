@@ -1,18 +1,6 @@
 --- a/src/Illuminate/Filesystem/FilesystemAdapter.php
 +++ b/src/Illuminate/Filesystem/FilesystemAdapter.php
-@@ -507,9 +507,8 @@
-      * Get the visibility for the given path.
-      *
-      * @param  string  $path
--     * @return string
--     */
--    public function getVisibility($path)
-+     */
-+    public function getVisibility($path): string
-     {
-         if ($this->driver->visibility($path) == Visibility::PUBLIC) {
-             return FilesystemContract::VISIBILITY_PUBLIC;
-@@ -682,9 +681,7 @@
+@@ -681,9 +681,7 @@
          try {
              return $destination->writeStream($to ?? $from, $stream, $options);
          } finally {
@@ -23,7 +11,7 @@
          }
      }
  
-@@ -951,9 +948,8 @@
+@@ -950,9 +948,8 @@
       *
       * @param  \Psr\Http\Message\UriInterface  $uri
       * @param  string  $url
@@ -35,7 +23,7 @@
      {
          $parsed = parse_url($url);
  
-@@ -970,7 +966,7 @@
+@@ -969,7 +966,7 @@
       * @param  bool  $recursive
       * @return array<string>
       */
@@ -44,7 +32,7 @@
      {
          return $this->driver->listContents($directory ?? '', $recursive)
              ->filter(function (StorageAttributes $attributes): bool {
-@@ -1001,7 +997,7 @@
+@@ -1000,7 +997,7 @@
       * @param  bool  $recursive
       * @return array<string>
       */
@@ -53,11 +41,3 @@
      {
          return $this->driver->listContents($directory ?? '', $recursive)
              ->filter(function (StorageAttributes $attributes): bool {
-@@ -1177,6 +1173,7 @@
-     /**
-      * Pass dynamic methods call onto Flysystem.
-      *
-+     * @param  array  $parameters
-      * @return mixed
-      *
-      * @throws \BadMethodCallException

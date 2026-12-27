@@ -1,0 +1,35 @@
+--- a/src/Illuminate/Cache/ApcWrapper.php
++++ b/src/Illuminate/Cache/ApcWrapper.php
+@@ -23,9 +23,8 @@
+      * @param  string  $key
+      * @param  mixed  $value
+      * @param  int  $seconds
+-     * @return bool
+      */
+-    public function put($key, $value, $seconds)
++    public function put($key, $value, $seconds): bool
+     {
+         return apcu_store($key, $value, $seconds);
+     }
+@@ -56,19 +55,16 @@
+      * Remove an item from the cache.
+      *
+      * @param  string  $key
+-     * @return bool
+      */
+-    public function delete($key)
++    public function delete($key): bool
+     {
+         return apcu_delete($key);
+     }
+ 
+     /**
+      * Remove all items from the cache.
+-     *
+-     * @return bool
+      */
+-    public function flush()
++    public function flush(): bool
+     {
+         return apcu_clear_cache();
+     }

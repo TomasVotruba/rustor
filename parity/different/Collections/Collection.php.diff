@@ -1,5 +1,23 @@
 --- a/src/Illuminate/Collections/Collection.php
 +++ b/src/Illuminate/Collections/Collection.php
+@@ -1639,7 +1639,7 @@
+         $items = $this->items;
+ 
+         $php86 = version_compare(PHP_VERSION, '8.6.0', '>=');
+-        $sortLocaleString = $php86 ? 5 : SORT_LOCALE_STRING;
++        $sortLocaleString = $php86 === true ? 5 : SORT_LOCALE_STRING;
+ 
+         uasort($items, function ($a, $b) use ($comparisons, $options, $php86, $sortLocaleString) {
+             foreach ($comparisons as $comparison) {
+@@ -1673,7 +1673,7 @@
+                             SORT_NUMERIC => (float) $values[0] <=> (float) $values[1],
+                             SORT_STRING => strcmp($values[0], $values[1]),
+                             SORT_NATURAL => strnatcmp((string) $values[0], (string) $values[1]),
+-                            $sortLocaleString => $php86
++                            $sortLocaleString => $php86 === true
+                                 ? Collator::create('')->compare($values[0], $values[1])
+                                 : strcoll($values[0], $values[1]),
+                             default => $values[0] <=> $values[1],
 @@ -1900,7 +1900,7 @@
       */
      public function zip($items)

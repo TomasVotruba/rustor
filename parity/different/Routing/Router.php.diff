@@ -1,25 +1,5 @@
 --- a/src/Illuminate/Routing/Router.php
 +++ b/src/Illuminate/Routing/Router.php
-@@ -341,6 +341,7 @@
-      *
-      * @param  string  $name
-      * @param  string  $controller
-+     * @return \Illuminate\Routing\PendingResourceRegistration
-      */
-     public function resource($name, $controller, array $options = []): \Illuminate\Routing\PendingResourceRegistration
-     {
-@@ -882,9 +883,8 @@
-      *
-      * @param  \Symfony\Component\HttpFoundation\Request  $request
-      * @param  mixed  $response
--     * @return \Symfony\Component\HttpFoundation\Response
--     */
--    public static function toResponse($request, $response)
-+     */
-+    public static function toResponse($request, $response): \Symfony\Component\HttpFoundation\Response
-     {
-         if ($response instanceof Responsable) {
-             $response = $response->toResponse($request);
 @@ -939,12 +939,11 @@
       * Substitute the implicit route bindings for the given route.
       *
@@ -34,15 +14,7 @@
      {
          $default = fn () => ImplicitRouteBinding::resolveForRoute($this->container, $route);
  
-@@ -1429,6 +1428,7 @@
-     /**
-      * Dynamically handle calls into the router instance.
-      *
-+     * @param  array  $parameters
-      * @return mixed
-      */
-     public function __call(string $method, array $parameters)
-@@ -1449,6 +1449,6 @@
+@@ -1450,6 +1449,6 @@
              return (new RouteRegistrar($this))->{$method}(...$parameters);
          }
  

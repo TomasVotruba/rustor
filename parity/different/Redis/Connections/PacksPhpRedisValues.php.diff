@@ -9,12 +9,3 @@
                      return \lzf_compress($this->client->_serialize($value));
                  };
              } elseif ($this->supportsZstd() && $this->zstdCompressed()) {
-@@ -64,7 +64,7 @@
- 
-                 $compressionLevel = $this->client->getOption(Redis::OPT_COMPRESSION_LEVEL);
- 
--                $processor = function ($value) use ($compressionLevel) {
-+                $processor = function ($value) use ($compressionLevel): string|false {
-                     return \zstd_compress(
-                         $this->client->_serialize($value),
-                         $compressionLevel === 0 ? Redis::COMPRESSION_ZSTD_DEFAULT : $compressionLevel

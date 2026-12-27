@@ -1,10 +1,15 @@
 --- a/src/Illuminate/View/View.php
 +++ b/src/Illuminate/View/View.php
-@@ -442,6 +442,7 @@
+@@ -134,10 +134,8 @@
+ 
      /**
-      * Dynamically bind parameters to the view.
-      *
-+     * @param  array  $parameters
-      * @return \Illuminate\View\View
-      *
-      * @throws \BadMethodCallException
+      * Get all fragments as a single string.
+-     *
+-     * @return string
+-     */
+-    protected function allFragments()
++     */
++    protected function allFragments(): string
+     {
+         return (new Collection($this->render(fn () => $this->factory->getFragments())))->implode('');
+     }

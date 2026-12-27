@@ -13,12 +13,3 @@
      {
          $exception = $validator->getException();
  
-@@ -405,7 +403,7 @@
-      * @param  array<int, string>  $properties
-      * @return \ReflectionClass<\Illuminate\Foundation\Http\FormRequest>|null
-      */
--    protected function nearestClassWithAttribute(array $attributes, array $properties = [])
-+    protected function nearestClassWithAttribute(array $attributes, array $properties = []): ?\ReflectionClass
-     {
-         $reflection = new ReflectionClass($this);
- 

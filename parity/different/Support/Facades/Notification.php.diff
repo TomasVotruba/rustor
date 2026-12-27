@@ -1,0 +1,13 @@
+--- a/src/Illuminate/Support/Facades/Notification.php
++++ b/src/Illuminate/Support/Facades/Notification.php
+@@ -80,9 +80,8 @@
+      *
+      * @param  string  $channel
+      * @param  mixed  $route
+-     * @return \Illuminate\Notifications\AnonymousNotifiable
+      */
+-    public static function route($channel, $route)
++    public static function route($channel, $route): \Illuminate\Notifications\AnonymousNotifiable
+     {
+         return (new AnonymousNotifiable)->route($channel, $route);
+     }

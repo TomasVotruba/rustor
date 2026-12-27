@@ -9,20 +9,3 @@
      {
          return $this->withoutFragment()
              ->setTargetUrl($this->getTargetUrl().'#'.Str::after($fragment, '#'));
-@@ -161,7 +161,7 @@
-      *
-      * @return $this
-      */
--    public function withoutFragment(): static
-+    public function withoutFragment(): \Symfony\Component\HttpFoundation\RedirectResponse
-     {
-         return $this->setTargetUrl(Str::before($this->getTargetUrl(), '#'));
-     }
-@@ -261,6 +261,7 @@
-     /**
-      * Dynamically bind flash data in the session.
-      *
-+     * @param  array  $parameters
-      * @return mixed
-      *
-      * @throws \BadMethodCallException

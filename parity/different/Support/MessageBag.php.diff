@@ -9,21 +9,3 @@
                  // We will simply spin through the given messages and transform each one
                  // replacing the :message place holder with the real message allowing
                  // the messages to be easily formatted to each developer's desires.
-@@ -315,7 +315,7 @@
-     /**
-      * Get the messages for the instance.
-      *
--     * @return static
-+     * @return \Illuminate\Support\MessageBag
-      */
-     public function getMessageBag(): static
-     {
-@@ -336,7 +336,7 @@
-      * Set the default message format.
-      *
-      * @param  string  $format
--     * @return static
-+     * @return \Illuminate\Support\MessageBag
-      */
-     public function setFormat($format = ':message'): static
-     {

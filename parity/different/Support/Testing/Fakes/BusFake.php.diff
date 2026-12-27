@@ -1,11 +1,11 @@
 --- a/src/Illuminate/Support/Testing/Fakes/BusFake.php
 +++ b/src/Illuminate/Support/Testing/Fakes/BusFake.php
-@@ -512,7 +512,7 @@
-     public function assertNothingBatched(): void
+@@ -486,7 +486,7 @@
+      */
+     public function assertBatched(callable|array $callback): void
      {
-         $jobNames = (new Collection($this->batches))
--            ->map(fn ($batch) => $batch->jobs->map(fn ($job) => $job::class))
-+            ->map(fn ($batch) => $batch->jobs->map(fn ($job): string|false => $job::class))
-             ->flatten()
-             ->join("\n- ");
+-        $callback = is_array($callback) ? fn (PendingBatchFake $batch) => $batch->hasJobs($callback) : $callback;
++        $callback = is_array($callback) ? fn (PendingBatchFake $batch): bool => $batch->hasJobs($callback) : $callback;
  
+         PHPUnit::assertTrue(
+             $this->batched($callback)->isNotEmpty(),
