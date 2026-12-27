@@ -1157,3 +1157,13 @@ fn types_a_call_returning_self_by_the_declaring_class() {
         assert_eq!(types.last().map(String::as_str), Some(expected), "{call}");
     }
 }
+
+#[test]
+fn narrows_this_by_a_check() {
+    assert_eq!(
+        returned(
+            "class Foo {} class App { function run() { assert($this instanceof Foo); return $this; } function other() { return $this; } }"
+        ),
+        ["\\Foo", "static"]
+    );
+}

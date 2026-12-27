@@ -188,7 +188,7 @@ struct KnownVariables<'k> {
 
 /// The native type the flow pass proves for an expression, None for one that never completes. A union is taken
 /// only where nothing is called: what a call documents may make one of its types too wide.
-fn proven_members(expr: &Node<'_>, flow: &TypeMap, php: Php) -> Option<Members> {
+pub(crate) fn proven_members(expr: &Node<'_>, flow: &TypeMap, php: Php) -> Option<Members> {
     let known = flow.get_defined(expr).filter(|known| !known.is_never())?.base();
     let mut members = Members::default();
     for member in known.members() {
