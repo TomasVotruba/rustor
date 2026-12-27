@@ -14,7 +14,7 @@
 //! `$this`, `new Foo()` or the class result of another call, a static method
 //! of a named class, and a project function. An item of `explode()` and the other
 //! lists of strings is a string, and `$value ?: throw ...` the value without `false`
-//! and `null`. `throw` types as `never` on PHP 8.1+, `null` alone on 8.2+.
+//! and `null`. `throw` types as `never` and `null` alone on PHP 8.2+.
 //! A union of several non-null types needs PHP 8.0+, as does `static`. A `mixed`
 //! type is left out, it tells nothing new.
 //! Requires PHP 7.4+.
@@ -80,7 +80,8 @@ impl AddArrowFunctionReturnType {
 #[derive(Clone, Copy)]
 pub(crate) struct Php {
     pub(crate) php80: bool,
-    pub(crate) php81: bool,
+    /// Closures take `never` on PHP 8.1+, arrow functions on 8.2+.
+    pub(crate) never: bool,
     pub(crate) php82: bool,
 }
 
@@ -103,7 +104,7 @@ impl Rule for AddArrowFunctionReturnType {
         }
         let php = Php {
             php80: self.allows(8, 0),
-            php81: self.allows(8, 1),
+            never: self.allows(8, 2),
             php82: self.allows(8, 2),
         };
         let in_class_like = class_like_arrow_functions(root);
@@ -1171,7 +1172,7 @@ impl<const N: usize> From<[String; N]> for Members {
 /// Joins the member types into a declaration: `T`, `?T`, or a union in their
 /// order with null last. A union of several non-null types needs PHP 8.0+. A
 /// class-relative keyword is only rendered on its own, and `object` beside a
-/// class name is a redundant union PHP rejects. `never` (8.1+), and `null`,
+/// class name is a redundant union PHP rejects. `never`, and `null`,
 /// `false` or `true` (8.2+) stand only on their own. `mixed` tells nothing new,
 /// so it gives no declaration, as in Rector.
 pub(crate) fn render(members: &Members, php: Php) -> Option<String> {
@@ -1181,7 +1182,7 @@ pub(crate) fn render(members: &Members, php: Php) -> Option<String> {
             return None;
         };
         return match member.as_str() {
-            "never" if php.php81 => Some(member.clone()),
+            "never" if php.never => Some(member.clone()),
             _ => None,
         };
     }
@@ -2299,6 +2300,11 @@ class NodeBuilder implements NodeParentInterface
             ),
             (
                 Version::new(8, 1),
+                "fn () => throw new \\Exception()",
+                "fn () => throw new \\Exception()",
+            ),
+            (
+                Version::new(8, 2),
                 "fn () => throw new \\Exception()",
                 "fn (): never => throw new \\Exception()",
             ),
