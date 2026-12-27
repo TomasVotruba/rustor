@@ -521,18 +521,22 @@ impl<'a> Flow<'a, '_> {
     }
 
     /// The types PHPStan reads the parameters of a method of the class as by its `@param`, where they fit the
-    /// declared ones.
+    /// declared ones. A parameter without one takes that of the parameter at its position in the nearest ancestor
+    /// method documenting it, as PHPStan's phpdoc inheritance does.
     fn documented_parameters(&self, method: Option<&Node<'a>>, parameters: &[Node<'a>]) -> Vec<(&'a str, Type)> {
-        let declared = self
+        let Some((signatures, method_name)) = self
             .signatures
             .zip(identifier_name(method))
             .filter(|_| !self.class.name.is_empty())
-            .and_then(|(signatures, method)| signatures.declared_method(&self.class.name, method));
-        let Some(declared) = declared else {
+        else {
             return Vec::new();
         };
+        let Some(declared) = signatures.declared_method(&self.class.name, method_name) else {
+            return Vec::new();
+        };
+        let mut ancestors = None;
         let mut documented = Vec::new();
-        for parameter in parameters {
+        for (position, parameter) in parameters.iter().enumerate() {
             let Node::Parameter(parameter) = parameter else {
                 continue;
             };
@@ -542,12 +546,22 @@ impl<'a> Flow<'a, '_> {
             let Some(name) = identifier_name(variable.name.as_ref()) else {
                 continue;
             };
-            let Some(doc) = declared
+            let own = declared
                 .params
                 .iter()
                 .find(|known| known.name == name.trim_start_matches('$'))
-                .and_then(|known| Type::parse(&known.flow_doc_type))
-            else {
+                .filter(|known| !known.flow_doc_type.is_empty());
+            let doc_type = match own {
+                Some(known) => Some(known.flow_doc_type.as_str()),
+                None => ancestors
+                    .get_or_insert_with(|| signatures.ancestor_methods(&self.class.name, method_name).0)
+                    .iter()
+                    .find_map(|ancestor| {
+                        let known = ancestor.method.params.get(position)?;
+                        (!known.flow_doc_type.is_empty()).then_some(known.flow_doc_type.as_str())
+                    }),
+            };
+            let Some(doc) = doc_type.and_then(Type::parse) else {
                 continue;
             };
             if parameter.variadic_tkn.is_some() || parameter.ampersand_tkn.is_some() {
