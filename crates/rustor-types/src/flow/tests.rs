@@ -709,6 +709,28 @@ fn keeps_a_nullable_call_repeated_only_in_assignments() {
 }
 
 #[test]
+fn keeps_a_call_repeated_where_none_is_checked() {
+    assert_eq!(
+        returned(
+            "class A { public function done(): bool { return true; } public function log($done) {} }
+            function run(A $a) { $a->log($a->done()); return $a->done(); }
+            function checked(A $a) { if ($a->done()) { $a->log(1); } return $a->done(); }"
+        ),
+        ["true", "bool", "-"]
+    );
+}
+
+#[test]
+fn keeps_what_a_call_of_a_method_named_by_an_expression_takes() {
+    assert_eq!(
+        returned(
+            "class A {} class B { public function run(string $name) { $a = new A(); $this->{$name}($a); B::$name($a); return $a; } }"
+        ),
+        ["\\A"]
+    );
+}
+
+#[test]
 fn reads_an_item_of_a_list_of_strings_as_a_string() {
     assert_eq!(
         returned(
@@ -1105,5 +1127,17 @@ fn types_the_locals_beside_a_parse_str_into_a_result() {
     assert_eq!(
         returned("function run(string $query) { $count = 1; parse_str($query, $result); return $count; }"),
         ["int"]
+    );
+}
+
+#[test]
+fn types_a_called_object_by_its_invoke_method() {
+    assert_eq!(
+        returned(
+            "class Dumper { public function __invoke(mixed $v): string { return ''; } }
+            function run() { $dump = new Dumper(); return $dump(1); }
+            function other(\\Closure $dump) { return $dump(1); }"
+        ),
+        ["string", "string", "-"]
     );
 }

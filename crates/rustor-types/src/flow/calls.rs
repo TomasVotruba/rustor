@@ -18,11 +18,20 @@ impl<'a> Flow<'a, '_> {
     pub(super) fn function_call(&mut self, expr: &Node<'a>, call: &ExprFunctionCall<'a>) -> Option<Type> {
         let arguments = call.args.as_deref();
         let Some(part) = single_name_part(call.function.as_ref()) else {
+            let mut callee = None;
             if !matches!(
                 call.function,
                 Some(Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_))
             ) {
-                self.optional(call.function.as_ref());
+                callee = self.optional(call.function.as_ref());
+            }
+            // an object called is its `__invoke()`
+            if let Some(callee) = callee
+                && let [atom @ Atom::Class(class)] = callee.atoms()
+                && !class.eq_ignore_ascii_case("Closure")
+                && let Some(receiver) = self.receiver(&atom.clone().into())
+            {
+                return self.call(Some(receiver), None, "__invoke", arguments);
             }
             let returned = self
                 .held_name_call(call.function.as_ref())
@@ -155,7 +164,8 @@ impl<'a> Flow<'a, '_> {
     ) -> Option<Type> {
         let Some(name) = identifier_name(method) else {
             self.optional(method);
-            self.unknown_arguments(arguments, |_, _| true);
+            // PHPStan knows no method of a name it reads from an expression, so takes no argument by reference
+            self.unknown_arguments(arguments, |_, _| false);
             if let Some(variable) = variable {
                 self.reset_properties(variable);
             }
@@ -174,7 +184,7 @@ impl<'a> Flow<'a, '_> {
         }
         let Some(name) = identifier_name(call.call.as_ref()) else {
             self.optional(call.call.as_ref());
-            self.unknown_arguments(call.args.as_deref(), |_, _| true);
+            self.unknown_arguments(call.args.as_deref(), |_, _| false);
             self.forget_properties("$this");
             self.forget_passed(call.args.as_deref());
             return None;
