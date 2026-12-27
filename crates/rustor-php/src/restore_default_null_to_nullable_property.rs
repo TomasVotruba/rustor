@@ -1,11 +1,11 @@
 //! Gives a nullable typed property with no default an explicit `= null`: unlike
 //! an untyped property, a typed one starts uninitialized, so reading it before
 //! any write throws instead of returning null. A property an initializer
-//! mentions, directly or through a `$this` method call, is left alone, as are
-//! readonly, hooked and grouped properties and any property of an anonymous
-//! class.
+//! assigns, as Rector's ConstructorAssignDetector reads it, is left alone, as
+//! are readonly, hooked and grouped properties and any property of an
+//! anonymous class.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprConstFetch, IntoNode, Name, Node, StmtClass, StmtClassMethod, Vec};
@@ -15,10 +15,10 @@ use php_parser::visitor::nsresolver::resolved_name;
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::class_leading_token;
-use rustor_base::rule::internal::nodeutil::{identifier_name, name_part, text};
+use rustor_base::rule::internal::nodeutil::{identifier_name, name_part, name_text, text};
 use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, token_comments, token_text};
 use rustor_base::rule::internal::phpunit::TestClasses;
-use rustor_base::rule::internal::propertyinit::{constructor, has_modifier, variable_name};
+use rustor_base::rule::internal::propertyinit::{constructor, has_modifier, this_property_name, variable_name};
 use rustor_base::rule::internal::tokens;
 
 /// The attributes that have a container call the method on creation.
@@ -71,9 +71,23 @@ impl Rule for RestoreDefaultNullToNullableProperty {
             if class.name.is_none() || is_readonly_class(class) {
                 return true;
             }
-            let Some(initializer_mentions) = initializer_properties(class, &test_classes) else {
-                return true;
-            };
+            let class_ref: &StmtClass<'_> = class;
+            let initializers = initializer_methods(class_ref, &test_classes);
+            let assigned: HashSet<String> = class_ref
+                .stmts
+                .iter()
+                .flatten()
+                .filter(|statement| is_eligible(statement))
+                .filter_map(|statement| match statement {
+                    Node::StmtPropertyList(list) => match list.props.as_deref() {
+                        Some([Node::StmtProperty(property)]) => variable_name(property.var.as_ref()),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .filter(|name| is_assigned_conditionally(class_ref, &initializers, name))
+                .map(str::to_string)
+                .collect();
             for statement in class.stmts.iter_mut().flatten() {
                 if !is_eligible(statement) {
                     continue;
@@ -86,7 +100,7 @@ impl Rule for RestoreDefaultNullToNullableProperty {
                 else {
                     continue;
                 };
-                if variable_name(property.var.as_ref()).is_some_and(|name| initializer_mentions.contains(name)) {
+                if variable_name(property.var.as_ref()).is_some_and(|name| assigned.contains(name)) {
                     continue;
                 }
                 let space = tokens::whitespace(arena, " ");
@@ -139,89 +153,209 @@ fn is_nullable(type_node: Option<&Node<'_>>) -> bool {
     }
 }
 
-/// The names of the `$this` properties the initializers mention, following
-/// the `$this->method()` calls they make into methods of the class; none when
-/// one fetches a property by a computed name.
-fn initializer_properties<'t, 'a>(class: &'t StmtClass<'a>, test_classes: &TestClasses) -> Option<HashSet<String>> {
-    let mut methods: HashMap<String, &'t StmtClassMethod<'a>> = HashMap::new();
-    let class_methods = || {
-        class.stmts.iter().flatten().filter_map(|statement| match statement {
-            Node::StmtClassMethod(method) if method.stmt.is_some() => Some((statement, &**method)),
-            _ => None,
-        })
-    };
-    for (_, method) in class_methods() {
-        if let Some(name) = identifier_name(method.name.as_ref()) {
-            methods.insert(name.to_lowercase(), method);
-        }
-    }
-
-    let mut visited: HashSet<usize> = HashSet::new();
-    let mut pending = VecDeque::new();
-    let mut add = |method, pending: &mut _| add_initializer(method, &mut visited, pending);
-    add(constructor(class), &mut pending);
+/// The methods that run on creation: the constructor, `setUp()` and
+/// `setUpBeforeClass()` of a test case, and the autowired ones.
+fn initializer_methods<'t, 'a>(
+    class: &'t StmtClass<'a>,
+    test_classes: &TestClasses,
+) -> std::vec::Vec<&'t StmtClassMethod<'a>> {
+    let mut initializers: std::vec::Vec<&'t StmtClassMethod<'a>> = constructor(class).into_iter().collect();
     if test_classes.is_test_case(class) {
-        add(methods.get("setup").copied(), &mut pending);
-        add(methods.get("setupbeforeclass").copied(), &mut pending);
+        initializers.extend(
+            ["setup", "setupbeforeclass"]
+                .iter()
+                .filter_map(|name| method(class, name)),
+        );
     }
-    for (statement, method) in class_methods() {
-        if is_autowired(statement, method) {
-            add(Some(method), &mut pending);
+    for statement in class.stmts.iter().flatten() {
+        if let Node::StmtClassMethod(method) = statement
+            && is_autowired(statement, method)
+        {
+            initializers.push(method);
         }
     }
+    initializers
+}
 
-    let mut names = HashSet::new();
-    let mut computed = false;
-    while let Some(method) = pending.pop_front() {
-        let Some(body) = method.stmt.as_ref() else {
-            continue;
-        };
-        inspect(body, &mut |node| {
-            match node {
-                Node::ExprPropertyFetch(fetch) => {
-                    if variable_name(fetch.var.as_ref()) != Some("this") {
-                        return true;
-                    }
-                    match fetch.prop.as_ref() {
-                        Some(Node::Identifier(identifier)) => {
-                            names.insert(text(identifier.value).to_string());
-                        }
-                        _ => computed = true,
-                    }
-                }
-                Node::ExprMethodCall(call) => {
-                    if variable_name(call.var.as_ref()) != Some("this") {
-                        return true;
-                    }
-                    let Some(name) = identifier_name(call.method.as_ref()) else {
-                        return true;
-                    };
-                    if let Some(called) = methods.get(&name.to_lowercase()) {
-                        add(Some(called), &mut pending);
-                    }
-                }
-                _ => {}
+/// The class's own method of a lowercase name.
+fn method<'t, 'a>(class: &'t StmtClass<'a>, name: &str) -> Option<&'t StmtClassMethod<'a>> {
+    class.stmts.iter().flatten().find_map(|statement| match statement {
+        Node::StmtClassMethod(method)
+            if identifier_name(method.name.as_ref())
+                .is_some_and(|method_name| method_name.eq_ignore_ascii_case(name)) =>
+        {
+            Some(&**method)
+        }
+        _ => None,
+    })
+}
+
+/// Ports Rector's `ConstructorAssignDetector::isPropertyAssignedConditionally()`:
+/// an initializer assigns the property with `=` anywhere in its body, unless
+/// that first assignment reads the property, or both branches of a top-level
+/// if/else do; else a top-level call of the constructor runs a method of the
+/// class that assigns it as a statement of its own body.
+fn is_assigned_conditionally(class: &StmtClass<'_>, initializers: &[&StmtClassMethod<'_>], name: &str) -> bool {
+    let mut assigned = false;
+    for initializer in initializers {
+        let mut decided = None;
+        for statement in body(initializer) {
+            if is_if_else_assign(statement, name) {
+                decided = Some(true);
+                break;
             }
-            true
-        });
+            inspect(statement, &mut |node| {
+                if decided.is_some() {
+                    return false;
+                }
+                if let Node::ExprAssign(assign) = node
+                    && assigns_property(assign.var.as_ref(), name)
+                {
+                    decided = Some(!reads_assigned_property(
+                        assign.var.as_ref(),
+                        assign.expr.as_ref(),
+                        name,
+                    ));
+                    return false;
+                }
+                true
+            });
+            if decided.is_some() {
+                break;
+            }
+        }
+        if let Some(decided) = decided {
+            assigned = decided;
+        }
     }
-    (!computed).then_some(names)
+    assigned || is_filled_via_constructor_call(class, name)
 }
 
-fn add_initializer<'t, 'a>(
-    method: Option<&'t StmtClassMethod<'a>>,
-    visited: &mut HashSet<usize>,
-    pending: &mut VecDeque<&'t StmtClassMethod<'a>>,
-) {
-    if let Some(method) = method
-        && visited.insert(address(method))
+fn body<'t, 'a>(method: &'t StmtClassMethod<'a>) -> &'t [Node<'a>] {
+    match &method.stmt {
+        Some(Node::StmtStmtList(list)) => list.stmts.as_deref().unwrap_or_default(),
+        _ => &[],
+    }
+}
+
+/// Whether a top-level if/else without elseif assigns the property in both
+/// branches made only of expression statements.
+fn is_if_else_assign(statement: &Node<'_>, name: &str) -> bool {
+    let Node::StmtIf(if_statement) = statement else {
+        return false;
+    };
+    if if_statement
+        .else_if
+        .as_ref()
+        .is_some_and(|else_ifs| !else_ifs.is_empty())
     {
-        pending.push_back(method);
+        return false;
+    }
+    let Some(Node::StmtElse(else_statement)) = &if_statement.r#else else {
+        return false;
+    };
+    assigns_in_statements(if_statement.stmt.as_ref(), name) && assigns_in_statements(else_statement.stmt.as_ref(), name)
+}
+
+fn assigns_in_statements(branch: Option<&Node<'_>>, name: &str) -> bool {
+    let statements = match branch {
+        Some(Node::StmtStmtList(list)) => list.stmts.as_deref().unwrap_or_default(),
+        Some(statement) => std::slice::from_ref(statement),
+        None => return false,
+    };
+    let mut assigned = false;
+    for statement in statements {
+        let Node::StmtExpression(expression) = statement else {
+            return false;
+        };
+        if let Some(Node::ExprAssign(assign)) = &expression.expr
+            && assigns_property(assign.var.as_ref(), name)
+        {
+            assigned = true;
+        }
+    }
+    assigned
+}
+
+/// Whether an assigned variable is the property or an offset of it.
+fn assigns_property(var: Option<&Node<'_>>, name: &str) -> bool {
+    match var {
+        Some(Node::ExprArrayDimFetch(fetch)) => is_local_property_fetch(fetch.var.as_ref(), name),
+        var => is_local_property_fetch(var, name),
     }
 }
 
-fn address(method: &StmtClassMethod<'_>) -> usize {
-    std::ptr::from_ref(method) as *const () as usize
+/// Whether a node is `$this->name`, `$this?->name`, `self::$name` or `static::$name`.
+fn is_local_property_fetch(node: Option<&Node<'_>>, name: &str) -> bool {
+    match node {
+        Some(Node::ExprPropertyFetch(_)) => this_property_name(node) == Some(name),
+        Some(Node::ExprNullsafePropertyFetch(fetch)) => {
+            variable_name(fetch.var.as_ref()) == Some("this")
+                && matches!(&fetch.prop, Some(Node::Identifier(identifier)) if text(identifier.value) == name)
+        }
+        Some(Node::ExprStaticPropertyFetch(fetch)) => {
+            fetch
+                .class
+                .as_ref()
+                .is_some_and(|class| matches!(name_text(class).to_lowercase().as_str(), "self" | "static"))
+                && variable_name(fetch.prop.as_ref()) == Some(name)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `$this->name = ...` reads `$this->name` on its right side.
+fn reads_assigned_property(var: Option<&Node<'_>>, expr: Option<&Node<'_>>, name: &str) -> bool {
+    if this_property_name(var) != Some(name) {
+        return false;
+    }
+    let Some(expr) = expr else {
+        return false;
+    };
+    let mut found = false;
+    inspect(expr, &mut |node| {
+        if this_property_name(Some(node)) == Some(name) {
+            found = true;
+        }
+        !found
+    });
+    found
+}
+
+/// Whether a top-level `$this->method()`, `self::method()` or
+/// `static::method()` statement of the constructor runs a method of the class
+/// that assigns the property as a statement of its own body.
+fn is_filled_via_constructor_call(class: &StmtClass<'_>, name: &str) -> bool {
+    let Some(constructor) = constructor(class) else {
+        return false;
+    };
+    body(constructor).iter().any(|statement| {
+        let Node::StmtExpression(expression) = statement else {
+            return false;
+        };
+        let called = match &expression.expr {
+            Some(Node::ExprMethodCall(call)) if variable_name(call.var.as_ref()) == Some("this") => {
+                identifier_name(call.method.as_ref())
+            }
+            Some(Node::ExprStaticCall(call))
+                if call
+                    .class
+                    .as_ref()
+                    .is_some_and(|class| matches!(name_text(class).to_lowercase().as_str(), "self" | "static")) =>
+            {
+                identifier_name(call.call.as_ref())
+            }
+            _ => None,
+        };
+        let Some(called) = called.and_then(|called| method(class, &called.to_lowercase())) else {
+            return false;
+        };
+        body(called).iter().any(|statement| {
+            matches!(statement, Node::StmtExpression(expression)
+                if matches!(&expression.expr, Some(Node::ExprAssign(assign))
+                    if is_local_property_fetch(assign.var.as_ref(), name)))
+        })
+    })
 }
 
 /// Whether a container calls the method on creation.
@@ -379,6 +513,141 @@ class SomeClass
     private function parse(): void
     {
         $this->name = 'a';
+    }
+}
+",
+            ),
+            // adds null to a property the constructor assigns by reference
+            (
+                "<?php
+class SomeClass
+{
+    private ?array $name;
+    public function __construct(array $name)
+    {
+        $this->name = &$name;
+    }
+}
+",
+                "<?php
+class SomeClass
+{
+    private ?array $name = null;
+    public function __construct(array $name)
+    {
+        $this->name = &$name;
+    }
+}
+",
+            ),
+            // adds null to a property the constructor unsets
+            (
+                "<?php
+class SomeClass
+{
+    public ?string $name;
+    public function __construct()
+    {
+        unset($this->name);
+    }
+}
+",
+                "<?php
+class SomeClass
+{
+    public ?string $name = null;
+    public function __construct()
+    {
+        unset($this->name);
+    }
+}
+",
+            ),
+            // adds null to a property a method called by a method the constructor calls assigns
+            (
+                "<?php
+class SomeClass
+{
+    private ?string $name;
+    public function __construct()
+    {
+        $this->init();
+    }
+    private function init(): void
+    {
+        $this->parse();
+    }
+    private function parse(): void
+    {
+        $this->name = 'a';
+    }
+}
+",
+                "<?php
+class SomeClass
+{
+    private ?string $name = null;
+    public function __construct()
+    {
+        $this->init();
+    }
+    private function init(): void
+    {
+        $this->parse();
+    }
+    private function parse(): void
+    {
+        $this->name = 'a';
+    }
+}
+",
+            ),
+            // adds null to a property the constructor assigns from itself
+            (
+                "<?php
+class SomeClass
+{
+    private ?string $name;
+    public function __construct()
+    {
+        $this->name = $this->name ?? 'a';
+    }
+}
+",
+                "<?php
+class SomeClass
+{
+    private ?string $name = null;
+    public function __construct()
+    {
+        $this->name = $this->name ?? 'a';
+    }
+}
+",
+            ),
+            // keeps a property the constructor assigns conditionally
+            (
+                "<?php
+class SomeClass
+{
+    private ?string $name;
+    public function __construct(bool $flag)
+    {
+        if ($flag) {
+            $this->name = 'a';
+        }
+    }
+}
+",
+                "<?php
+class SomeClass
+{
+    private ?string $name;
+    public function __construct(bool $flag)
+    {
+        if ($flag) {
+            $this->name = 'a';
+        }
     }
 }
 ",
