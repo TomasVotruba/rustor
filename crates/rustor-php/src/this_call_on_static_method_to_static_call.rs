@@ -3,27 +3,43 @@
 //! an instance. The call becomes `static::method()`; a private method, and any
 //! method of a final or anonymous class, becomes `self::method()`. Calls inside
 //! a closure or arrow function are left alone, since their `$this` can be
-//! rebound.
+//! rebound, and so are the calls of a PHPUnit test case, which takes both forms.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprMethodCall, ExprStaticCall, IntoNode, Node, StmtClass};
 use php_parser::token::TokenId;
 use php_parser::version::Version;
+use php_parser::visitor::nsresolver::attributes_resolved_name;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::methodreturn::file_registry;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use rustor_base::rule::internal::{classscope, nodewalk, tokens};
+
+const TEST_CASE_CLASS: &str = "PHPUnit\\Framework\\TestCase";
 
 /// Replaces `$this->staticMethod()` with `static::staticMethod()`.
 #[derive(Default)]
 pub struct ThisCallOnStaticMethodToStaticCall {
     php_version: Option<Version>,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl ThisCallOnStaticMethodToStaticCall {
     pub fn with_version(php_version: Option<Version>) -> Self {
-        ThisCallOnStaticMethodToStaticCall { php_version }
+        ThisCallOnStaticMethodToStaticCall {
+            php_version,
+            class_registry: None,
+        }
+    }
+
+    /// Reaches PHPUnit's TestCase through the project's and the vendor's classes.
+    pub fn with_class_registry(mut self, class_registry: Arc<Registry>) -> Self {
+        self.class_registry = Some(class_registry);
+        self
     }
 }
 
@@ -32,6 +48,7 @@ impl ThisCallOnStaticMethodToStaticCall {
 #[derive(Clone)]
 struct ClassInfo {
     is_final: bool,
+    is_test_case: bool,
     static_methods: HashMap<String, bool>,
 }
 
@@ -48,6 +65,8 @@ impl Rule for ThisCallOnStaticMethodToStaticCall {
             return false;
         }
         let arena = context.arena;
+        let test_cases = test_cases(root, self.class_registry.as_deref());
+        let describe = |class: &StmtClass<'_>| describe(class, &test_cases);
         let mut changed = false;
         classscope::walk_mut(root, &describe, &mut |node, scope| {
             let Node::ExprMethodCall(call) = node else {
@@ -56,7 +75,7 @@ impl Rule for ThisCallOnStaticMethodToStaticCall {
             if scope.kind != classscope::Kind::Class || scope.in_closure {
                 return true;
             }
-            let Some(class) = &scope.class else {
+            let Some(class) = scope.class.as_ref().filter(|class| !class.is_test_case) else {
                 return true;
             };
             let Some(name) = called_name(call) else {
@@ -74,11 +93,35 @@ impl Rule for ThisCallOnStaticMethodToStaticCall {
     }
 }
 
-fn describe(class: &StmtClass<'_>) -> ClassInfo {
+fn describe(class: &StmtClass<'_>, test_cases: &HashSet<String>) -> ClassInfo {
     ClassInfo {
         is_final: class.name.is_none() || classscope::has_final_modifier(class),
+        is_test_case: attributes_resolved_name(&class.attributes).is_some_and(|name| test_cases.contains(name)),
         static_methods: collect_static_methods(class),
     }
+}
+
+/// The classes of the file that are PHPUnit's TestCase or extend it, as Rector's `ClassReflection::is()` reads them.
+fn test_cases(root: &Node<'_>, class_registry: Option<&Registry>) -> HashSet<String> {
+    let file_wide;
+    let class_registry = match class_registry {
+        Some(class_registry) => class_registry,
+        None => {
+            file_wide = file_registry(root);
+            &file_wide
+        }
+    };
+    let mut test_cases = HashSet::new();
+    nodewalk::inspect(root, &mut |node| {
+        if let Node::StmtClass(class) = node
+            && let Some(name) = attributes_resolved_name(&class.attributes)
+            && class_registry.is_subtype_of(name, TEST_CASE_CLASS)
+        {
+            test_cases.insert(name.to_string());
+        }
+        true
+    });
+    test_cases
 }
 
 /// Maps the lowercased name of each static method a class declares to whether
@@ -163,6 +206,92 @@ mod tests {
 
     fn assert(source: &str, expected: &str) {
         assert_rule(&ThisCallOnStaticMethodToStaticCall::default(), source, expected);
+    }
+
+    #[test]
+    fn leaves_the_calls_of_a_test_case_and_of_its_subclasses_alone() {
+        assert(
+            r"<?php
+namespace App;
+
+use PHPUnit\Framework\TestCase;
+
+abstract class TransportTestCase extends TestCase
+{
+    abstract public static function createTransport(): object;
+
+    public function testSend(): void
+    {
+        $transport = $this->createTransport();
+    }
+}
+
+abstract class BridgeTestCase extends TransportTestCase
+{
+    public static function create(): object
+    {
+        return new \stdClass();
+    }
+
+    public function testCreate(): void
+    {
+        $this->create();
+    }
+}
+
+class Other
+{
+    public static function create(): object
+    {
+        return new \stdClass();
+    }
+
+    public function run(): void
+    {
+        $this->create();
+    }
+}",
+            r"<?php
+namespace App;
+
+use PHPUnit\Framework\TestCase;
+
+abstract class TransportTestCase extends TestCase
+{
+    abstract public static function createTransport(): object;
+
+    public function testSend(): void
+    {
+        $transport = $this->createTransport();
+    }
+}
+
+abstract class BridgeTestCase extends TransportTestCase
+{
+    public static function create(): object
+    {
+        return new \stdClass();
+    }
+
+    public function testCreate(): void
+    {
+        $this->create();
+    }
+}
+
+class Other
+{
+    public static function create(): object
+    {
+        return new \stdClass();
+    }
+
+    public function run(): void
+    {
+        static::create();
+    }
+}",
+        );
     }
 
     #[test]
