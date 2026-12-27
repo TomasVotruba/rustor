@@ -4,7 +4,7 @@
 //! The loop must be an `if` as its only statement that either sets a result variable and breaks, or
 //! returns a bool followed by the opposite bool return. The callback is an arrow function, so the
 //! rewrite is only made when that cannot change what the condition reads or writes, the iterated
-//! variable is provably an array and the loop variables are not read after the loop.
+//! variable is provably an array and, unless a return follows the loop, the loop variables are not read after it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -203,11 +203,12 @@ impl Loop<'_, '_> {
     }
 }
 
+/// A loop by reference too: Rector does not check, and the arrow function takes the item by value.
 fn read_loop<'t, 'a>(foreach_node: &'t Node<'a>) -> Option<Loop<'t, 'a>> {
     let Node::StmtForeach(foreach) = foreach_node else {
         return None;
     };
-    if foreach.colon_tkn.is_some() || foreach.ampersand_tkn.is_some() {
+    if foreach.colon_tkn.is_some() {
         return None;
     }
     let value_name = variable_name(foreach.var.as_ref())?;
@@ -295,7 +296,7 @@ fn assign_pattern(previous: &Node<'_>, foreach_node: &Node<'_>, function: &Node<
         return false;
     }
 
-    if !can_fold(&parts, function, checks.types) {
+    if !can_fold(&parts, function, checks.types, true) {
         return false;
     }
     comment_text(foreach_node).is_empty() && comment_text(previous) == token_comments(leading_token(previous))
@@ -314,6 +315,7 @@ fn return_pattern(foreach_node: &Node<'_>, next: &Node<'_>, function: &Node<'_>,
     {
         return false;
     }
+    // the return right after the loop leaves its variables unread, so Rector does not check them
     let Some(parts) = read_loop(foreach_node) else {
         return false;
     };
@@ -331,7 +333,7 @@ fn return_pattern(foreach_node: &Node<'_>, next: &Node<'_>, function: &Node<'_>,
         return false;
     }
 
-    if !can_fold(&parts, function, checks.types) {
+    if !can_fold(&parts, function, checks.types, false) {
         return false;
     }
     comment_text(foreach_node) == token_comments(parts.foreach.foreach_tkn) && comment_text(next).is_empty()
@@ -354,8 +356,8 @@ fn opposite_bool(constant: &str) -> &'static str {
 }
 
 /// The checks both patterns share: the loop iterates a provable array, its variables are not read
-/// outside it, and the condition reads and writes the same things inside an arrow function.
-fn can_fold(parts: &Loop<'_, '_>, function: &Node<'_>, types: &TypeMap) -> bool {
+/// outside it where loop_variables asks, and the condition reads and writes the same things inside an arrow function.
+fn can_fold(parts: &Loop<'_, '_>, function: &Node<'_>, types: &TypeMap, loop_variables: bool) -> bool {
     if variablescope::has_hidden_access(function) {
         return false;
     }
@@ -370,8 +372,14 @@ fn can_fold(parts: &Loop<'_, '_>, function: &Node<'_>, types: &TypeMap) -> bool 
     if !is_array {
         return false;
     }
-    for name in [Some(parts.value_name), parts.key_name].into_iter().flatten() {
-        if bound_by_reference(function, name) || read_outside_loop(function, parts.foreach_node, name) {
+    for name in [Some(parts.value_name), parts.key_name]
+        .into_iter()
+        .flatten()
+        .filter(|_| loop_variables)
+    {
+        if bound_by_reference(function, name, Some(node_id(parts.foreach_node)))
+            || read_outside_loop(function, parts.foreach_node, name)
+        {
             return false;
         }
     }
@@ -558,7 +566,7 @@ fn condition_isolated(condition: &Node<'_>, parts: &Loop<'_, '_>, function: &Nod
     if !isolated {
         return false;
     }
-    !outer_names.iter().any(|name| bound_by_reference(function, name))
+    !outer_names.iter().any(|name| bound_by_reference(function, name, None))
 }
 
 /// Whether a native function takes an outer variable, or an offset of one, other than a loop variable, by reference:
@@ -596,8 +604,8 @@ fn writes_outer_argument(name: &str, arguments: Option<&[Node<'_>]>, is_loop_var
 }
 
 /// Whether a variable may change behind the loop's back: a by-reference parameter, a reference
-/// assignment, a global or static binding, or a by-reference closure capture or foreach target.
-fn bound_by_reference(function: &Node<'_>, name: &str) -> bool {
+/// assignment, a global or static binding, or a by-reference closure capture or foreach target other than the loop.
+fn bound_by_reference(function: &Node<'_>, name: &str, folded: Option<usize>) -> bool {
     for parameter in parameters(function) {
         if let Node::Parameter(parameter) = parameter
             && parameter.ampersand_tkn.is_some()
@@ -623,7 +631,7 @@ fn bound_by_reference(function: &Node<'_>, name: &str) -> bool {
             Node::ExprClosureUse(closure_use) => {
                 bound = bound || (closure_use.ampersand_tkn.is_some() && is_name(closure_use.var.as_ref()))
             }
-            Node::StmtForeach(foreach) => {
+            Node::StmtForeach(foreach) if folded != Some(node_id(node)) => {
                 bound = bound || (foreach.ampersand_tkn.is_some() && is_name(foreach.var.as_ref()))
             }
             Node::ExprArrayItem(item) => bound = bound || (item.ampersand_tkn.is_some() && is_name(item.val.as_ref())),
