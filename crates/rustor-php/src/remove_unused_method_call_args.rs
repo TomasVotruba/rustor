@@ -5,6 +5,9 @@
 //! skipped. An unqualified call to a function declared at the top level of the
 //! same file is trimmed the same way, and so is a call to a native function.
 //! In a closure, a call to a method returning a closure is kept: it may call a mixin's closure.
+//! A call on any other object of exactly one class the flow pass knows, not nullable, as a typed property or a local assigned a `new`,
+//! is trimmed against the method that class declares or inherits, unless it is abstract, reads its arguments or
+//! comes from PHPStan's phar.
 
 mod native;
 
@@ -18,6 +21,7 @@ use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::methodreturn::{collect_returns, file_registry};
 use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::{funcname, localcallee, nodeutil, nodewalk, samefile, sideeffect};
@@ -72,11 +76,26 @@ impl Rule for RemoveUnusedMethodCallArgs {
                 &file_wide_signatures
             }
         };
+        let types = match self.signatures.as_deref() {
+            Some(signatures) => context.types(root, Some(signatures)),
+            None => context.file_types_alone(root),
+        };
+        let typed_plans = typed_receiver_plans(root, &types, signatures);
+        let mut changed = false;
+        if !typed_plans.is_empty() {
+            nodewalk::inspect_mut(root, &mut |node| {
+                if let Some(parameter_names) = typed_plans.get(&node_id(node))
+                    && let Some((arguments, separators)) = call_arguments_mut(node)
+                {
+                    changed |= trim_arguments(context.arena, arguments, separators, parameter_names);
+                }
+                true
+            });
+        }
         let trimmer = Trimmer {
             class_registry,
             signatures,
         };
-        let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             if matches!(node, Node::StmtClass(_)) {
                 changed |= trimmer.trim_class(context.arena, node);
@@ -302,6 +321,61 @@ impl Trimmer<'_> {
         }
         Some(parameter_names.to_vec())
     }
+}
+
+/// The calls on an object neither `$this` nor a `new`, of exactly one class the flow pass knows, that pass more
+/// arguments than the method of that class takes, as Rector reads the method from the caller's type.
+fn typed_receiver_plans(root: &Node<'_>, types: &TypeMap, signatures: &Collector) -> HashMap<usize, Vec<String>> {
+    let mut plans = HashMap::new();
+    nodewalk::inspect(root, &mut |node| {
+        let Node::ExprMethodCall(call) = node else {
+            return true;
+        };
+        let Some(object) = call.var.as_ref() else {
+            return true;
+        };
+        let is_this = matches!(object, Node::ExprVariable(variable)
+            if nodeutil::identifier_name(variable.name.as_ref()) == Some("$this"));
+        if is_this || matches!(unwrap_brackets(object), Node::ExprNew(_)) {
+            return true;
+        }
+        let arguments = call.args.as_deref().unwrap_or_default();
+        if arguments.is_empty() || has_named_argument(arguments) || is_first_class_callable(arguments) {
+            return true;
+        }
+        let Some(known) = types.get(object).or_else(|| types.bound(object)) else {
+            return true;
+        };
+        let [Atom::Class(class_name)] = known.atoms() else {
+            return true;
+        };
+        let Some(method_name) = nodeutil::identifier_name(call.method.as_ref()) else {
+            return true;
+        };
+        let Some(method) = signatures.method(class_name, method_name) else {
+            return true;
+        };
+        let in_phpstan_phar = signatures
+            .declaring_class(class_name, method_name)
+            .and_then(|declaring| signatures.class_file(&declaring))
+            .is_some_and(|(_, file)| file.to_string_lossy().contains("phpstan.phar"));
+        if in_phpstan_phar
+            || method.is_abstract
+            || method.reads_arguments
+            || method.params.iter().any(|parameter| parameter.variadic)
+            || arguments.len() <= method.params.len()
+        {
+            return true;
+        }
+        let parameter_names = method
+            .params
+            .iter()
+            .map(|parameter| format!("${}", parameter.name))
+            .collect();
+        plans.insert(node_id(node), parameter_names);
+        true
+    });
+    plans
 }
 
 type Arguments<'a> = Option<ArenaVec<'a, Node<'a>>>;
@@ -657,6 +731,108 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         assert_rule(&RemoveUnusedMethodCallArgs::new(), source, expected);
+    }
+
+    #[test]
+    fn trims_a_call_on_an_object_of_one_known_class() {
+        check(
+            r"<?php
+namespace App;
+
+class Connection
+{
+    public function keepalive(string $id): void
+    {
+    }
+}
+
+abstract class Base
+{
+    abstract public function run(string $id): void;
+}
+
+class Reader
+{
+    public function read(): iterable
+    {
+        return func_get_args();
+    }
+}
+
+final class Receiver
+{
+    public function __construct(private Connection $connection, private Base $base, private ?Connection $maybe = null)
+    {
+    }
+
+    public function keepalive(string $id, ?int $seconds): void
+    {
+        $this->connection->keepalive($id, $seconds);
+        $this->maybe?->keepalive($id, $seconds);
+        $this->maybe->keepalive($id, $seconds);
+        $this->base->run($id, $seconds);
+        $local = new Connection();
+        $local->keepalive($id, $seconds);
+        (new Reader())->read($id);
+        $reader = new Reader();
+        $reader->read($id);
+        $this->connection()->keepalive($id, $seconds);
+    }
+
+    private function connection(): Connection
+    {
+        return $this->connection;
+    }
+}",
+            r"<?php
+namespace App;
+
+class Connection
+{
+    public function keepalive(string $id): void
+    {
+    }
+}
+
+abstract class Base
+{
+    abstract public function run(string $id): void;
+}
+
+class Reader
+{
+    public function read(): iterable
+    {
+        return func_get_args();
+    }
+}
+
+final class Receiver
+{
+    public function __construct(private Connection $connection, private Base $base, private ?Connection $maybe = null)
+    {
+    }
+
+    public function keepalive(string $id, ?int $seconds): void
+    {
+        $this->connection->keepalive($id);
+        $this->maybe?->keepalive($id, $seconds);
+        $this->maybe->keepalive($id, $seconds);
+        $this->base->run($id, $seconds);
+        $local = new Connection();
+        $local->keepalive($id);
+        (new Reader())->read($id);
+        $reader = new Reader();
+        $reader->read($id);
+        $this->connection()->keepalive($id);
+    }
+
+    private function connection(): Connection
+    {
+        return $this->connection;
+    }
+}",
+        );
     }
 
     #[test]
