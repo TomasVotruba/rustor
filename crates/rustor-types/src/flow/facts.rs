@@ -24,6 +24,8 @@ pub struct Facts<'a> {
     untracked_properties: HashSet<&'a str>,
     /// Properties written or narrowed in the body, which PHPStan types by the last write or check.
     narrowed_properties: HashSet<&'a str>,
+    /// Static properties written or narrowed in the body, by name.
+    narrowed_static_properties: HashSet<&'a str>,
     /// How often the body calls each function or method. PHPStan narrows a repeated call by the checks of the first.
     calls: HashMap<String, usize>,
     /// How often it calls one only to assign the result in a statement, where nothing checks the call.
@@ -68,6 +70,11 @@ impl<'a> Facts<'a> {
 
     pub fn narrows_property(&self, property: &str) -> bool {
         self.narrowed_properties.contains(property)
+    }
+
+    /// Whether the walked code writes or checks a static property of the name.
+    pub fn narrows_static_property(&self, property: &str) -> bool {
+        self.narrowed_static_properties.contains(property)
     }
 
     /// Whether a call is repeated and one of them may be checked.
@@ -155,6 +162,14 @@ impl<'a> Facts<'a> {
         match target {
             Some(Node::ExprPropertyFetch(fetch)) => {
                 self.narrowed_properties.extend(identifier_name(fetch.prop.as_ref()));
+            }
+            // a static property goes by `::name`
+            Some(Node::ExprStaticPropertyFetch(fetch)) => {
+                if let Some(Node::ExprVariable(variable)) = &fetch.prop
+                    && let Some(name) = identifier_name(variable.name.as_ref())
+                {
+                    self.narrowed_static_properties.insert(name.trim_start_matches('$'));
+                }
             }
             Some(Node::ExprArrayDimFetch(fetch)) => self.write_property(fetch.var.as_ref()),
             Some(Node::ExprBrackets(brackets)) => self.write_property(brackets.expr.as_ref()),

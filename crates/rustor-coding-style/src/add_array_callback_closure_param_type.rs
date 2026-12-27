@@ -3014,4 +3014,63 @@ class Pass
             source.replace("function ($result)", "function (array $result)")
         );
     }
+
+    /// symfony/symfony: ErrorDumpCommand filters the keys of `Response::$statusTexts`, which PHPStan reads by its
+    /// `@var`; a static property the function writes is read by the write, which the pass does not follow.
+    #[test]
+    fn types_the_items_of_a_documented_static_property() {
+        let source = r#"<?php
+namespace App;
+
+class Response
+{
+    /**
+     * @var array<int, string>
+     */
+    public static array $statusTexts = [200 => 'OK'];
+
+    /**
+     * @var string[]
+     */
+    public static $verbs = ['GET'];
+
+    /**
+     * @var list<int>
+     */
+    private static $own = [];
+
+    public function own()
+    {
+        return array_map(static fn ($own) => $own, self::$own);
+    }
+
+    public function written()
+    {
+        self::$own = ['x'];
+
+        return array_map(static fn ($written) => $written, self::$own);
+    }
+}
+
+final class Dumper
+{
+    public function codes()
+    {
+        $codes = array_filter(array_keys(Response::$statusTexts), static fn ($code) => $code >= 400);
+
+        return array_map(static fn ($verb) => $verb, Response::$verbs);
+    }
+}"#;
+        let expected = source
+            .replace("fn ($own)", "fn (int $own)")
+            .replace("fn ($code)", "fn (int $code)")
+            .replace("fn ($verb)", "fn (string $verb)");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
 }
