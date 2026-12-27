@@ -262,8 +262,8 @@ impl<'a> Flow<'a, '_> {
         self.called(name, returned)
     }
 
-    /// The array PHPStan reads a method call as by its items: those the method's `@return` documents where it declares
-    /// `array` or nothing, or those of a built-in method.
+    /// The type PHPStan reads a method call as by the method's `@return`: the classes it names where the method
+    /// declares no type, or the array by its items where it declares `array` or nothing, or those of a built-in method.
     pub(super) fn documented_return(&self, object: Option<&Type>, method: Option<&Node<'_>>) -> Option<Type> {
         let receiver = self.receiver(object?)?;
         let name = identifier_name(method)?;
@@ -278,7 +278,11 @@ impl<'a> Flow<'a, '_> {
                 .into(),
             );
         }
-        let (key, items) = match signatures.declared_method(&receiver.class_name, name) {
+        let declared = signatures.declared_method(&receiver.class_name, name);
+        if let Some(classes) = declared.and_then(documented_classes) {
+            return Some(classes);
+        }
+        let (key, items) = match declared {
             Some(declared) => (
                 Type::parse(&declared.doc_return_array_keys),
                 Type::parse(&declared.doc_return_array_items)?,
@@ -779,6 +783,24 @@ fn by_reference<'p>(
             by_reference && (index == position || (variadic && index < position))
         }),
     }
+}
+
+/// The classes, and null, a method declaring no return type names in its `@return`; None for any other type.
+fn documented_classes(declared: &Method) -> Option<Type> {
+    let documented = declared.doc_return_type.as_str();
+    // the docblock types PHPStan reads that a name resolved in a namespace hides
+    let is_doc_type = |member: &str| {
+        let short = member.rsplit('\\').next().unwrap_or(member).to_ascii_lowercase();
+        ["list", "scalar", "numeric", "number"].contains(&short.as_str())
+    };
+    if !declared.return_type.source.is_empty() || declared.returns_template || documented.split('|').any(is_doc_type) {
+        return None;
+    }
+    let parsed = Type::parse(documented)?;
+    let atoms = parsed.atoms();
+    (atoms.iter().all(|atom| matches!(atom, Atom::Class(_) | Atom::Null))
+        && atoms.iter().any(|atom| matches!(atom, Atom::Class(_))))
+    .then_some(parsed)
 }
 
 /// A `@var` type where it fits the declared one, null added when the declared type takes it; else the declared one.

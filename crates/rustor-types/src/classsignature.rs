@@ -210,6 +210,8 @@ struct Class {
     class_constants: HashMap<String, ClassConstant>,
     /// The method names of the class docblock's `@method` tags, as written
     method_tags: Vec<String>,
+    /// The classes the class docblock's `@mixin` tags name, normalized
+    mixins: Vec<String>,
 }
 
 /// What a class constant declares, for a rule that writes its value out
@@ -907,6 +909,42 @@ impl Collector {
             .map(|declaration| declaration.method_tags.as_slice())
     }
 
+    /// The one class the `@mixin` tags of the class and of its parents name, normalized, where a call of the method
+    /// reaches it: the class, its parents and their traits are known and none declares the method.
+    pub fn mixin_for(&self, class_fqn: &str, method_name: &str) -> Option<&str> {
+        let method_key = method_name.to_lowercase();
+        let mut mixins = Vec::new();
+        let mut seen = HashSet::new();
+        let mut name = normalize(class_fqn);
+        while !name.is_empty() && seen.insert(name.clone()) {
+            let declaration = self.class(&name)?;
+            if declaration.ambiguous || declaration.is_interface || declaration.methods.contains_key(&method_key) {
+                return None;
+            }
+            if declaration.uses_traits && declaration.traits.is_empty() {
+                return None;
+            }
+            for trait_name in &declaration.traits {
+                let declares = match self.trait_methods.get(trait_name) {
+                    Some(methods) => methods.as_ref()?.contains_key(&method_key),
+                    None => {
+                        let vendor = self.vendor.as_ref()?;
+                        vendor.trait_declaration(trait_name)?.0.contains_key(&method_key)
+                    }
+                };
+                if declares {
+                    return None;
+                }
+            }
+            mixins.extend(declaration.mixins.iter().map(String::as_str));
+            name.clone_from(&declaration.parent);
+        }
+        match mixins[..] {
+            [mixin] => Some(mixin),
+            _ => None,
+        }
+    }
+
     /// Whether a class-like of the name is collected, autoloaded from vendor or one of the known vendor stubs.
     pub fn declares(&self, class_fqn: &str) -> bool {
         self.class(&normalize(class_fqn)).is_some()
@@ -1137,6 +1175,7 @@ impl Collector {
             crate::docblock::doc_comment(crate::docblock::class_leading_token(node)).map(|(_, comment)| comment);
         declared.entity_document = class_doc.is_some_and(is_entity_document);
         declared.method_tags = class_doc.map(method_tag_names).unwrap_or_default();
+        declared.mixins = class_doc.map(|doc| mixin_classes(doc, imports)).unwrap_or_default();
         let class_no_named_arguments = class_doc.is_some_and(|comment| comment.contains("@no-named-arguments"));
         let inherits = node.extends.is_some() || node.implements.is_some();
         let constants = (!inherits).then(|| constant_values(node.stmts.as_deref().unwrap_or_default()));
@@ -1525,6 +1564,19 @@ fn flags_value(expr: &Node<'_>) -> Option<u32> {
 
 /// The method names of the `@method` tags of a docblock: the name right before the parameter list, after an
 /// optional `static` and return type.
+/// The classes of a docblock's `@mixin` tags, normalized; a tag naming anything but one class is left out.
+fn mixin_classes(doc: &str, imports: &Imports) -> Vec<String> {
+    doc.split('\n')
+        .filter_map(crate::docblock::parse_tag_line)
+        .filter(|tag| matches!(tag.name.as_str(), "@mixin" | "@phpstan-mixin" | "@psalm-mixin"))
+        .filter_map(|tag| {
+            let name = tag.description.split_whitespace().next()?;
+            is_doc_class_name(name).then(|| imports.resolve(name)).flatten()
+        })
+        .map(|name| normalize(&name))
+        .collect()
+}
+
 fn method_tag_names(doc: &str) -> Vec<String> {
     let mut names = Vec::new();
     for line in doc.lines() {

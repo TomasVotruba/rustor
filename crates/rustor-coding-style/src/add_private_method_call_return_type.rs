@@ -778,6 +778,13 @@ impl ClassInfo {
             }
             return self.constant_types.get(constant_name).cloned();
         }
+        // Rector reads a literal on its own, an expression like `!$a` is no literal
+        if !matches!(
+            expr,
+            Node::ScalarString(_) | Node::ScalarLnumber(_) | Node::ScalarDnumber(_) | Node::ExprArray(_)
+        ) {
+            return None;
+        }
         scalar_literal_type(expr)
     }
 }
@@ -993,6 +1000,15 @@ mod tests {
     #[test]
     fn leaves_a_scalar_return_untouched() {
         let source = handle("return 5;", ": array");
+        check(&source, &source);
+    }
+
+    #[test]
+    fn leaves_a_negation_next_to_a_call_untouched() {
+        let source = handle(
+            "if ($x) {\n            return ! $this->build($x);\n        }\n        return $this->build($x);",
+            ": bool",
+        );
         check(&source, &source);
     }
 
@@ -1528,6 +1544,84 @@ final class Lock
         let rule = AddPrivateMethodCallReturnType::with_collector(Some(Version::new(8, 2)), Arc::new(signatures));
         // Rector's rule takes no `false`, and the bool rule reads the native type, which the `@var` is not
         assert_rule(&rule, &source("", ""), &source(": string", ""));
+    }
+
+    #[test]
+    fn types_a_call_on_a_documented_call_or_through_a_mixin() {
+        let source = |types: [&str; 5]| {
+            format!(
+                "<?php
+namespace App;
+
+interface Repo {{ public function get(string $key): mixed; }}
+
+/**
+ * @mixin \\Redis
+ */
+abstract class Connection
+{{
+    public function command($method) {{ return 1; }}
+}}
+
+final class Lock
+{{
+    /** @var Connection */
+    private $redis;
+    /** @var Repo */
+    private $cache;
+
+    private function owner(){}
+    {{
+        return $this->redis->get('x');
+    }}
+
+    private function size(){}
+    {{
+        return $this->connection()->llen('q');
+    }}
+
+    private function cached(){}
+    {{
+        return $this->resolveCache()->get('x');
+    }}
+
+    private function nullable(){}
+    {{
+        return $this->maybe()->get('x');
+    }}
+
+    private function own(){}
+    {{
+        return $this->redis->command('x');
+    }}
+
+    /** @return Connection */
+    private function connection()
+    {{
+        return $this->redis;
+    }}
+
+    /** @return Repo */
+    private function resolveCache()
+    {{
+        return $this->cache;
+    }}
+
+    /** @return Repo|null */
+    private function maybe()
+    {{
+        return $this->cache;
+    }}
+}}",
+                types[0], types[1], types[2], types[3], types[4]
+            )
+        };
+        let mut signatures = Collector::new();
+        with_root(&source([""; 5]), |_, root| signatures.collect(root));
+        let rule = AddPrivateMethodCallReturnType::with_collector(Some(Version::new(8, 3)), Arc::new(signatures));
+        // as PHPStan, through the `@return` of the call and the `@mixin` of the class; not on what may be null
+        let expected = source([": mixed", ": \\Redis|int|false", ": mixed", "", ""]);
+        assert_rule(&rule, &source([""; 5]), &expected);
     }
 
     #[test]
