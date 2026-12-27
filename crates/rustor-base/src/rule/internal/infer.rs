@@ -11,7 +11,7 @@ use crate::rule::internal::scope::{self, Scope};
 use crate::rule::internal::types::Types;
 use std::collections::HashMap;
 
-use php_parser::ast::{ExprTernary, Node};
+use php_parser::ast::{ExprFunctionCall, ExprTernary, Node};
 
 use super::flow::Kind;
 use super::flow::{Type, TypeMap};
@@ -172,9 +172,9 @@ impl<'t, 'a> Inferrer<'_> {
                 members.extend(self.infer(coalesce.right.as_ref()?, scope)?);
                 Some(members)
             }
-            Node::ExprFunctionCall(_) => match nativefunction::call_return_type(expr) {
+            Node::ExprFunctionCall(call) => match nativefunction::call_return_type(expr) {
                 Some(type_name) => Some(type_members(type_name)),
-                None => self.leaf(expr, scope),
+                None => self.min_max(call, scope).or_else(|| self.leaf(expr, scope)),
             },
             // PHPStan reads the type a method declares, not its body
             Node::ExprMethodCall(call) => self.declared_return(call.var.as_ref()?, call.method.as_ref(), scope),
@@ -197,6 +197,116 @@ impl<'t, 'a> Inferrer<'_> {
                 _ => vec!["int".to_string(), "float".to_string()],
             }),
             _ => self.leaf(expr, scope),
+        }
+    }
+
+    /// The numbers `max()` or `min()` of two or more numbers returns, as PHPStan joins its arguments, when their
+    /// docblocks tell no other numbers.
+    fn min_max(&self, call: &ExprFunctionCall<'_>, scope: &Scope<'t, 'a>) -> Option<Members> {
+        let name = text(super::funccall::single_name_part(call.function.as_ref())?.value).to_ascii_lowercase();
+        let arguments = crate::rule::internal::callarg::positional_arguments(call.args.as_deref()?)?;
+        if !["max", "min"].contains(&name.as_str()) || arguments.len() < 2 {
+            return None;
+        }
+        let (mut int, mut float) = (false, false);
+        for argument in arguments {
+            let argument = argument.expr.as_ref()?;
+            let native = self.infer(argument, scope)?;
+            // a rule reading docblocks may see another type: left to neither
+            if self.documented_numbers(argument, scope)? != native {
+                return None;
+            }
+            for member in native {
+                match member.as_str() {
+                    "int" => int = true,
+                    "float" => float = true,
+                    _ => return None,
+                }
+            }
+        }
+        // PHPStan writes the int first
+        let members = [("int", int), ("float", float)]
+            .into_iter()
+            .filter(|(_, held)| *held)
+            .map(|(member, _)| member.to_string())
+            .collect::<Members>();
+        (!members.is_empty()).then_some(members)
+    }
+
+    /// What an argument of `max()` or `min()` holds, as PHPStan reads it with docblocks: a `$this` method declaring
+    /// no type returns the number its `@return` names, in arithmetic too.
+    fn documented_numbers(&self, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<Members> {
+        let (operator, left, right) = match expr {
+            Node::ExprBrackets(brackets) => return self.documented_numbers(brackets.expr.as_ref()?, scope),
+            Node::ExprMethodCall(_) => {
+                return self
+                    .documented_this_return(expr, scope)
+                    .map(|number| vec![number.to_string()])
+                    .or_else(|| self.infer(expr, scope));
+            }
+            Node::ExprBinaryPlus(node) => (Operator::Plus, node.left.as_ref()?, node.right.as_ref()?),
+            Node::ExprBinaryMinus(node) => (Operator::Minus, node.left.as_ref()?, node.right.as_ref()?),
+            Node::ExprBinaryMul(node) => (Operator::Mul, node.left.as_ref()?, node.right.as_ref()?),
+            Node::ExprBinaryDiv(node) => (Operator::Div, node.left.as_ref()?, node.right.as_ref()?),
+            _ => return self.infer(expr, scope),
+        };
+        let operand = |side: &Node<'_>| match self.documented_this_return(side, scope) {
+            Some("int") => Some(Operand::Int),
+            Some(_) => Some(Operand::Float),
+            None if matches!(side, Node::ExprBinaryPlus(_) | Node::ExprBinaryMinus(_)) => {
+                match self.documented_numbers(side, scope)?.as_slice() {
+                    [only] if only == "int" => Some(Operand::Int),
+                    [only] if only == "float" => Some(Operand::Float),
+                    _ => Some(Operand::Number),
+                }
+            }
+            None => self.operand(side, scope),
+        };
+        arithmetic_members(operator, operand(left)?, operand(right)?)
+    }
+
+    /// The `int` or `float` the `@return` of a `$this` method declaring no type names.
+    fn documented_this_return(&self, expr: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<&'static str> {
+        let Node::ExprMethodCall(call) = expr else {
+            return None;
+        };
+        if variable_name(call.var.as_ref()?) != Some("$this") {
+            return None;
+        }
+        let name = identifier_name(call.method.as_ref())?;
+        let statements = match scope.class_like? {
+            Node::StmtClass(class) => class.stmts.as_deref(),
+            Node::StmtTrait(declaration) => declaration.stmts.as_deref(),
+            _ => None,
+        };
+        let own = statements
+            .unwrap_or_default()
+            .iter()
+            .find_map(|statement| match statement {
+                Node::StmtClassMethod(method) if identifier_name(method.name.as_ref())?.eq_ignore_ascii_case(name) => {
+                    Some(method)
+                }
+                _ => None,
+            });
+        let documented = match own {
+            Some(method) => {
+                if method.return_type.is_some() {
+                    return None;
+                }
+                super::arraydoc::tag_type(super::docblock::leading_token(method), "@return", "")?
+            }
+            None => {
+                let declared = self.signatures?.trait_method(&scope.class_name, name)?;
+                if !declared.return_type.source.is_empty() {
+                    return None;
+                }
+                declared.doc_return_type.clone()
+            }
+        };
+        match documented.to_ascii_lowercase().as_str() {
+            "int" | "integer" => Some("int"),
+            "float" | "double" => Some("float"),
+            _ => None,
         }
     }
 
@@ -245,17 +355,7 @@ impl<'t, 'a> Inferrer<'_> {
         right: &Node<'_>,
         scope: &Scope<'t, 'a>,
     ) -> Option<Members> {
-        let left = self.operand(left, scope)?;
-        let right = self.operand(right, scope)?;
-        let members: &[&str] = match (left, right) {
-            (Operand::Array, Operand::Array) if operator == Operator::Plus => &["array"],
-            (Operand::Array, _) | (_, Operand::Array) => return None,
-            (Operand::Float, _) | (_, Operand::Float) => &["float"],
-            (Operand::Int, Operand::Int) if operator != Operator::Div => &["int"],
-            (Operand::Mixed, Operand::Mixed) if operator == Operator::Plus => &["float", "int", "array"],
-            _ => &["int", "float"],
-        };
-        Some(members.iter().map(|member| (*member).to_string()).collect())
+        arithmetic_members(operator, self.operand(left, scope)?, self.operand(right, scope)?)
     }
 
     /// A ternary holds either branch, the one a check selects narrowed by it. A short ternary holds its
@@ -390,6 +490,19 @@ enum Operator {
     Minus,
     Mul,
     Div,
+}
+
+/// The type of `+`, `-`, `*` or `/` of the operands, spelled as Rector writes it.
+fn arithmetic_members(operator: Operator, left: Operand, right: Operand) -> Option<Members> {
+    let members: &[&str] = match (left, right) {
+        (Operand::Array, Operand::Array) if operator == Operator::Plus => &["array"],
+        (Operand::Array, _) | (_, Operand::Array) => return None,
+        (Operand::Float, _) | (_, Operand::Float) => &["float"],
+        (Operand::Int, Operand::Int) if operator != Operator::Div => &["int"],
+        (Operand::Mixed, Operand::Mixed) if operator == Operator::Plus => &["float", "int", "array"],
+        _ => &["int", "float"],
+    };
+    Some(members.iter().map(|member| (*member).to_string()).collect())
 }
 
 /// What an arithmetic operand holds.

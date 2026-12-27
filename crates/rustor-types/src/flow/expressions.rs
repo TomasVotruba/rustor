@@ -1175,6 +1175,15 @@ fn literal_key(literal: &[u8]) -> Option<Type> {
 
 /// An operand PHPStan reads as `mixed` when this pass does not know it: an untyped variable, property or call.
 fn is_untyped_read(expr: &Node<'_>) -> bool {
+    match expr {
+        // an assignment holds what it assigns, a ternary either branch
+        Node::ExprAssign(assign) => return assign.expr.as_ref().is_some_and(is_untyped_read),
+        Node::ExprTernary(ternary) => {
+            return ternary.if_true.as_ref().is_some_and(is_untyped_read)
+                && ternary.if_false.as_ref().is_some_and(is_untyped_read);
+        }
+        _ => {}
+    }
     matches!(
         expr,
         Node::ExprVariable(_)

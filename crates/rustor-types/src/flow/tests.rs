@@ -555,6 +555,18 @@ fn adds_an_untyped_read_to_a_number_as_mixed() {
     );
 }
 
+#[test]
+fn adds_an_assignment_or_a_ternary_of_untyped_reads_as_mixed() {
+    assert_eq!(
+        returned(
+            "function run($query) { $total = 0; $total += $count = $query->delete(); return $total; }
+            function pick($query, $soft) { $total = 0; $total += $soft ? $query->forceDelete() : $query->delete(); return $total; }
+            function one($query, $soft) { $total = 0; $total += $soft ? $query->delete() : 1; return $total; }"
+        ),
+        ["int|float", "int|float", "-"]
+    );
+}
+
 /// The returned types of a method body in a class with properties and methods of every kind.
 fn returned_in_class(body: &str) -> String {
     let source = format!(
