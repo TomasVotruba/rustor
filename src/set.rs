@@ -401,6 +401,14 @@ const NAMED_ARGS: &[&str] = &[
     "explicit-attribute-named-args",
 ];
 
+/// Rector set `pest-code-quality`.
+const PEST_CODE_QUALITY: &[&str] = &[
+    "pest-to-equal-to-to-be",
+    "pest-expect-identical-to-to-be",
+    "pest-to-be-to-specific-matcher",
+    "pest-expect-count-to-have-count",
+];
+
 /// Rector set `pest-composer-based`.
 const PEST_COMPOSER_BASED: &[&str] = &[
     "pest-tap-to-defer",
@@ -1252,6 +1260,7 @@ pub const SETS: &[(&str, &[&str])] = &[
     ("downgrade-php85", DOWNGRADE_PHP85),
     ("downgrade-php86", DOWNGRADE_PHP86),
     ("named-args", NAMED_ARGS),
+    ("pest-code-quality", PEST_CODE_QUALITY),
     ("pest-composer-based", PEST_COMPOSER_BASED),
     ("php-polyfills", PHP_POLYFILLS),
     ("php-version-based", PHP_VERSION_BASED),

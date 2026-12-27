@@ -572,10 +572,14 @@ parameter-bag-typed-get-method-call Rector\Symfony\CodeQuality\Rector\MethodCall
 parent-test-class-constructor Rector\PHPUnit\PHPUnit100\Rector\Class_\ParentTestClassConstructorRector
 parenthesize-nested-ternary Rector\Php74\Rector\Ternary\ParenthesizeNestedTernaryRector
 parse-str-with-result-argument Rector\Php72\Rector\FuncCall\ParseStrWithResultArgumentRector
+pest-expect-count-to-have-count Rector\Pest\CodeQuality\Rector\Expression\ExpectCountToHaveCountRector
+pest-expect-identical-to-to-be Rector\Pest\CodeQuality\Rector\Expression\ExpectIdenticalToToBeRector
 pest-expect-object-to-have-method-to-class Rector\Pest\Pest30\Rector\MethodCall\ExpectObjectToHaveMethodToClassRector
 pest-remove-covers-nothing Rector\Pest\Pest40\Rector\MethodCall\RemoveCoversNothingRector
 pest-tap-to-defer Rector\Pest\Pest30\Rector\MethodCall\TapToDeferRector
 pest-theme-to-printer Rector\Pest\Pest30\Rector\MethodCall\ThemeToPrinterRector
+pest-to-be-to-specific-matcher Rector\Pest\CodeQuality\Rector\MethodCall\ToBeToSpecificMatcherRector
+pest-to-equal-to-to-be Rector\Pest\CodeQuality\Rector\MethodCall\ToEqualToToBeRector
 pest-uses-compact-to-printer-compact Rector\Pest\Pest30\Rector\Expression\UsesCompactToPrinterCompactRector
 php4-constructor-to-construct Rector\Php70\Rector\ClassMethod\Php4ConstructorRector
 pow-to-exp Rector\Php56\Rector\FuncCall\PowToExpRector
