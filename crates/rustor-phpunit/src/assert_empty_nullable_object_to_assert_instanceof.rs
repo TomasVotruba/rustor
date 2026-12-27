@@ -3,17 +3,22 @@
 //! becomes `$this->assertInstanceOf(\App\User::class, $user)`. The class must be
 //! proven from the code: a nullable typed parameter, property or `$this` method
 //! return, a property documented so in its `@var`, or a local assigned only
-//! `new Foo` or `null`.
+//! `new Foo` or `null`. Where the next statement already asserts that class, the
+//! assertion is dropped instead, or kept when it has a message or a comment.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use php_parser::ast::Node;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::phpunit::{TestClasses, call_name, call_positional_arguments, class_constant};
+use rustor_base::rule::internal::nodewalk::{leading_token, remove_statements, rewrite_statements, set_leading_trivia};
+use rustor_base::rule::internal::phpunit::{
+    AddedAsserts, TestClasses, call_name, call_positional_arguments, class_constant, variable_name,
+};
 use rustor_base::rule::internal::scope::walk;
+use rustor_base::rule::internal::tokens::whitespace_only;
 
 const ASSERT_NAMES: [&str; 2] = ["assertNotEmpty", "assertNotNull"];
 
@@ -38,12 +43,12 @@ impl Rule for AssertEmptyNullableObjectToAssertInstanceof {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
-        let classes = nullable_classes(root, context, &test_classes);
+        let mut classes = nullable_classes(root, context, &test_classes);
         if classes.is_empty() {
             return false;
         }
         let arena = context.arena;
-        let mut changed = false;
+        let mut changed = drop_repeated(root, context, &mut classes);
         test_classes.inspect_assert_calls(arena, root, &mut |call| {
             let Some(class_name) = call_key(call.node).and_then(|key| classes.get(&key)) else {
                 return;
@@ -88,6 +93,66 @@ fn nullable_classes(root: &Node<'_>, context: &FileContext<'_>, test_classes: &T
         }
     });
     classes
+}
+
+/// Drops the candidates the next statement repeats as `assertInstanceOf()`, and
+/// takes them out of classes, so one kept for its message or comment stays as is.
+fn drop_repeated<'a>(root: &mut Node<'a>, context: &FileContext<'a>, classes: &mut HashMap<usize, String>) -> bool {
+    let mut changed = false;
+    rewrite_statements(root, &mut |statements| {
+        let mut dropped = HashSet::new();
+        for index in 1..statements.len() {
+            let [statement, next] = &mut statements[index - 1..=index] else {
+                continue;
+            };
+            let Some(key) = repeated_key(statement, next, classes) else {
+                continue;
+            };
+            classes.remove(&key);
+            if !has_message(statement) && !has_leading_comment(statement) && !has_leading_comment(next) {
+                dropped.insert(key);
+                // keeps the blank line above the dropped assert
+                let whitespace = leading_token(statement).and_then(|leading| leading.free_floating);
+                set_leading_trivia(context.arena, next, whitespace);
+            }
+        }
+        if dropped.is_empty() {
+            return;
+        }
+        changed = true;
+        remove_statements(context.arena, statements, &mut |statement| {
+            statement_call(statement).is_some_and(|(key, _)| dropped.contains(&key))
+        });
+    });
+    changed
+}
+
+/// The key of a candidate statement whose class the next statement asserts on the same variable.
+fn repeated_key(statement: &Node<'_>, next: &Node<'_>, classes: &HashMap<usize, String>) -> Option<usize> {
+    let (key, call) = statement_call(statement)?;
+    let class_name = classes.get(&key)?;
+    let argument = call_positional_arguments(call)?.first()?.expr.as_ref()?;
+    let mut asserts = AddedAsserts::default();
+    asserts.add(variable_name(argument)?, class_name.trim_start_matches('\\'));
+    asserts.is_redundant(next).then_some(key)
+}
+
+fn has_message(statement: &Node<'_>) -> bool {
+    statement_call(statement)
+        .and_then(|(_, call)| call_positional_arguments(call))
+        .is_none_or(|arguments| arguments.len() > 1)
+}
+
+fn has_leading_comment(statement: &Node<'_>) -> bool {
+    leading_token(statement).is_none_or(|leading| !whitespace_only(leading.free_floating))
+}
+
+fn statement_call<'t, 'a>(statement: &'t Node<'a>) -> Option<(usize, &'t Node<'a>)> {
+    let Node::StmtExpression(expression) = statement else {
+        return None;
+    };
+    let call = expression.expr.as_ref()?;
+    Some((call_key(call)?, call))
 }
 
 fn call_key(node: &Node<'_>) -> Option<usize> {
@@ -164,5 +229,93 @@ mod tests {
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    /** @var User|null */\n    private $user;\n    public function test() {\n        $this->assertNotNull($this->user);\n    }\n}\n",
             "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    /** @var User|null */\n    private $user;\n    public function test() {\n        $this->assertInstanceOf(\\User::class, $this->user);\n    }\n}\n",
         );
+    }
+
+    /// Wraps the statements in a test method after a nullable local.
+    fn test_method(statements: &str) -> String {
+        format!(
+            r"<?php
+namespace App;
+final class SomeTest extends \PHPUnit\Framework\TestCase {{
+    public function test() {{
+        $error = null;
+        try {{
+            run();
+        }} catch (SomeException $e) {{
+            $error = $e;
+        }}
+{statements}
+    }}
+}}
+"
+        )
+    }
+
+    fn assert_statements(source: &str, expected: &str) {
+        assert_rule(
+            &AssertEmptyNullableObjectToAssertInstanceof::default(),
+            &test_method(source),
+            &test_method(expected),
+        );
+    }
+
+    #[test]
+    fn drops_an_assert_the_next_line_repeats() {
+        assert_statements(
+            r"        $this->assertNotNull($error);
+        $this->assertInstanceOf(SomeException::class, $error);
+        $this->assertSame('message', $error->getMessage());",
+            r"        $this->assertInstanceOf(SomeException::class, $error);
+        $this->assertSame('message', $error->getMessage());",
+        );
+    }
+
+    #[test]
+    fn keeps_the_blank_line_above_the_dropped_assert() {
+        assert_statements(
+            r"
+        $this->assertNotNull($error);
+        $this->assertInstanceOf(SomeException::class, $error);",
+            r"
+        $this->assertInstanceOf(SomeException::class, $error);",
+        );
+    }
+
+    #[test]
+    fn drops_the_first_statement_of_a_block() {
+        assert_statements(
+            r"        if (rand()) {
+            $this->assertNotNull($error);
+            self::assertInstanceOf(SomeException::class, $error);
+        }",
+            r"        if (rand()) {
+            self::assertInstanceOf(SomeException::class, $error);
+        }",
+        );
+    }
+
+    #[test]
+    fn keeps_a_repeated_assert_with_a_message_or_a_comment() {
+        for assert in [
+            "        $this->assertNotNull($error, 'No exception');",
+            "        // the exception is required\n        $this->assertNotNull($error);",
+            "        $this->assertNotNull($error); // required",
+        ] {
+            let statements = format!("{assert}\n        $this->assertInstanceOf(SomeException::class, $error);");
+            assert_statements(&statements, &statements);
+        }
+    }
+
+    #[test]
+    fn converts_before_an_assert_of_another_class_or_variable() {
+        for next in [
+            "        $this->assertInstanceOf(OtherException::class, $error);",
+            "        $this->assertInstanceOf(SomeException::class, $other);",
+        ] {
+            assert_statements(
+                &format!("        $this->assertNotNull($error);\n{next}"),
+                &format!("        $this->assertInstanceOf(\\App\\SomeException::class, $error);\n{next}"),
+            );
+        }
     }
 }

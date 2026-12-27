@@ -234,6 +234,9 @@ Two phpunit rules differ from Rector on purpose, as in reco:
   ([rector-phpunit#862](https://github.com/rectorphp/rector-phpunit/pull/862)): `at($index)` is a call index, so all
   `at()` expectations of a mock collapse into one `exactly(n)` expectation, or none changes.
 
+A third one differs in rustor only: `AssertEmptyNullableObjectToAssertInstanceofRector` drops the `assertNotNull()` when
+the next statement already is the same `assertInstanceOf()`, where Rector writes that assert twice.
+
 Three core rules are smarter than Rector's on purpose, so do not compare their output with Rector or change them to match:
 
 - `ReadOnlyPropertyRector` (`add-readonly-private-property`) keeps a property writable when reflection or a bound closure
