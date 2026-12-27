@@ -2670,6 +2670,51 @@ final class Names
         );
     }
 
+    /// laravel/framework: Relation::buildMorphMapFromModels() maps a `?array` parameter documented
+    /// `array<array-key, class-string<Model>>|null` once `is_null()` returned on null.
+    #[test]
+    fn types_the_items_of_a_nullable_documented_parameter_checked_for_null() {
+        let source = r#"<?php
+namespace App;
+
+final class Models
+{
+    /** @param array<array-key, class-string<\App\Models>>|null $models */
+    public static function build(?array $models = null)
+    {
+        if (is_null($models) || ! array_is_list($models)) {
+            return $models;
+        }
+        return array_map(function ($model) { return new $model(); }, $models);
+    }
+
+    /** @param array<int, string>|null $names */
+    public function identical(?array $names = null): array
+    {
+        if ($names === null) {
+            return [];
+        }
+        return array_map(function ($name) { return $name; }, $names);
+    }
+
+    /** @param array<int, string>|null $unchecked */
+    public function unchecked(?array $unchecked = null): array
+    {
+        return array_filter($unchecked, function ($maybe) { return $maybe !== ''; });
+    }
+}"#;
+        let expected = source
+            .replace("function ($model)", "function (string $model)")
+            .replace("function ($name)", "function (string $name)");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
+
     #[test]
     fn skips_a_parameter_cast_to_the_same_type() {
         let rule = AddArrayCallbackClosureParamType::new(None);
