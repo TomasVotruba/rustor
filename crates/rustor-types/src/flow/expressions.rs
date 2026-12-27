@@ -382,7 +382,17 @@ impl<'a> Flow<'a, '_> {
             }
             Node::ExprBinaryCoalesce(coalesce) => {
                 let left = coalesce.left.as_ref()?;
-                let (value, throws) = self.coalesce(left, coalesce.right.as_ref()?, false);
+                let right = coalesce.right.as_ref()?;
+                let (value, throws) = self.coalesce(left, right, false);
+                // `$items ?? []` holds the items PHPStan reads the array as
+                let is_empty =
+                    matches!(right, Node::ExprArray(array) if array.items.as_deref().unwrap_or_default().is_empty());
+                let documented = self
+                    .documented_value(left)
+                    .filter(|_| is_empty)
+                    .map(|documented| documented.without_null())
+                    .filter(|documented| matches!(documented.atoms(), [Atom::Array(Some(_))]));
+                self.document(expr, documented);
                 if throws
                     && let Some(place) = Place::of(left)
                     && let Some(mut env) = self.env.take()
@@ -563,6 +573,17 @@ impl<'a> Flow<'a, '_> {
                 let value = self.method_call(called.as_ref(), variable, call.method.as_ref(), call.args.as_deref());
                 self.env = join(before, self.env.take());
                 let object = object?;
+                let is_nullable = object.atoms().contains(&Atom::Null);
+                let documented = self
+                    .documented_return(called.as_ref(), call.method.as_ref())
+                    .map(|documented| {
+                        if is_nullable {
+                            documented.union(&Atom::Null.into())
+                        } else {
+                            documented
+                        }
+                    });
+                self.document(expr, documented);
                 Some(if object.atoms().contains(&Atom::Null) {
                     value?.union(&Atom::Null.into())
                 } else {
