@@ -77,9 +77,11 @@ pub fn required_packages(root: &Path) -> Vec<String> {
 
 /// The versions of vendor/composer/installed.json, none without one. As in Rector, a library - any type but "project",
 /// a missing one too, as Composer defaults to "library" - counts with the lowest version its composer.json allows.
-/// Packages installed by bamarni/composer-bin-plugin in vendor-bin/<name>/vendor are added, the root ones win.
+/// Packages installed by bamarni/composer-bin-plugin in vendor-bin/<name>/vendor are added, the root ones win. So are
+/// the ones symfony/symfony ships inside, with its version.
 pub fn installed_packages(root: &Path) -> Option<HashMap<String, Release>> {
-    let mut packages = read_installed(&root.join("vendor/composer/installed.json"))?;
+    let installed = read_json(&root.join("vendor/composer/installed.json"))?;
+    let mut packages = read_installed(&installed)?;
     let composer = read_json(&root.join("composer.json")).unwrap_or_default();
     if !composer
         .get("type")
@@ -98,6 +100,7 @@ pub fn installed_packages(root: &Path) -> Option<HashMap<String, Release>> {
             }
         }
     }
+    add_symfony_monolith_packages(&installed, &mut packages);
     let target = composer
         .pointer("/extra/bamarni-bin/target-directory")
         .and_then(|directory| directory.as_str())
@@ -108,15 +111,43 @@ pub fn installed_packages(root: &Path) -> Option<HashMap<String, Release>> {
         .filter_map(|entry| Some(entry.ok()?.path().join("vendor/composer/installed.json")))
         .collect();
     bins.sort();
-    for (name, version) in bins.iter().filter_map(|bin| read_installed(bin)).flatten() {
-        packages.entry(name).or_insert(version);
+    for installed in bins.iter().filter_map(|bin| read_json(bin)) {
+        let Some(mut bin_packages) = read_installed(&installed) else {
+            continue;
+        };
+        add_symfony_monolith_packages(&installed, &mut bin_packages);
+        for (name, version) in bin_packages {
+            packages.entry(name).or_insert(version);
+        }
     }
     Some(packages)
 }
 
-fn read_installed(file: &Path) -> Option<HashMap<String, Release>> {
+/// Adds the split packages symfony/symfony replaces, e.g. symfony/console, with its version. One installed on its own
+/// wins, and one versioned on its own, e.g. a polyfill, is left out.
+fn add_symfony_monolith_packages(installed: &serde_json::Value, packages: &mut HashMap<String, Release>) {
+    const MONOLITH: &str = "symfony/symfony";
+    let Some(&version) = packages.get(MONOLITH) else {
+        return;
+    };
+    let replaced = installed
+        .get("packages")
+        .and_then(|packages| packages.as_array())
+        .into_iter()
+        .flatten()
+        .filter(|package| package.get("name").and_then(|name| name.as_str()) == Some(MONOLITH))
+        .filter_map(|package| package.get("replace")?.as_object())
+        .flatten();
+    for (name, replaced_version) in replaced {
+        if replaced_version.as_str() == Some("self.version") {
+            packages.entry(name.clone()).or_insert(version);
+        }
+    }
+}
+
+fn read_installed(installed: &serde_json::Value) -> Option<HashMap<String, Release>> {
     Some(
-        read_json(file)?
+        installed
             .get("packages")?
             .as_array()?
             .iter()
@@ -205,5 +236,38 @@ mod tests {
         fs::remove_dir_all(&root).expect("remove directory");
         assert_eq!(packages.get("phpunit/phpunit"), Some(&[12, 1, 0]));
         assert_eq!(packages.get("symfony/console"), Some(&[7, 2, 0]));
+    }
+
+    #[test]
+    fn reads_packages_replaced_by_the_symfony_monolith() {
+        let root = std::env::temp_dir().join(format!("rustor-composer-symfony-monolith-{}", std::process::id()));
+        for (file, content) in [
+            (
+                "composer.json",
+                r#"{"type": "project", "require": {"symfony/symfony": "^5.4"}}"#,
+            ),
+            (
+                "vendor/composer/installed.json",
+                r#"{"packages": [
+                    {"name": "symfony/symfony", "version_normalized": "5.4.40.0", "replace": {
+                        "symfony/console": "self.version",
+                        "symfony/validator": "self.version",
+                        "symfony/polyfill-php80": "*"
+                    }},
+                    {"name": "symfony/console", "version_normalized": "5.4.10.0"},
+                    {"name": "symfony/service-contracts", "version_normalized": "2.5.3.0"}
+                ]}"#,
+            ),
+        ] {
+            let file = root.join(file);
+            fs::create_dir_all(file.parent().expect("parent")).expect("create directory");
+            fs::write(file, content).expect("write file");
+        }
+        let packages = installed_packages(&root).expect("reads");
+        fs::remove_dir_all(&root).expect("remove directory");
+        assert_eq!(packages.get("symfony/validator"), Some(&[5, 4, 40]));
+        assert_eq!(packages.get("symfony/console"), Some(&[5, 4, 10]));
+        assert_eq!(packages.get("symfony/service-contracts"), Some(&[2, 5, 3]));
+        assert_eq!(packages.get("symfony/polyfill-php80"), None);
     }
 }
