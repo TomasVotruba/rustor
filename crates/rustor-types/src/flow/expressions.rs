@@ -510,7 +510,14 @@ impl<'a> Flow<'a, '_> {
                     if !named {
                         atom = Some(match known.as_ref().map(Type::atoms) {
                             Some([atom @ (Atom::Class(_) | Atom::Static)]) => atom.clone(),
-                            _ => Atom::Object,
+                            // PHPStan makes an object of each class name a literal gives
+                            _ => match self.named_classes(class) {
+                                Some(classes) => {
+                                    self.constructor_arguments(None, new.args.as_deref());
+                                    return Some(classes);
+                                }
+                                None => Atom::Object,
+                            },
                         });
                     }
                 }

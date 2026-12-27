@@ -153,6 +153,25 @@ impl<'a> Flow<'a, '_> {
         returned.all(|other| other == Some(first)).then(|| Type::parse(first))?
     }
 
+    /// The classes `new` makes of a class name the expression gives: a literal, or a variable each path assigned one.
+    pub(super) fn named_classes(&self, class: &Node<'a>) -> Option<Type> {
+        let names = match class {
+            Node::ExprVariable(variable) => self
+                .env
+                .as_ref()?
+                .names
+                .get(identifier_name(variable.name.as_ref())?)?
+                .clone(),
+            _ => literal_names(class)?,
+        };
+        let classes: Type = names
+            .iter()
+            .filter(|name| !name.is_empty())
+            .map(|name| Atom::class(name))
+            .collect();
+        (!classes.is_never()).then_some(classes)
+    }
+
     /// The type of a walked expression, or what PHPStan reads it as beyond the native type.
     pub(super) fn documented_value(&self, expr: &Node<'a>) -> Option<Type> {
         let held = match expr {
@@ -321,13 +340,23 @@ const SUBSET_FUNCTIONS: &[&str] = &[
     "array_intersect_key",
 ];
 
-/// The names a string literal, or a ternary of them, gives.
+/// The names a string literal, a `Foo::class` of a named class, or a ternary of them, gives.
 fn literal_names(value: &Node<'_>) -> Option<Vec<String>> {
     match value {
         Node::ExprBrackets(brackets) => literal_names(brackets.expr.as_ref()?),
         Node::ScalarString(literal) => {
             let (name, _) = phpstring::decode(literal.value.unwrap_or_default())?;
             Some(vec![String::from_utf8(name).ok()?])
+        }
+        Node::ExprClassConstFetch(fetch)
+            if identifier_name(fetch.r#const.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("class"))
+                && matches!(fetch.class, Some(Node::Name(_) | Node::NameFullyQualified(_))) =>
+        {
+            let class = resolved_name(fetch.class.as_ref()?)?.trim_start_matches('\\');
+            let relative = ["self", "static", "parent"]
+                .iter()
+                .any(|keyword| class.eq_ignore_ascii_case(keyword));
+            (!relative).then(|| vec![class.to_string()])
         }
         Node::ExprTernary(ternary) => {
             let mut names = literal_names(ternary.if_true.as_ref()?)?;

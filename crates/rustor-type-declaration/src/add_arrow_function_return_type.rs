@@ -2053,6 +2053,11 @@ class NodeBuilder implements NodeParentInterface
                 "fn () => (new NodeBuilder())->arrayNode('default_context')",
                 "fn (): \\App\\NodeDefinition => (new NodeBuilder())->arrayNode('default_context')",
             ),
+            // a class name literal
+            (
+                "fn () => new (Item::class)()",
+                "fn (): \\App\\Item => new (Item::class)()",
+            ),
             // throw
             (
                 "fn () => throw new \\Exception()",
