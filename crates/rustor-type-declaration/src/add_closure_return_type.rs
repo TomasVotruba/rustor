@@ -3582,6 +3582,54 @@ trait NestedElementQueryTrait
     }
 
     #[test]
+    fn types_a_union_a_method_declares() {
+        let source = |return_type: &str| {
+            format!(
+                r#"<?php
+namespace App;
+
+class Request
+{{
+    public function format(): ?string {{ return null; }}
+    /** @return string */
+    public function documentedFormat(): ?string {{ return ''; }}
+}}
+
+class RequestStack
+{{
+    public function current(): ?Request {{ return null; }}
+}}
+
+final class Renderer
+{{
+    public static function format(RequestStack $requestStack): \Closure
+    {{
+        return static function () use ($requestStack){return_type} {{
+            if (!$request = $requestStack->current()) {{
+                throw new \RuntimeException();
+            }}
+
+            return $request->format();
+        }};
+    }}
+
+    public static function documentedFormat(RequestStack $requestStack): \Closure
+    {{
+        return static function () use ($requestStack){return_type} {{
+            if (!$request = $requestStack->current()) {{
+                throw new \RuntimeException();
+            }}
+
+            return $request->documentedFormat();
+        }};
+    }}
+}}"#
+            )
+        };
+        check(&source(""), &source(": ?string"));
+    }
+
+    #[test]
     fn types_new_of_the_class_names_a_local_holds() {
         // laravel/framework src/Illuminate/Testing/Concerns/RunsInParallel.php
         let source = |return_type: &str| {

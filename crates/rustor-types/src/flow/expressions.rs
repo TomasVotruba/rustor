@@ -93,6 +93,18 @@ impl<'a> Flow<'a, '_> {
         };
     }
 
+    /// Notes whether a method call is typed by the native return type of the method it reaches, no template.
+    fn note_declared_call(&mut self, expr: &Node<'a>, object: Option<&Type>, method: Option<&Node<'_>>) {
+        if self.aside {
+            return;
+        }
+        if self.declares_return(object, method) {
+            self.natively_declared_calls.insert(node_id(expr));
+        } else {
+            self.natively_declared_calls.remove(&node_id(expr));
+        }
+    }
+
     /// The class of a walked expression PHPStan reads as one `class-string<Foo>`, as the `$type` of `$type::cases()`.
     pub(super) fn class_string_class(&self, expr: &Node<'_>) -> Option<Atom> {
         let known = self
@@ -576,6 +588,7 @@ impl<'a> Flow<'a, '_> {
                 let checked = self.checked_call(expr);
                 self.forget_changed_calls(expr);
                 let returned = checked.or(returned);
+                self.note_declared_call(expr, object.as_ref(), call.method.as_ref());
                 // PHPStan reads the object by its docblocks too
                 let documented_object = call
                     .var
@@ -594,6 +607,7 @@ impl<'a> Flow<'a, '_> {
                 let called = object.as_ref().map(Type::without_null);
                 let variable = variable_name(call.var.as_ref());
                 let value = self.method_call(called.as_ref(), variable, call.method.as_ref(), call.args.as_deref());
+                self.note_declared_call(expr, called.as_ref(), call.method.as_ref());
                 self.env = join(before, self.env.take());
                 let object = object?;
                 let is_nullable = object.atoms().contains(&Atom::Null);
@@ -633,6 +647,7 @@ impl<'a> Flow<'a, '_> {
                     .map(Type::from);
                 let documented = self.documented_return(class.as_ref(), call.call.as_ref(), call.args.as_deref());
                 self.document(expr, documented);
+                self.note_declared_call(expr, class.as_ref(), call.call.as_ref());
                 returned
             }
             Node::ExprArrayDimFetch(fetch) if self.built_item(fetch.var.as_ref(), fetch.dim.as_ref()).is_some() => {

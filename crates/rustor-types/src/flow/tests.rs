@@ -820,6 +820,36 @@ fn makes_an_object_of_each_class_name_a_literal_gives() {
 }
 
 #[test]
+fn tells_a_call_typed_by_its_declaration() {
+    let source = "<?php
+        class A {
+            public function next(): ?A { return null; }
+            /** @return A */
+            public function documented(): ?A { return $this; }
+            /** @template T of A @return T */
+            public function template(): ?A { return $this; }
+            public function untyped() { return null; }
+        }
+        function run(A $a) {
+            return [$a->next(), $a?->next(), $a->documented(), $a->template(), $a->untyped(), $a->missing()];
+        }";
+    let declared = with_root(source, |_, root| {
+        let mut signatures = Collector::new();
+        signatures.collect(root);
+        let types = TypeMap::of(root, Some(&signatures));
+        let mut declared = Vec::new();
+        inspect(root, &mut |node| {
+            if matches!(node, Node::ExprMethodCall(_) | Node::ExprNullsafeMethodCall(_)) {
+                declared.push(types.is_declared_call(node));
+            }
+            true
+        });
+        declared
+    });
+    assert_eq!(declared, [true, true, true, false, false, false]);
+}
+
+#[test]
 fn keeps_a_nullable_call_repeated_only_in_assignments() {
     assert_eq!(
         returned(
