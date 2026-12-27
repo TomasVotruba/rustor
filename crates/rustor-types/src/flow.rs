@@ -66,6 +66,8 @@ impl TypeMap {
             jumps: Vec::new(),
             tries: Vec::new(),
             matches_parameter: None,
+            returns: Vec::new(),
+            closure_returns: HashMap::new(),
             this: None,
             binding: None,
             declared_call: None,
@@ -142,6 +144,8 @@ struct Env<'a> {
     excluded: HashMap<&'a str, Vec<Atom>>,
     /// The expression a variable was assigned, by id.
     values: HashMap<&'a str, usize>,
+    /// What calling the closure or arrow function each local holds returns, where it is known.
+    closures: HashMap<&'a str, Type>,
     /// The properties written or checked, by variable and name: `$this->name`. One that is missing is as declared,
     /// one without a type may hold anything.
     properties: HashMap<(&'a str, &'a str), Option<Type>>,
@@ -157,12 +161,14 @@ struct CheckedCall<'a> {
     known: Type,
 }
 
-/// The names, the documented types, the excluded types and the values of the variables of an [`Env`].
+/// The names, the documented types, the excluded types, the values and the closure returns of the variables of an
+/// [`Env`].
 type Held<'a> = (
     HashMap<&'a str, Vec<String>>,
     HashMap<&'a str, Type>,
     HashMap<&'a str, Vec<Atom>>,
     HashMap<&'a str, usize>,
+    HashMap<&'a str, Type>,
 );
 
 /// What a check or a write is about.
@@ -240,6 +246,11 @@ struct Flow<'a, 's> {
     matches_parameter: Option<usize>,
     /// The object `$this` is bound to in the closure walked, where `Closure::bind()` or `call()` binds it.
     this: Option<Type>,
+    /// The types the function walked returns, one per reachable `return`, None for one without a value of known
+    /// type or a `yield`.
+    returns: Vec<Option<Type>>,
+    /// What each closure and arrow function walked returns, by id, where it is known.
+    closure_returns: HashMap<usize, Type>,
     /// The closure, by address, a call binds next, with the object.
     binding: Option<(usize, Type)>,
     /// The type the method last called declares.
@@ -250,19 +261,31 @@ struct Flow<'a, 's> {
 
 impl<'a> Flow<'a, '_> {
     /// Walks a function body in a scope of its own.
-    fn function(&mut self, facts: Facts<'a>, mut env: Env<'a>, walk: impl FnOnce(&mut Self)) {
+    /// Walks a function body, and gives what it returns where every path returns a value of known type.
+    fn function(&mut self, facts: Facts<'a>, mut env: Env<'a>, walk: impl FnOnce(&mut Self)) -> Option<Type> {
         env.untrack(&facts);
         let outer_facts = std::mem::replace(&mut self.facts, Rc::new(facts));
         let outer_env = self.env.replace(env);
         let outer_jumps = std::mem::take(&mut self.jumps);
         let outer_tries = std::mem::take(&mut self.tries);
         let outer_last = self.last.take();
+        let outer_returns = std::mem::take(&mut self.returns);
         walk(self);
+        let returns = std::mem::replace(&mut self.returns, outer_returns);
+        let returned = if self.env.is_none() {
+            returns
+                .into_iter()
+                .try_fold(Type::never(), |known, returned| Some(known.union(&returned?)))
+                .filter(|known| !known.is_never())
+        } else {
+            None
+        };
         self.last = outer_last;
         self.facts = outer_facts;
         self.env = outer_env;
         self.jumps = outer_jumps;
         self.tries = outer_tries;
+        returned
     }
 
     fn read(&self, name: &str) -> Option<Type> {
@@ -423,6 +446,7 @@ impl<'a> Env<'a> {
         self.documented.retain(|name, _| facts.tracks(name));
         self.excluded.retain(|name, _| facts.tracks(name));
         self.values.retain(|name, _| facts.tracks(name));
+        self.closures.retain(|name, _| facts.tracks(name));
         self.calls
             .retain(|_, checked| checked.variables.iter().all(|name| facts.tracks(name)));
     }
@@ -461,14 +485,16 @@ impl<'a> Env<'a> {
             self.documented.clone(),
             self.excluded.clone(),
             self.values.clone(),
+            self.closures.clone(),
         )
     }
 
-    fn hold(&mut self, (names, documented, excluded, values): Held<'a>) {
+    fn hold(&mut self, (names, documented, excluded, values, closures): Held<'a>) {
         self.names = names;
         self.documented = documented;
         self.excluded = excluded;
         self.values = values;
+        self.closures = closures;
     }
 
     /// Whether the variable holds something beyond its type.
@@ -477,6 +503,7 @@ impl<'a> Env<'a> {
             || self.names.contains_key(name)
             || self.documented.contains_key(name)
             || self.excluded.contains_key(name)
+            || self.closures.contains_key(name)
     }
 
     /// Stops knowing what a variable held, once it is written.
@@ -485,6 +512,7 @@ impl<'a> Env<'a> {
         self.documented.remove(name);
         self.excluded.remove(name);
         self.values.remove(name);
+        self.closures.remove(name);
     }
 
     fn forget_calls(&mut self, variable: &str, made_on: Option<&str>) {
@@ -571,6 +599,12 @@ fn join<'a>(left: Option<Env<'a>>, right: Option<Env<'a>>) -> Option<Env<'a>> {
             })
             .collect(),
         properties,
+        closures: left
+            .closures
+            .iter()
+            .filter(|(name, returned)| right.closures.get(*name) == Some(returned))
+            .map(|(name, returned)| (*name, returned.clone()))
+            .collect(),
         calls: left
             .calls
             .iter()

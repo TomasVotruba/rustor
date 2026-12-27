@@ -444,6 +444,24 @@ fn leaves_out_a_class_narrowed_to_an_unrelated_one() {
 }
 
 #[test]
+fn types_a_call_of_a_local_holding_a_closure_by_what_it_returns() {
+    assert_eq!(
+        returned(
+            "function arrow(bool $flag) { $f = static fn () => $flag ? 'a' : ''; return $f(); }
+            function closure() { $f = function () { if (rand()) { return 1; } return 2; }; return $f(); }
+            function used() { $f = fn () => 'a'; $g = function () use ($f) { return $f(); }; return $g(); }
+            function unknown($value) { $f = fn () => $value; return $f(); }
+            function falls_through() { $f = function () { if (rand()) { return 1; } }; return $f(); }
+            function generator() { $f = function () { yield 1; return 1; }; return $f(); }
+            function joined(bool $flag) { $f = fn () => 1; if ($flag) { $f = fn () => 'a'; } return $f(); }"
+        ),
+        [
+            "string", "int", "int", "int", "string", "string", "-", "int", "-", "int", "-", "-"
+        ]
+    );
+}
+
+#[test]
 fn narrows_a_list_check() {
     assert_eq!(
         returned(

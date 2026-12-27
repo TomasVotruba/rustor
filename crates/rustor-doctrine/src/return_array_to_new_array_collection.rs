@@ -34,10 +34,9 @@ impl Rule for ReturnArrayToNewArrayCollection {
                 if !is_name(method.return_type.as_ref(), COLLECTION_CLASS) {
                     return;
                 }
+                // Rector's traversal goes into closures too
                 inspect(body, &mut |node| match node {
-                    Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => {
-                        false
-                    }
+                    Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => false,
                     Node::StmtReturn(statement) => {
                         if statement
                             .expr
@@ -161,8 +160,9 @@ final class SomeClass
     }
 
     #[test]
-    fn leaves_the_return_of_a_closure_alone() {
-        let source = r#"<?php
+    fn wraps_the_return_of_a_closure_and_of_its_call() {
+        assert_applies(
+            r#"<?php
 use Doctrine\Common\Collections\Collection;
 final class SomeClass
 {
@@ -173,7 +173,19 @@ final class SomeClass
         };
         return $callback();
     }
-}"#;
-        assert_applies(source, source);
+}"#,
+            r#"<?php
+use Doctrine\Common\Collections\Collection;
+final class SomeClass
+{
+    public function getItems(): Collection
+    {
+        $callback = function () {
+            return new \Doctrine\Common\Collections\ArrayCollection([]);
+        };
+        return new \Doctrine\Common\Collections\ArrayCollection($callback());
+    }
+}"#,
+        );
     }
 }
