@@ -8,6 +8,7 @@ use php_parser::visitor::walk::for_each_child;
 
 use super::facts::Facts;
 use super::{Atom, Env, Flow, Items, Place, Type, join};
+use crate::callarg::is_first_class_callable;
 use crate::classsignature::ConstantScalar;
 use crate::funccall::single_name_part;
 use crate::nativeclass;
@@ -340,8 +341,8 @@ impl<'a> Flow<'a, '_> {
                 let (left, right) = self.operands(binary.left.as_ref(), binary.right.as_ref());
                 bitwise(&left?, &right?)
             }
-            Node::ExprUnaryMinus(minus) => self.optional(minus.expr.as_ref()).and_then(signed),
-            Node::ExprUnaryPlus(plus) => self.optional(plus.expr.as_ref()).and_then(signed),
+            Node::ExprUnaryMinus(minus) => self.signed_operand(minus.expr.as_ref()),
+            Node::ExprUnaryPlus(plus) => self.signed_operand(plus.expr.as_ref()),
             Node::ExprPreInc(step) => self.step(step.var.as_ref()).1,
             Node::ExprPreDec(step) => self.step(step.var.as_ref()).1,
             Node::ExprPostInc(step) => self.step(step.var.as_ref()).0,
@@ -891,6 +892,32 @@ impl<'a> Flow<'a, '_> {
             }
         }
         value
+    }
+
+    /// The number `-` or `+` makes of the operand: a call of a `callable`, mixed to PHPStan, makes an int or a float.
+    fn signed_operand(&mut self, operand: Option<&Node<'a>>) -> Option<Type> {
+        let known = self.optional(operand);
+        if known.is_none() && operand.is_some_and(|operand| self.is_callable_call(operand)) {
+            return Some([Atom::Int, Atom::Float].into_iter().collect());
+        }
+        known.and_then(signed)
+    }
+
+    /// Whether the walked expression calls a variable of the `callable` type, which returns mixed.
+    fn is_callable_call(&self, expr: &Node<'a>) -> bool {
+        match expr {
+            Node::ExprBrackets(brackets) => brackets.expr.as_ref().is_some_and(|expr| self.is_callable_call(expr)),
+            Node::ExprFunctionCall(call) => {
+                matches!(call.function, Some(Node::ExprVariable(_)))
+                    && !is_first_class_callable(call.args.as_deref().unwrap_or_default())
+                    && call
+                        .function
+                        .as_ref()
+                        .and_then(|function| self.types.get(&node_id(function)))
+                        .is_some_and(|known| known.atoms() == [Atom::Callable])
+            }
+            _ => false,
+        }
     }
 
     fn operands(&mut self, left: Option<&Node<'a>>, right: Option<&Node<'a>>) -> (Option<Type>, Option<Type>) {

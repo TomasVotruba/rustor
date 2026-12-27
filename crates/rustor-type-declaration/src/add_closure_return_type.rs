@@ -3560,6 +3560,17 @@ trait NestedElementQueryTrait
     }
 
     #[test]
+    fn types_the_sign_of_a_call_of_a_callable_as_a_number() {
+        // symfony/symfony src/Symfony/Component/Finder/Iterator/SortableIterator.php
+        let source = |return_type: &str| {
+            format!(
+                "<?php\nfunction sorter(int|callable $sort): ?\\Closure\n{{\n    if (\\is_callable($sort)) {{\n        return static function ($a, $b) use ($sort){return_type} {{\n            return -$sort($a, $b);\n        }};\n    }}\n\n    return null;\n}}"
+            )
+        };
+        check(&source(""), &source(": int|float"));
+    }
+
+    #[test]
     fn types_a_call_of_a_captured_closure_by_what_it_returns() {
         // symfony/symfony src/Symfony/Component/Security/Csrf/CsrfTokenManager.php
         let source = |return_type: &str| {

@@ -10,7 +10,7 @@ use super::statements::{bool_literal, is_null};
 use super::{Atom, Env, Flow, Place, Type, join};
 use crate::classsignature::literal_of;
 use crate::funccall::single_name_part;
-use crate::nodeutil::{identifier_name, text};
+use crate::nodeutil::{identifier_name, node_id, text};
 
 /// The path where a condition holds and the path where it does not; None when it cannot be taken.
 type Split<'a> = (Option<Env<'a>>, Option<Env<'a>>);
@@ -282,6 +282,14 @@ impl<'a> Flow<'a, '_> {
             Node::ScalarString(_) => Some(Atom::String),
             Node::ScalarLnumber(_) => Some(Atom::Int),
             Node::ScalarDnumber(_) => Some(Atom::Float),
+            // PHPStan reads a constant by its literal value
+            Node::ExprClassConstFetch(_) | Node::ExprConstFetch(_) => match self.types.get(&node_id(literal)) {
+                Some(known) => match known.atoms() {
+                    [atom @ (Atom::String | Atom::Int | Atom::Float)] => Some(atom.clone()),
+                    _ => None,
+                },
+                None => None,
+            },
             _ => None,
         };
         if let Some(scalar) = scalar {
@@ -359,6 +367,15 @@ impl<'a> Flow<'a, '_> {
             }
             return (holds, fails);
         }
+        if let Some(place) = self.callable_check(call, &env) {
+            let is_callable = |atom: &Atom| *atom == Atom::Callable;
+            return self.split(env, place, |known| {
+                (
+                    known.map(|known| known.keep(is_callable)),
+                    known.map(|known| known.keep(|atom| !is_callable(atom))),
+                )
+            });
+        }
         let checked = single_name_part(call.function.as_ref()).and_then(|part| {
             Some(match text(part.value).to_ascii_lowercase().as_str() {
                 "is_string" => Type::from(Atom::String),
@@ -392,6 +409,34 @@ impl<'a> Flow<'a, '_> {
             name == "array_is_list" || name.ends_with("_exists")
         });
         self.narrow_to(env, place, &checked, &checked, holds_only)
+    }
+
+    /// The variable `is_callable($value)` checks, where it holds a callable or values that never are one: numbers,
+    /// bools and null. A string, an array or an object may be callable or not.
+    fn callable_check(&self, call: &ExprFunctionCall<'a>, env: &Env<'a>) -> Option<Place<'a>> {
+        let part = single_name_part(call.function.as_ref())?;
+        if !text(part.value).eq_ignore_ascii_case("is_callable") {
+            return None;
+        }
+        let Some([Node::Argument(argument)]) = call.args.as_deref() else {
+            return None;
+        };
+        if argument.name.is_some() || argument.variadic_tkn.is_some() {
+            return None;
+        }
+        let place @ Place::Variable(_) = argument.expr.as_ref().and_then(subject)? else {
+            return None;
+        };
+        let known = self.known(env, place)?;
+        let atoms = known.atoms();
+        (atoms.contains(&Atom::Callable)
+            && atoms.iter().all(|atom| {
+                matches!(
+                    atom.base(),
+                    Atom::Callable | Atom::Int | Atom::Float | Atom::True | Atom::False | Atom::Null
+                )
+            }))
+        .then_some(place)
     }
 
     /// The string variable and the class of `is_subclass_of($name, Foo::class)`, which PHPStan narrows to a
