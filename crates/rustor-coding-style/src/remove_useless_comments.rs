@@ -1,6 +1,8 @@
 //! Drops comments that add nothing over the code: IDE-generated headers and
 //! TODOs, a docblock or summary that only repeats the symbol's name, and a
-//! `@var Type $this`. A docblock that says something real is kept.
+//! `@var Type $this` in a class method. A docblock that says something real is kept.
+
+use std::collections::HashSet;
 
 use php_parser::ast::{Arena, Node, StmtPropertyList};
 use php_parser::token::{Token, TokenId};
@@ -24,8 +26,9 @@ impl Rule for RemoveUselessComments {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let mut changed = false;
+        let dead_var_this = dead_var_this_comments(root);
         commentwalk::edit_with_id(arena, root, &mut |id, comment| {
-            let edit = edit_comment(id, comment);
+            let edit = edit_comment(id, comment, dead_var_this.contains(&comment.as_ptr()));
             changed |= !matches!(edit, Edit::Keep);
             edit
         });
@@ -92,9 +95,61 @@ impl Rule for RemoveUselessComments {
     }
 }
 
+/// The `@var Type $this` comments in class methods, where the class already tells the type. A script
+/// included from a method, a closure bound to another object and a trait need the comment.
+fn dead_var_this_comments(root: &Node<'_>) -> HashSet<*const u8> {
+    let mut any = false;
+    for_each_var_this(root, &mut |_| any = true);
+    let mut dead = HashSet::new();
+    if !any {
+        return dead;
+    }
+
+    // an outer node comes first, so the closest class or closure decides
+    nodewalk::inspect(root, &mut |node| {
+        match node {
+            Node::StmtClass(class) => {
+                for method in class.stmts.iter().flatten() {
+                    if matches!(method, Node::StmtClassMethod(_)) {
+                        for_each_var_this(method, &mut |comment| {
+                            dead.insert(comment);
+                        });
+                    }
+                }
+            }
+            Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtTrait(_) => {
+                for_each_var_this(node, &mut |comment| {
+                    dead.remove(&comment);
+                });
+            }
+            _ => {}
+        }
+        true
+    });
+    dead
+}
+
+/// Calls found with the address of every comment saying only `@var Type $this`.
+fn for_each_var_this(node: &Node<'_>, found: &mut dyn FnMut(*const u8)) {
+    nodewalk::for_each_token(node, &mut |token| {
+        for floating in token.free_floating.into_iter().flatten() {
+            if floating.id != TokenId::T_COMMENT && floating.id != TokenId::T_DOC_COMMENT {
+                continue;
+            }
+            let value = floating.value.unwrap_or_default();
+            if std::str::from_utf8(value).is_ok_and(is_var_this) {
+                found(value.as_ptr());
+            }
+        }
+    });
+}
+
 /// Removes IDE headers and TODOs, the Doctrine note and dead `@var $this` comments, rewriting a docblock
 /// when only some of its lines are headers.
-fn edit_comment(id: TokenId, comment: &str) -> Edit {
+fn edit_comment(id: TokenId, comment: &str, is_dead_var_this: bool) -> Edit {
+    if is_dead_var_this {
+        return Edit::Remove;
+    }
     let mut rewritten = None;
     if id == TokenId::T_DOC_COMMENT {
         let (new_value, changed) = drop_header_lines(comment);
@@ -116,20 +171,17 @@ fn edit_comment(id: TokenId, comment: &str) -> Edit {
         }
     }
 
-    if is_dead_var_this(rewritten.as_deref().unwrap_or(comment)) {
-        return Edit::Remove;
-    }
     rewritten.map_or(Edit::Keep, Edit::Rewrite)
 }
 
 /// Whether a comment says nothing but `@var <type> $this`.
-fn is_dead_var_this(comment: &str) -> bool {
+fn is_var_this(comment: &str) -> bool {
     let lines = content_lines(comment);
-    lines.len() == 1 && is_dead_var_this_line(&lines[0])
+    lines.len() == 1 && is_var_this_line(&lines[0])
 }
 
 /// Matches `^@var\s+\S+\s+\$this\b`.
-fn is_dead_var_this_line(line: &str) -> bool {
+fn is_var_this_line(line: &str) -> bool {
     let Some(rest) = line.strip_prefix("@var") else {
         return false;
     };
@@ -764,6 +816,42 @@ mod tests {
             &RemoveUselessComments,
             "<?php\nclass Invoice\n{\n    public function build()\n    {\n        /** @var Invoice $this */\n        return $this;\n    }\n}\n",
             "<?php\nclass Invoice\n{\n    public function build()\n    {\n        return $this;\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_a_var_this_in_a_script() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\n\n/** @var Setup $this */\n$installer = $this;\n$installer->run();\n",
+            "<?php\n\n/** @var Setup $this */\n$installer = $this;\n$installer->run();\n",
+        );
+    }
+
+    #[test]
+    fn keeps_a_var_this_in_a_closure() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    public function build()\n    {\n        $this->bind(function () {\n            /** @var Container $this */\n            return $this->make();\n        });\n    }\n}\n",
+            "<?php\nclass Invoice\n{\n    public function build()\n    {\n        $this->bind(function () {\n            /** @var Container $this */\n            return $this->make();\n        });\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_a_var_this_in_a_trait() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\ntrait BillsItems\n{\n    public function build()\n    {\n        /** @var Invoice $this */\n        return $this->total();\n    }\n}\n",
+            "<?php\ntrait BillsItems\n{\n    public function build()\n    {\n        /** @var Invoice $this */\n        return $this->total();\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn removes_a_dead_var_this_of_an_anonymous_class_in_a_closure() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\n$build = function () {\n    /** @var Container $this */\n    return new class {\n        public function run()\n        {\n            /** @var Runner $this */\n            return $this;\n        }\n    };\n};\n",
+            "<?php\n$build = function () {\n    /** @var Container $this */\n    return new class {\n        public function run()\n        {\n            return $this;\n        }\n    };\n};\n",
         );
     }
 
