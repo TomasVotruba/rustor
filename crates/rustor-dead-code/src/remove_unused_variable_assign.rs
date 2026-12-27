@@ -1,12 +1,13 @@
 //! Drops a top-level `$var = expr;` statement of a function or method when no
-//! later statement reads the variable. A side-effect-free value goes with the
+//! later statement reads the variable. A side-effect-free value, which may call
+//! built-ins PHPStan knows to have no side effects, goes with the
 //! statement when the variable is named nowhere else; a call to a built-in
 //! known to return no object stays as a bare statement. A value holding a call
 //! or `new`, a ternary, or a value that writes, yields, throws or exits, stays as a bare
 //! statement too, provided the file declares nothing `#[\NoDiscard]`, no
 //! built-in marked so is called, and the file declares no `__destruct()` unless
-//! the assignment ends the body. A side-effect-free last write of a plain local
-//! read before goes too, as does a closure calling nothing. In a direct PHPUnit
+//! the assignment ends the body. A side-effect-free write of a plain local
+//! read before and mentioned by no later statement goes too, as does a closure calling nothing. In a direct PHPUnit
 //! test case an unused `$this->createMock()`/`createStub()` goes entirely. A
 //! body that may reach the variable by a computed name is left alone, so is a
 //! value of a class declaring or inheriting `__destruct()`.
@@ -23,7 +24,7 @@ use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::{docblock, funccall, nodeutil, nodewalk, sideeffect, variablescope};
+use rustor_base::rule::internal::{docblock, funccall, nativefunction, nodeutil, nodewalk, sideeffect, variablescope};
 
 /// Built-ins that return a scalar, an array or false, never an object or a
 /// resource.
@@ -196,13 +197,12 @@ impl Remover<'_> {
                 continue;
             }
             let only_mention = variablescope::count_variable(function, name) == 1;
-            if sideeffect::pure(value) || value.is_some_and(is_closure) {
+            if is_pure_value(value) || value.is_some_and(is_closure) {
                 let droppable = if only_mention {
                     nodewalk::comment_text(statement).is_empty()
                 } else {
-                    // a last write of a side-effect-free value nothing reads after
-                    ends_body(statements, index)
-                        && nodewalk::comment_text(statement).is_empty()
+                    // a write of a side-effect-free value no later statement mentions
+                    nodewalk::comment_text(statement).is_empty()
                         && !mentions_variable(&statements[index + 1..], name)
                         && is_plain_local(function, name)
                         && !holds_builtin_object(function, name)
@@ -235,7 +235,7 @@ impl Remover<'_> {
                     !is_native_variable(inner_name) && variablescope::count_variable(function, inner_name) == 1
                 });
                 let comment = nodewalk::comment_text(statement);
-                if unused_inner && sideeffect::pure(inner.expr.as_ref()) {
+                if unused_inner && is_pure_value(inner.expr.as_ref()) {
                     if comment.is_empty() {
                         dropped.insert(index);
                     }
@@ -267,6 +267,12 @@ impl Remover<'_> {
         };
         signatures.declares_or_inherits_method(class, "__destruct") == Some(true)
     }
+}
+
+/// Whether a value can go with its assignment: side-effect free, calling only built-ins PHPStan knows to have no side
+/// effects, as Rector's PureFunctionDetector reads them.
+fn is_pure_value(value: Option<&Node<'_>>) -> bool {
+    sideeffect::pure_with(value, &nativefunction::has_no_side_effects)
 }
 
 /// Turns the `$var = <value>;` statement at the index into `<value>;`, without
@@ -1138,7 +1144,7 @@ function run($path)
     }
 
     #[test]
-    fn keeps_a_null_reset_in_the_middle_of_the_body() {
+    fn drops_a_null_reset_no_later_statement_mentions() {
         check(
             r#"<?php
 function run()
@@ -1151,8 +1157,26 @@ function run()
 function run()
 {
     acquire();
-    $lock = null;
     work();
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_a_call_to_a_built_in_without_side_effects() {
+        check(
+            r#"<?php
+function formatTime(int|float $secs): string
+{
+    $ms = (int) ($secs * 1000);
+    $secs = (int) floor($secs);
+    return (string) $ms;
+}"#,
+            r#"<?php
+function formatTime(int|float $secs): string
+{
+    $ms = (int) ($secs * 1000);
+    return (string) $ms;
 }"#,
         );
     }
