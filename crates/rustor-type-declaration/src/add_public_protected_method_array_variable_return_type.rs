@@ -23,7 +23,9 @@ use rustor_base::rule::internal::arrayvariable::{
     ArrayMethods, add_return_doc_with_array_methods, resolve_from_flow, resolve_return_type_with_array_methods,
 };
 use rustor_base::rule::internal::docblock;
-use rustor_base::rule::internal::methodreturn::{file_registry, is_written, overridable_gate, type_methods_matching};
+use rustor_base::rule::internal::methodreturn::{
+    OverrideCheck, file_registry, is_written, overridable_gate, type_methods_matching,
+};
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, is_return_type_forbidden, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 
@@ -135,6 +137,7 @@ impl Rule for AddPublicProtectedMethodArrayVariableReturnType {
             }
         };
         let is_typable = overridable_gate(root, class_registry);
+        let check = OverrideCheck::new(root, class_registry);
         let (array_methods_by_body, parameters_by_body) = collect_array_methods(root);
         let empty = ArrayMethods::new();
         let documented = documented_bodies(root);
@@ -146,7 +149,11 @@ impl Rule for AddPublicProtectedMethodArrayVariableReturnType {
             root,
             &mut |method| {
                 // no visibility modifier means public; the constructor family cannot carry a return type
-                if has_modifier(method, "private") || is_return_type_forbidden(method) || !is_typable(method) {
+                if has_modifier(method, "private")
+                    || is_return_type_forbidden(method)
+                    || !is_typable(method)
+                    || !check.fits(method, "array")
+                {
                     return false;
                 }
                 candidates.insert(std::ptr::from_ref(method));
@@ -700,7 +707,7 @@ class Repository
     }
 
     #[test]
-    fn types_a_public_method_a_same_file_subclass_overrides() {
+    fn skips_a_public_method_a_same_file_subclass_overrides() {
         assert_rule(
             &AddPublicProtectedMethodArrayVariableReturnType::default(),
             r#"<?php
@@ -722,7 +729,7 @@ class SpecialRepository extends Repository
             r#"<?php
 class Repository
 {
-    public function items(): array
+    public function items()
     {
         $values = [];
         return $values;

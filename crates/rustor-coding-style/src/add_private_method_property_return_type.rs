@@ -937,7 +937,7 @@ class Person
     }
 
     #[test]
-    fn public_protected_types_a_method_a_subclass_overrides() {
+    fn public_protected_skips_a_method_a_subclass_overrides() {
         assert_rule(
             &AddPrivateMethodPropertyReturnType::public_protected(None, None),
             &public_getter(
@@ -945,7 +945,7 @@ class Person
                 "class Child extends Person { public function get() { return 'x'; } }",
             ),
             &public_getter(
-                "public function get(): int",
+                "public function get()",
                 "class Child extends Person { public function get() { return 'x'; } }",
             ),
         );

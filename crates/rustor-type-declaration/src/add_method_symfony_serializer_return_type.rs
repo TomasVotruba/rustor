@@ -14,7 +14,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope::Kind;
-use rustor_base::rule::internal::methodreturn::{add_type, file_registry, public_protected_gate};
+use rustor_base::rule::internal::methodreturn::{OverrideCheck, add_type, file_registry, public_protected_gate};
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
 use rustor_base::rule::internal::scope::{self, Scope};
@@ -88,7 +88,9 @@ impl Rule for AddMethodSymfonySerializerReturnType {
                 };
                 if !has_modifier(method, "private") {
                     let gate = gate.get_or_insert_with(|| public_protected_gate(tree, class_registry));
-                    if !gate(method) {
+                    if !gate(method)
+                        || !OverrideCheck::new(tree, class_registry).fits(method, &format!("\\{class_name}"))
+                    {
                         return;
                     }
                 }

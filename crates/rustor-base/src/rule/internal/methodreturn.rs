@@ -2,7 +2,7 @@
 //! own returns, the always-returns guard, syntax-fixed expression types and
 //! override safety.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use php_parser::ast::{Arena, ExprNew, Identifier, IntoNode, Node, StmtClassMethod, StmtReturn, StmtSwitch};
 use php_parser::token::TokenId;
@@ -16,6 +16,7 @@ use super::nativefunction;
 use super::nodeutil::{has_modifier, identifier_name, is_boolean_constant, text};
 use super::nodewalk::{for_each_token, inspect};
 use super::tokens;
+use crate::classresolver::Override;
 
 /// The type an expression evaluates to whenever its syntax alone fixes it: a
 /// literal, a cast, a comparison or boolean operator, a concatenation, or `new`
@@ -613,6 +614,7 @@ pub fn type_overridable_methods<'a>(
     class_registry: &crate::classresolver::Registry,
     resolve: &mut dyn FnMut(&[&StmtReturn<'a>], &Node<'a>) -> Option<String>,
 ) {
+    let check = OverrideCheck::new(root, class_registry);
     let gate = gate(root, class_registry);
     type_methods_checked(
         arena,
@@ -620,6 +622,7 @@ pub fn type_overridable_methods<'a>(
         &mut |method| {
             !super::nodeutil::is_return_type_forbidden(method) && (has_modifier(method, "private") || gate(method))
         },
+        &check,
         resolve,
     );
 }
@@ -631,15 +634,17 @@ pub fn type_public_protected_methods<'a>(
     class_registry: &crate::classresolver::Registry,
     resolve: &mut dyn FnMut(&[&StmtReturn<'a>], &Node<'a>) -> Option<String>,
 ) -> bool {
+    let check = OverrideCheck::new(root, class_registry);
     let gate = gate(root, class_registry);
-    type_methods_checked(arena, root, &mut |method| gate(method), resolve)
+    type_methods_checked(arena, root, &mut |method| gate(method), &check, resolve)
 }
 
-/// [`type_methods_matching`], telling whether it typed any.
+/// [`type_methods_matching`], typing only what the overrides below fit. Returns whether it typed any.
 pub fn type_methods_checked<'a>(
     arena: &'a Arena,
     root: &mut Node<'a>,
     accept: &mut dyn FnMut(&StmtClassMethod<'a>) -> bool,
+    check: &OverrideCheck<'a, '_>,
     resolve: &mut dyn FnMut(&[&StmtReturn<'a>], &Node<'a>) -> Option<String>,
 ) -> bool {
     let mut typed = false;
@@ -662,13 +667,135 @@ pub fn type_methods_checked<'a>(
             return true;
         };
         // a method that can fall off the end returns null implicitly
-        if always_returns(body) {
+        if always_returns(body) && check.fits(method, &type_name) {
             add_type(arena, method, &type_name);
             typed = true;
         }
         true
     });
     typed
+}
+
+/// The overrides of the methods under root in child classes. Unlike Rector, which reads the parents only, rustor sees
+/// the whole project, so it adds no return type a child class would break on.
+pub struct OverrideCheck<'a, 'r> {
+    class_registry: &'r crate::classresolver::Registry,
+    /// The class of each overridden method, none for a trait, with its overrides, none when they cannot be proven.
+    methods: HashMap<*const StmtClassMethod<'a>, (Option<String>, Option<Vec<&'r Override>>)>,
+}
+
+impl<'a, 'r> OverrideCheck<'a, 'r> {
+    pub fn new(root: &Node<'a>, class_registry: &'r crate::classresolver::Registry) -> Self {
+        let mut methods = HashMap::new();
+        inspect(root, &mut |node| {
+            let (attributes, statements, in_trait) = match node {
+                Node::StmtClass(class) if class.name.is_some() => (&class.attributes, &class.stmts, false),
+                Node::StmtTrait(declaration) => (&declaration.attributes, &declaration.stmts, true),
+                _ => return true,
+            };
+            let Some(class_fqn) = attributes_resolved_name(attributes) else {
+                return true;
+            };
+            for method in public_methods(statements.as_deref()) {
+                let Some(method_name) = identifier_name(method.name.as_ref()) else {
+                    continue;
+                };
+                let overrides = if in_trait {
+                    class_registry.overrides_below_trait_users(class_fqn, method_name)
+                } else {
+                    class_registry.descendant_overrides(class_fqn, method_name)
+                };
+                if overrides.as_ref().is_none_or(|overrides| !overrides.is_empty()) {
+                    let class_fqn = (!in_trait).then(|| class_fqn.to_string());
+                    methods.insert(std::ptr::from_ref(method), (class_fqn, overrides));
+                }
+            }
+            true
+        });
+        OverrideCheck {
+            class_registry,
+            methods,
+        }
+    }
+
+    /// Whether every override of the method keeps valid once the method declares the type.
+    pub fn fits(&self, method: &StmtClassMethod<'a>, type_name: &str) -> bool {
+        let Some((class_fqn, overrides)) = self.methods.get(&std::ptr::from_ref(method)) else {
+            return true;
+        };
+        overrides.as_ref().is_some_and(|overrides| {
+            overrides
+                .iter()
+                .all(|r#override| self.override_fits(r#override, type_name, class_fqn.as_deref()))
+        })
+    }
+
+    /// Drops the types, by method node address, an override does not fit.
+    pub fn retain_fitting(&self, root: &Node<'a>, types: &mut HashMap<usize, String>) {
+        inspect(root, &mut |node| {
+            if let Node::StmtClassMethod(method) = node
+                && let Some(type_name) = types.get(&method_address(node))
+                && !self.fits(method, type_name)
+            {
+                types.remove(&method_address(node));
+            }
+            true
+        });
+    }
+
+    /// An untyped override fits only the very type its own returns give it, as it gets that one in the same run.
+    fn override_fits(&self, r#override: &Override, type_name: &str, class_fqn: Option<&str>) -> bool {
+        let Some(own) = r#override.return_type.as_deref() else {
+            return false;
+        };
+        if own
+            .trim_start_matches('\\')
+            .eq_ignore_ascii_case(type_name.trim_start_matches('\\'))
+        {
+            return true;
+        }
+        if !r#override.is_typed || [own, type_name].iter().any(|name| name.contains(['&', '('])) {
+            return false;
+        }
+        let accepted = type_members(type_name, class_fqn);
+        type_members(own, Some(&r#override.class_fqn)).iter().all(|member| {
+            accepted
+                .iter()
+                .any(|accepted| self.member_fits(member, accepted, &r#override.class_fqn))
+        })
+    }
+
+    fn member_fits(&self, member: &str, accepted: &str, override_class: &str) -> bool {
+        if member == accepted || member == "never" {
+            return true;
+        }
+        match accepted {
+            "mixed" => member != "void",
+            "bool" => matches!(member, "true" | "false"),
+            "iterable" => member == "array",
+            "static" => false,
+            _ => {
+                let class_name = if member == "static" { override_class } else { member };
+                self.class_registry.is_subtype_of(class_name, accepted)
+            }
+        }
+    }
+}
+
+/// The lowercased members of a union or nullable type, `self` as the class it stands for.
+fn type_members(type_name: &str, class_fqn: Option<&str>) -> Vec<String> {
+    let (nullable, type_name) = match type_name.strip_prefix('?') {
+        Some(type_name) => (Some("null"), type_name),
+        None => (None, type_name),
+    };
+    type_name
+        .split('|')
+        .chain(nullable)
+        .map(|member| match class_fqn {
+            Some(class_fqn) if member.eq_ignore_ascii_case("self") => class_fqn.to_lowercase(),
+            _ => member.trim_start_matches('\\').to_lowercase(),
+        })
+        .collect()
 }
 
 /// The registry of the classes declared under root, for a rule given none.
@@ -687,8 +814,8 @@ pub fn overridden_methods_in<'a>(
     held_back_methods(root, class_registry, true)
 }
 
-/// [`overridden_methods_in`]; without `by_descendants` an override below holds no method back, as in Rector's
-/// return type override guard, which reads the parents only.
+/// [`overridden_methods_in`]; without `by_descendants` an override below holds no method back, as [`OverrideCheck`]
+/// decides on it by its type.
 fn held_back_methods<'a>(
     root: &Node<'a>,
     class_registry: &crate::classresolver::Registry,
@@ -836,7 +963,7 @@ struct MethodOwner {
 }
 
 /// The method gate of a rule typing public and protected class methods.
-/// As Rector, it reads the parents only, so an override in a subclass holds nothing back. It holds back magic
+/// It reads the parents only, [`OverrideCheck`] the child classes. It holds back magic
 /// methods but `__invoke()`, methods of a class using a trait that cannot be read, methods of an abstract class, methods a native parent declares, methods of a class with a
 /// parent that cannot be read, and methods outside a class.
 pub fn public_protected_gate<'a, 'r>(
@@ -1550,6 +1677,77 @@ mod tests {
                     "anonymous"
                 ]
             );
+        });
+    }
+
+    #[test]
+    fn override_check_reads_child_classes() {
+        let source = "<?php
+            class Model {}
+            class User extends Model {}
+            class Base {
+                public function declared() {}
+                protected function plain() {}
+                public function unknown() {}
+                public function fluent() {}
+                public function model() {}
+                public function half() {}
+                public function notOverridden() {}
+                private function own() {}
+            }
+            class Child extends Base {
+                public function declared(): string {}
+                protected function plain() { return 'a'; }
+                public function unknown() { return $this->load(); }
+                public function fluent(): self {}
+                public function model(): User {}
+                public function own() { return 1; }
+            }
+            abstract class Half extends Base { public function half() { return 'a'; } }
+            trait Draws { public function drawn() {} public function free() {} }
+            class UsesTrait { use Draws; }
+            class BelowTrait extends UsesTrait { public function drawn(): int {} }";
+        with_root(source, |_, root| {
+            let class_registry = file_registry(root);
+            let check = OverrideCheck::new(root, &class_registry);
+            let fits = |name: &str, type_name: &str| {
+                let mut found = None;
+                inspect(root, &mut |node| {
+                    if let Node::StmtClassMethod(method) = node
+                        && found.is_none()
+                        && identifier_name(method.name.as_ref()) == Some(name)
+                    {
+                        found = Some(check.fits(method, type_name));
+                    }
+                    true
+                });
+                found.unwrap()
+            };
+            for (name, type_name, expected) in [
+                ("declared", "string", true),
+                ("declared", "?string", true),
+                ("declared", "int|string", true),
+                ("declared", "mixed", true),
+                ("declared", "int", false),
+                ("plain", "string", true),
+                // the child gets `string` in a rule of its own, that may not run
+                ("plain", "?string", false),
+                ("unknown", "string", false),
+                ("fluent", "self", true),
+                ("fluent", "\\Base", true),
+                ("fluent", "static", false),
+                ("model", "\\Model", true),
+                ("model", "\\User", true),
+                ("model", "\\Child", false),
+                ("half", "string", false),
+                ("notOverridden", "string", true),
+                ("own", "string", true),
+                ("drawn", "int", true),
+                ("drawn", "string", false),
+                ("free", "string", true),
+            ] {
+                assert_eq!(fits(name, type_name), expected, "{name}(): {type_name}");
+            }
         });
     }
 

@@ -18,7 +18,7 @@ use rustor_base::rule::internal::classscope::Kind;
 use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::methodreturn::{
-    add_type, body_write_count, collect_returns, contains_yield, file_registry, public_protected_gate,
+    OverrideCheck, add_type, body_write_count, collect_returns, contains_yield, file_registry, public_protected_gate,
 };
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::inspect_mut;
@@ -114,7 +114,9 @@ impl Rule for AddMethodGetRepositoryReturnType {
                 }
                 if !has_modifier(method, "private") {
                     let gate = gate.get_or_insert_with(|| public_protected_gate(tree, class_registry));
-                    if !gate(method) {
+                    if !gate(method)
+                        || !OverrideCheck::new(tree, class_registry).fits(method, &format!("\\{class_name}"))
+                    {
                         return;
                     }
                 }

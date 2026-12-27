@@ -10,7 +10,7 @@
 //! 8.2 too. Requires PHP 8.0+.
 //!
 //! A public or protected method is held back when its hierarchy cannot be
-//! proven; as in Rector, an override in a subclass holds nothing back.
+//! proven; unlike in Rector, also when a child class override would not fit the type.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -81,6 +81,7 @@ impl Rule for AddUnionReturnType {
             }
         };
         let public_protected_gate = methodreturn::public_protected_gate(root, class_registry);
+        let check = methodreturn::OverrideCheck::new(root, class_registry);
         let class_methods = class_methods(root);
         let no_methods = ThisMethods::new();
         // only a composite, a call, a local or a property needs what infer proves
@@ -140,7 +141,9 @@ impl Rule for AddUnionReturnType {
                         inferred: &inferred,
                         flow: &flow,
                     };
-                    if let Some(type_name) = self.resolve(&body) {
+                    if let Some(type_name) = self.resolve(&body)
+                        && check.fits(method, &type_name)
+                    {
                         changed = true;
                         methodreturn::add_type(context.arena, method, &type_name);
                     }
@@ -1373,13 +1376,9 @@ function run($value): int|string
     }
 
     #[test]
-    fn types_overridden_method() {
+    fn skips_overridden_method() {
         let source = "<?php\nclass Base\n{\n    public function run($value)\n    {\n        if ($value) {\n            return 1;\n        }\n        return 'one';\n    }\n}\nclass Child extends Base\n{\n    public function run($value)\n    {\n        return 2;\n    }\n}";
-        check_on(
-            None,
-            source,
-            &source.replacen("run($value)", "run($value): int|string", 1),
-        );
+        check_on(None, source, source);
     }
 
     #[test]

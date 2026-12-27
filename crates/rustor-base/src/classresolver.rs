@@ -13,6 +13,7 @@ use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtInterface, StmtTrait
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use crate::classsignature::{self, Collector, Method};
+use crate::rule::internal::classscope::has_abstract_modifier;
 use crate::rule::internal::docblock::{doc_comment, method_leading_token, parse};
 use crate::rule::internal::docclass::ClassHierarchy;
 use crate::rule::internal::methodreturn::{always_returns, collect_returns, is_written, type_text};
@@ -32,6 +33,8 @@ pub struct Override {
     pub returns_value: bool,
     /// Whether the void rules type it, visibility aside, see [`takes_void`].
     pub takes_void: bool,
+    /// Whether the method declares a native return type.
+    pub is_typed: bool,
     /// The native return type with class names fully qualified, or the one every return gives it plainly: a
     /// string, an array, an int, a float or a class created with `new`.
     pub return_type: Option<String>,
@@ -557,13 +560,18 @@ impl Registry {
 
     /// Whether a subclass of a class using the trait, directly or through another trait, overrides the method.
     pub fn overridden_below_trait_users(&self, trait_fqn: &str, method_name: &str) -> bool {
+        self.overrides_below_trait_users(trait_fqn, method_name)
+            .is_none_or(|overrides| !overrides.is_empty())
+    }
+
+    /// [`Registry::descendant_overrides`] of every class using the trait, directly or through another trait.
+    pub fn overrides_below_trait_users(&self, trait_fqn: &str, method_name: &str) -> Option<Vec<&Override>> {
         let trait_key = key(trait_fqn);
-        self.trait_users().get(&trait_key).is_some_and(|users| {
-            users.iter().any(|user| {
-                self.descendant_overrides_besides(user, method_name, Some(&trait_key))
-                    .is_none_or(|overrides| !overrides.is_empty())
-            })
-        })
+        let mut overrides = Vec::new();
+        for user in self.trait_users().get(&trait_key).into_iter().flatten() {
+            overrides.extend(self.descendant_overrides_besides(user, method_name, Some(&trait_key))?);
+        }
+        Some(overrides)
     }
 
     /// Lowercased names of collected classes indexed by each lowercased trait they use, directly or through
@@ -876,10 +884,15 @@ fn override_of(class_fqn: &str, method_name: &str, class: &StmtClass<'_>, node: 
         class_fqn: class_fqn.to_string(),
         returns_value: returns_value(node),
         takes_void: takes_void(class, node),
-        return_type: if method.return_type.text.is_empty() {
-            plain_return_type(node)
+        is_typed: node.return_type.is_some(),
+        return_type: if node.return_type.is_none() {
+            // no rule types a method of an abstract class by its returns
+            plain_return_type(node).filter(|_| !has_abstract_modifier(class))
+        } else if method.return_type.source.is_empty() {
+            // a type naming `self` or `parent`
+            node.return_type.as_ref().and_then(type_text)
         } else {
-            Some(method.return_type.source.clone()).filter(|source| !source.is_empty())
+            Some(method.return_type.source.clone())
         },
         method,
     }

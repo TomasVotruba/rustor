@@ -7,7 +7,7 @@
 //! types it.
 //!
 //! A public or protected method is held back when its hierarchy cannot be
-//! proven; as in Rector, an override in a subclass holds nothing back.
+//! proven; unlike in Rector, also when a child class override would not fit the type.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -767,7 +767,7 @@ final class Finder
     }
 
     #[test]
-    fn types_a_public_method_a_same_file_subclass_overrides_apart() {
+    fn skips_a_public_method_a_same_file_subclass_overrides_apart() {
         check(
             r#"<?php
 class Repository
@@ -788,7 +788,7 @@ class ChildRepository extends Repository
             r#"<?php
 class Repository
 {
-    public function handle($field): int
+    public function handle($field)
     {
         return strlen($field);
     }

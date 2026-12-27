@@ -220,9 +220,9 @@ mod tests {
     }
 
     #[test]
-    fn types_a_method_a_subclass_overrides() {
+    fn skips_a_method_a_subclass_overrides() {
         let source = "<?php\nclass Repository\n{\n    public function name()\n    {\n        return 'total';\n    }\n}\n\nfinal class ChildRepository extends Repository\n{\n    public function name()\n    {\n        return 5;\n    }\n}";
-        check_public_protected(source, &source.replacen("name()", "name(): string", 1));
+        check_public_protected(source, source);
     }
 
     #[test]
@@ -253,12 +253,12 @@ mod tests {
     }
 
     #[test]
-    fn types_a_method_a_subclass_in_another_file_overrides() {
+    fn skips_a_method_a_subclass_in_another_file_overrides() {
         let source = "<?php\nclass Repository\n{\n    public function name()\n    {\n        return 'total';\n    }\n}";
         check_with_other_file(
             "<?php\nclass ChildRepository extends Repository\n{\n    public function name()\n    {\n        return 5;\n    }\n}",
             source,
-            &source.replacen("name()", "name(): string", 1),
+            source,
         );
     }
 

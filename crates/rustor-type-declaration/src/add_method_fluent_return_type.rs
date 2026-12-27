@@ -6,7 +6,7 @@
 //! below PHP 8.0, which lacks `static`. Requires PHP 7.0+.
 //!
 //! A public or protected method is held back when its hierarchy cannot be
-//! proven; as in Rector, an override in a subclass holds nothing back.
+//! proven; unlike in Rector, also when a child class override would not fit the type.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -458,7 +458,7 @@ $object = new class {
 };"#
                 .to_string(),
             ),
-            // types a public method a subclass overrides, as Rector
+            // skips a public method a subclass overrides with no fitting type
             (
                 r#"<?php
 class Repository
@@ -479,7 +479,7 @@ class SpecialRepository extends Repository
                 r#"<?php
 class Repository
 {
-    public function handle(): static
+    public function handle()
     {
         return $this;
     }

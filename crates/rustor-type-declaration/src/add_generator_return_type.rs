@@ -69,6 +69,7 @@ impl Rule for AddGeneratorReturnType {
             }
         };
         let is_typable = methodreturn::overridable_gate(root, class_registry);
+        let check = methodreturn::OverrideCheck::new(root, class_registry);
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             match node {
@@ -79,7 +80,7 @@ impl Rule for AddGeneratorReturnType {
                     let Some(Node::StmtStmtList(body)) = &method.stmt else {
                         return true;
                     };
-                    if yields(body.stmts.as_deref()) {
+                    if yields(body.stmts.as_deref()) && check.fits(method, GENERATOR_TYPE) {
                         method.return_type = Some(methodreturn::type_identifier(context.arena, GENERATOR_TYPE));
                         changed = true;
                     }
@@ -231,7 +232,7 @@ final class Repository
     }
 
     #[test]
-    fn types_a_public_method_a_subclass_overrides() {
+    fn skips_a_public_method_a_subclass_overrides() {
         assert_rule(
             &AddGeneratorReturnType::new(),
             r#"<?php
@@ -252,7 +253,7 @@ class SpecialRepository extends Repository
             r#"<?php
 class Repository
 {
-    public function handle(): \Generator
+    public function handle()
     {
         yield 1;
     }

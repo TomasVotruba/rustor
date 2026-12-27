@@ -7,7 +7,7 @@
 //! to it. Requires PHP 7.0+.
 //!
 //! A public or protected method is held back when its hierarchy cannot be
-//! proven; as in Rector, an override in a subclass holds nothing back.
+//! proven; unlike in Rector, also when a child class override would not fit the type.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -460,7 +460,7 @@ mod tests {
                 method("public ", "$value", "", "yield 1;\n        return $value . 'x';"),
                 method("public ", "$value", "", "yield 1;\n        return $value . 'x';"),
             ),
-            // types a public method a subclass overrides, as Rector
+            // skips a public method a subclass overrides with no fitting type
             (
                 r#"<?php
 class Repository
@@ -481,7 +481,7 @@ class SpecialRepository extends Repository
                 r#"<?php
 class Repository
 {
-    public function handle($value): string
+    public function handle($value)
     {
         return $value . 'x';
     }
@@ -530,7 +530,7 @@ class SpecialRepository extends Repository
 }"#
                 .to_string(),
             ),
-            // types a trait method a subclass of its user overrides, as Rector
+            // skips a trait method a subclass of its user overrides with no fitting type
             (
                 r#"<?php
 trait FormatsNames
@@ -555,7 +555,7 @@ class SpecialRepository extends Repository
                 r#"<?php
 trait FormatsNames
 {
-    public function handle($value): string
+    public function handle($value)
     {
         return $value . 'x';
     }
@@ -573,7 +573,7 @@ class SpecialRepository extends Repository
 }"#
                 .to_string(),
             ),
-            // types a public method a subclass draws in from a trait, as Rector
+            // skips a public method a subclass draws in from a trait with no fitting type
             (
                 r#"<?php
 class Repository
@@ -598,7 +598,7 @@ class SpecialRepository extends Repository
                 r#"<?php
 class Repository
 {
-    public function handle($value): string
+    public function handle($value)
     {
         return $value . 'x';
     }

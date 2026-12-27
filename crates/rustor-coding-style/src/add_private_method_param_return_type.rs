@@ -89,7 +89,9 @@ impl Rule for AddPrivateMethodParamReturnType {
                 }
             };
             let gate = methodreturn::public_protected_gate(root, class_registry);
-            method_types(root, &gate, true, &flow)
+            let mut types = method_types(root, &gate, true, &flow);
+            methodreturn::OverrideCheck::new(root, class_registry).retain_fitting(root, &mut types);
+            types
         } else {
             method_types(root, &|method| has_modifier(method, "private"), false, &flow)
         };
@@ -787,12 +789,12 @@ class SomeClass
     }
 
     #[test]
-    fn public_protected_types_a_method_a_subclass_overrides() {
+    fn public_protected_skips_a_method_a_subclass_overrides() {
         let child = "class Child extends SomeClass { public function resolve(int $item) { return $this->load(); } }";
         assert_rule(
             &AddPrivateMethodParamReturnType::public_protected(None, None),
             &public_resolve("class SomeClass", "public function resolve(int $item)", child),
-            &public_resolve("class SomeClass", "public function resolve(int $item): int", child),
+            &public_resolve("class SomeClass", "public function resolve(int $item)", child),
         );
     }
 

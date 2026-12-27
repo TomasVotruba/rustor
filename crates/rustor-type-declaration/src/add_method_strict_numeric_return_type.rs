@@ -400,7 +400,7 @@ mod tests {
     }
 
     #[test]
-    fn types_a_public_method_a_subclass_overrides() {
+    fn skips_a_public_method_a_subclass_overrides() {
         assert_rule(
             &AddMethodStrictNumericReturnType::new(),
             r#"<?php
@@ -421,7 +421,7 @@ class SpecialRepository extends Repository
             r#"<?php
 class Repository
 {
-    public function handle(int $value): int
+    public function handle(int $value)
     {
         return $value + 1;
     }

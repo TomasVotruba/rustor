@@ -58,6 +58,7 @@ impl Rule for AddPublicProtectedMethodArrayLiteralReturnType {
             }
         };
         let is_typable = methodreturn::overridable_gate(root, class_registry);
+        let check = methodreturn::OverrideCheck::new(root, class_registry);
         let signatures = ClassHierarchy::signatures(class_registry);
         let flow = context.types(root, signatures);
         let mut resolve = methodreturn::direct_array_return(flow);
@@ -66,6 +67,7 @@ impl Rule for AddPublicProtectedMethodArrayLiteralReturnType {
             root,
             // no visibility modifier means public; the constructor family cannot carry a return type
             &mut |method| !has_modifier(method, "private") && !is_return_type_forbidden(method) && is_typable(method),
+            &check,
             &mut resolve,
         )
     }
@@ -345,7 +347,7 @@ class Repository
     }
 
     #[test]
-    fn types_a_public_method_a_same_file_subclass_overrides() {
+    fn skips_a_public_method_a_same_file_subclass_overrides() {
         assert_rule(
             &AddPublicProtectedMethodArrayLiteralReturnType::new(),
             r#"<?php
@@ -367,7 +369,7 @@ class ChildRepository extends Repository
             r#"<?php
 class Repository
 {
-    public function items(): array
+    public function items()
     {
         return [1];
     }

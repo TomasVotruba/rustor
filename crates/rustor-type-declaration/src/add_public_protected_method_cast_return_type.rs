@@ -1,7 +1,7 @@
 //! Adds a scalar return type to a public or protected method when every return
 //! is a cast of the same kind: a cast forces its result's type, whatever the
 //! operand. Requires PHP 7.0+. A method whose hierarchy cannot be proven is
-//! held back; as in Rector, an override in a subclass holds nothing back.
+//! held back; unlike in Rector, also when a child class override would not fit the type.
 
 use std::sync::Arc;
 
@@ -67,13 +67,17 @@ impl Rule for AddPublicProtectedMethodCastReturnType {
             }
         };
         let is_typable = methodreturn::overridable_gate(root, class_registry);
+        let check = methodreturn::OverrideCheck::new(root, class_registry);
         // no visibility modifier means public; the constructor family cannot carry a return type
         let mut accept = |method: &StmtClassMethod<'a>| {
             !has_modifier(method, "private") && !is_return_type_forbidden(method) && is_typable(method)
         };
-        let typed_objects = object_type_allowed && type_object_casts(context.arena, root, &mut accept);
+        let typed_objects = object_type_allowed
+            && type_object_casts(context.arena, root, &mut |method| {
+                accept(method) && check.fits(method, "object")
+            });
         let mut resolve = methodreturn::every_return(|expr| classify_cast_return(expr?, object_type_allowed));
-        methodreturn::type_methods_checked(context.arena, root, &mut accept, &mut resolve) || typed_objects
+        methodreturn::type_methods_checked(context.arena, root, &mut accept, &check, &mut resolve) || typed_objects
     }
 }
 
@@ -243,7 +247,7 @@ mod tests {
     }
 
     #[test]
-    fn types_a_public_method_a_same_file_subclass_overrides() {
+    fn skips_a_public_method_a_same_file_subclass_overrides() {
         assert_rule(
             &AddPublicProtectedMethodCastReturnType::new(),
             r#"<?php
@@ -264,7 +268,7 @@ class SpecialRepository extends Repository
             r#"<?php
 class Repository
 {
-    public function number(): int
+    public function number()
     {
         return (int) $x;
     }

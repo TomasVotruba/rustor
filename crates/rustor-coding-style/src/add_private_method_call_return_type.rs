@@ -35,9 +35,9 @@ use rustor_base::rule::internal::docblock::{self, doc_comment, function_leading_
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::infer;
 use rustor_base::rule::internal::methodreturn::{
-    add_types, always_returns, collect_returns, contains_yield, declared_return_type, expression_type, file_registry,
-    is_written, merge_types, parameter_class, public_protected_gate, returns_untyped_this, scalar_parameter_types,
-    type_identifier, type_text,
+    OverrideCheck, add_types, always_returns, collect_returns, contains_yield, declared_return_type, expression_type,
+    file_registry, is_written, merge_types, parameter_class, public_protected_gate, returns_untyped_this,
+    scalar_parameter_types, type_identifier, type_text,
 };
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, has_return_annotation, identifier_name, node_id, text};
@@ -141,6 +141,7 @@ impl Rule for AddPrivateMethodCallReturnType {
         let types = {
             let declarations = Declarations::collect(root);
             let own_registry;
+            let mut check = None;
             let accept: Box<dyn Fn(&StmtClassMethod<'a>) -> bool + '_> = match self.mode {
                 Mode::PublicProtected => {
                     let class_registry = match &self.class_registry {
@@ -150,6 +151,7 @@ impl Rule for AddPrivateMethodCallReturnType {
                             &own_registry
                         }
                     };
+                    check = Some(OverrideCheck::new(root, class_registry));
                     Box::new(public_protected_gate(root, class_registry))
                 }
                 _ => Box::new(|method: &StmtClassMethod<'a>| has_modifier(method, "private")),
@@ -194,6 +196,9 @@ impl Rule for AddPrivateMethodCallReturnType {
                 }
                 true
             });
+            if let Some(check) = check {
+                check.retain_fitting(root, &mut types);
+            }
             types
         };
         if types.is_empty() {
@@ -1075,11 +1080,11 @@ mod tests {
     }
 
     #[test]
-    fn public_protected_types_a_method_a_subclass_overrides() {
+    fn public_protected_skips_a_method_a_subclass_overrides() {
         let child = "class Child extends Repository { public function handle() { return 1; } }";
         check_public_protected(
             &public_handle("public function handle()", child),
-            &public_handle("public function handle(): array", child),
+            &public_handle("public function handle()", child),
         );
     }
 

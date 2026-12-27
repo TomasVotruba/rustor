@@ -27,8 +27,8 @@ use rustor_base::rule::internal::classscope;
 use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::infer;
 use rustor_base::rule::internal::methodreturn::{
-    add_types, always_returns, collect_returns, contains_yield, file_registry, public_protected_gate, type_identifier,
-    type_text, write_count_in,
+    OverrideCheck, add_types, always_returns, collect_returns, contains_yield, file_registry, public_protected_gate,
+    type_identifier, type_text, write_count_in,
 };
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, is_boolean_constant, node_id, text};
@@ -284,6 +284,7 @@ impl Rule for AddPrivateMethodTernaryReturnType {
                 }
                 true
             });
+            OverrideCheck::new(root, class_registry).retain_fitting(root, &mut types);
             types
         };
         if types.is_empty() {
@@ -679,12 +680,9 @@ mod tests {
     }
 
     #[test]
-    fn public_protected_types_a_method_a_subclass_overrides() {
+    fn public_protected_skips_a_method_a_subclass_overrides() {
         let source = "<?php\nclass SomeClass\n{\n    public function getValue($number)\n    {\n        return $number ? 100 : 500;\n    }\n}\n\nfinal class ChildClass extends SomeClass\n{\n    public function getValue($number)\n    {\n        return 'none';\n    }\n}";
-        check_public_protected(
-            source,
-            &source.replacen("getValue($number)", "getValue($number): int", 1),
-        );
+        check_public_protected(source, source);
     }
 
     #[test]

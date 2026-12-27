@@ -23,8 +23,8 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::methodreturn::{
-    self, add_types, always_returns, collect_returns, contains_yield, file_registry, type_identifier, type_text,
-    write_count_in,
+    self, OverrideCheck, add_types, always_returns, collect_returns, contains_yield, file_registry, type_identifier,
+    type_text, write_count_in,
 };
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, node_id, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
@@ -378,6 +378,7 @@ impl Rule for AddPrivateMethodExactClassReturnType {
                 }
                 true
             });
+            OverrideCheck::new(root, class_registry).retain_fitting(root, &mut types);
             types
         };
         if types.is_empty() {
@@ -884,10 +885,10 @@ mod tests {
     }
 
     #[test]
-    fn public_protected_types_a_method_a_subclass_overrides() {
+    fn public_protected_skips_a_method_a_subclass_overrides() {
         check_public_protected(
             "<?php\nclass Factory\n{\n    public function create()\n    {\n        return new Money(1);\n    }\n}\nfinal class ChildFactory extends Factory\n{\n    public function create()\n    {\n        return new Coupon();\n    }\n}",
-            "<?php\nclass Factory\n{\n    public function create(): \\Money\n    {\n        return new Money(1);\n    }\n}\nfinal class ChildFactory extends Factory\n{\n    public function create(): \\Coupon\n    {\n        return new Coupon();\n    }\n}",
+            "<?php\nclass Factory\n{\n    public function create()\n    {\n        return new Money(1);\n    }\n}\nfinal class ChildFactory extends Factory\n{\n    public function create(): \\Coupon\n    {\n        return new Coupon();\n    }\n}",
         );
     }
 

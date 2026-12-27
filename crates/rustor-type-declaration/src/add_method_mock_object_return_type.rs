@@ -301,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn types_an_overridden_method() {
+    fn skips_an_overridden_method() {
         let child = "\nfinal class ChildTest extends SomeTest\n{\n    public function createSomeMock()\n    {\n        return null;\n    }\n}";
         let source = |return_type: &str| {
             test_case(
@@ -311,10 +311,6 @@ mod tests {
                 "return $this->createMock(SomeType::class);",
             ) + child
         };
-        assert_rule(
-            &AddMethodMockObjectReturnType::new(None),
-            &source(""),
-            &source(": \\PHPUnit\\Framework\\MockObject\\MockObject"),
-        );
+        assert_rule(&AddMethodMockObjectReturnType::new(None), &source(""), &source(""));
     }
 }

@@ -8,6 +8,7 @@ Each directory is a git copy of the project, the last three changed by a run. --
 
 A private property or a class only one of them makes readonly is no difference: rustor decides it on purpose with more
 context, as it sees the whole project. A readonly class also drops the readonly of its members, so neither counts.
+Nor does a return type only Rector adds to a method a child class overrides: rustor checks the child classes.
 """
 
 import argparse
@@ -20,6 +21,14 @@ from pathlib import Path
 
 FUNCTION = re.compile(r"\b(?:function\s*&?\s*(\w*)|fn\s*&?)\s*\(")
 READONLY = re.compile(r"\b((?:public|protected|private) )readonly |\breadonly (class\b)")
+METHOD = re.compile(
+    r"(?P<doc>/\*\*(?:(?!\*/).)*\*/\s*)?(?P<head>(?:(?:final|abstract|public|protected|private|static)\s+)+"
+    r"function\s*&?\s*(?P<name>\w+)\s*\([^{;]*?)(?P<type>\)\s*:\s*[^{;()]+?)?(?=\s*[{;])",
+    re.S,
+)
+CLASS_LIKE = re.compile(r"^[ \t]*(?:(?:final|abstract|readonly)\s+)*(class|trait)\s+(\w+)(?:\s+extends\s+([\w\\]+))?", re.M)
+IMPORT = re.compile(r"^use\s+([\w\\]+)(?:\s+as\s+(\w+))?;", re.M)
+USED_TRAITS = re.compile(r"^[ \t]+use\s+([\w\\, \n]+)[;{]", re.M)
 RETURN_TYPE = re.compile(r"\s*(?:use\s*\([^)]*\)\s*)?:\s*([^{;=]+?)\s*(?:\{|;|=>|$)", re.S)
 
 
@@ -65,6 +74,64 @@ def with_rustor_readonly(rector, rustor):
     return "".join(rector)
 
 
+def overridden_methods(root):
+    """Names of the methods a child class overrides, by the file declaring the class or trait."""
+    files, methods, children = {}, {}, defaultdict(set)
+    for path in (root / "src").rglob("*.php"):
+        text = read(path)
+        declared = CLASS_LIKE.search(text)
+        if declared is None:
+            continue
+        namespace = re.search(r"^namespace\s+([\w\\]+)", text, re.M)
+        prefix = namespace.group(1) + "\\" if namespace else ""
+        imports = {alias or name.rsplit("\\", 1)[-1]: name for name, alias in IMPORT.findall(text)}
+
+        def resolve(name):
+            first, _, rest = name.partition("\\")
+            if not first:
+                return rest
+            return imports[first] + ("\\" + rest if rest else "") if first in imports else prefix + name
+
+        kind, name, parent = declared.groups()
+        files[str(path.relative_to(root))] = prefix + name
+        methods[prefix + name] = {match["name"] for match in METHOD.finditer(text)}
+        if parent:
+            children[resolve(parent)].add(prefix + name)
+        # the children of a class using a trait override its methods too
+        for names in USED_TRAITS.findall(text[declared.end() :]):
+            for used in names.split(","):
+                children[resolve(used.strip())].add(prefix + name)
+
+    overridden = {}
+    for file, name in files.items():
+        below, pending = set(), [name]
+        while pending:
+            new = children[pending.pop()] - below
+            below |= new
+            pending.extend(new)
+        overridden[file] = set().union(*(methods[child] for child in below))
+    return overridden
+
+
+def without_overridden_return_types(rector, rustor, overridden):
+    """Rector's output, with rustor's docblock and signature of each overridden method only Rector gives a type."""
+
+    def keyed(text):
+        seen = Counter()
+        for match in METHOD.finditer(text):
+            seen[match["name"]] += 1
+            yield (match["name"], seen[match["name"]]), match
+
+    by_rustor = dict(keyed(rustor))
+    out, position = [], 0
+    for key, match in keyed(rector):
+        own = by_rustor.get(key)
+        if key[0] in overridden and own and match["type"] and not own["type"]:
+            out += [rector[position : match.start()], own.group(0)]
+            position = match.end()
+    return "".join(out) + rector[position:]
+
+
 def udiff(name, before, after):
     lines = [text.splitlines(keepends=True) for text in (before, after)]
     return "".join(difflib.unified_diff(*lines, "a/" + name, "b/" + name))
@@ -81,9 +148,13 @@ def main():
     args = parser.parse_args()
 
     by_rector, by_rustor = changed(args.rector), changed(args.rustor)
+    overridden = overridden_methods(args.original)
     rustor_texts = {name: read(args.rustor / name) for name in by_rector | by_rustor}
     rector_texts = {
-        name: with_rustor_readonly(read(args.rector / name), text) for name, text in rustor_texts.items()
+        name: with_rustor_readonly(
+            without_overridden_return_types(read(args.rector / name), text, overridden.get(name, ())), text
+        )
+        for name, text in rustor_texts.items()
     }
     equal = {name for name, text in rustor_texts.items() if rector_texts[name] == text}
     both = by_rector & by_rustor

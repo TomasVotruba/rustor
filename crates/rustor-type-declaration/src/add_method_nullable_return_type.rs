@@ -8,7 +8,7 @@
 //! `null` next to only `false` gives `?false`. Requires PHP 7.1+.
 //!
 //! A public or protected method is held back when its hierarchy cannot be
-//! proven; as in Rector, an override in a subclass holds nothing back.
+//! proven; unlike in Rector, also when a child class override would not fit the type.
 
 use std::sync::Arc;
 
@@ -140,6 +140,7 @@ impl Rule for AddMethodNullableReturnType {
                 }
                 true
             });
+            methodreturn::OverrideCheck::new(root, class_registry).retain_fitting(root, &mut types);
         }
         if types.is_empty() {
             return false;
@@ -602,7 +603,7 @@ mod tests {
     }
 
     #[test]
-    fn types_a_public_method_a_subclass_overrides() {
+    fn skips_a_public_method_a_subclass_overrides() {
         let source = |return_type: &str| {
             format!(
                 r#"<?php
@@ -623,7 +624,7 @@ class SpecialRepository extends Repository
 }}"#
             )
         };
-        check(&source(""), &source(": ?int"), None);
+        check(&source(""), &source(""), None);
     }
 
     #[test]
