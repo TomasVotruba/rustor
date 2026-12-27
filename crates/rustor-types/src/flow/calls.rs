@@ -443,7 +443,7 @@ impl<'a> Flow<'a, '_> {
     fn var_type(&self, receiver: &Receiver, property: &str) -> Option<Type> {
         self.signatures?
             .read_property_var_type(&receiver.class_name, property)
-            .and_then(Type::parse)
+            .and_then(|documented| Type::parse(&documented))
     }
 
     /// The type PHPStan reads a static property of a named class as by its `@var`, where it fits the declared type.
@@ -458,7 +458,7 @@ impl<'a> Flow<'a, '_> {
         }
         let property = format!("::{name}");
         let signatures = self.signatures?;
-        let documented = Type::parse(signatures.read_property_var_type(&class, &property)?)?;
+        let documented = Type::parse(&signatures.read_property_var_type(&class, &property)?)?;
         let declared = signatures.property_type(&class, name, true);
         Some(match declared.and_then(|declared| Type::parse(&declared.source)) {
             Some(declared) => fit_declared(documented, declared),
