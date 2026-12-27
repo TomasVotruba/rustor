@@ -768,7 +768,9 @@ impl Collector {
     }
 
     /// The method a call on an instance of the class or interface reaches: its
-    /// own declaration, else for a class the first one walking up its parents.
+    /// own declaration, else for a class the first one walking up its parents,
+    /// for an interface the one of the interfaces it extends, as
+    /// [`Collector::object_interface_method`] finds it.
     /// None when a class on the way is unknown, declared twice or uses a trait,
     /// or when nothing declares it.
     pub fn declared_method(&self, class_fqn: &str, method_name: &str) -> Option<&Method> {
@@ -780,7 +782,7 @@ impl Collector {
             return Some(method);
         }
         if current.is_interface {
-            return None;
+            return self.object_interface_method(class_fqn, method_name);
         }
         // a trait's method wins over the parent's
         if current.uses_traits
@@ -3423,6 +3425,29 @@ class Unknown extends Base { use \Vendor\Missing; }"#]);
         assert_eq!(returned(r"App\Deep").as_deref(), Some("string"));
         // two traits declaring it need an `insteadof`, an unknown one may declare it
         assert_eq!(returned(r"App\Twice"), None);
+        assert_eq!(returned(r"App\Unknown"), None);
+    }
+
+    #[test]
+    fn declared_method_reads_the_method_an_extended_interface_declares() {
+        // symfony/symfony src/Symfony/Component/Cache/Adapter/TagAwareAdapter.php
+        let collector = collect(&[r#"<?php
+namespace App;
+interface Pool { public function commit(): bool; }
+interface OtherPool { public function commit(): int; }
+interface Adapter extends Pool { public function clear(): bool; }
+interface Nested extends Adapter {}
+interface Both extends Pool, OtherPool {}
+interface Unknown extends \Vendor\Missing {}"#]);
+        let returned = |class: &str| {
+            collector
+                .declared_method(class, "commit")
+                .map(|method| method.return_type.source.clone())
+        };
+        assert_eq!(returned(r"App\Adapter").as_deref(), Some("bool"));
+        assert_eq!(returned(r"App\Nested").as_deref(), Some("bool"));
+        // two interfaces disagreeing on the return type, an unknown one may declare it
+        assert_eq!(returned(r"App\Both"), None);
         assert_eq!(returned(r"App\Unknown"), None);
     }
 

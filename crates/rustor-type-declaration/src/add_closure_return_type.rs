@@ -3571,6 +3571,38 @@ trait NestedElementQueryTrait
     }
 
     #[test]
+    fn types_a_call_of_a_method_an_extended_interface_declares() {
+        let source = |return_type: &str| {
+            format!(
+                r#"<?php
+namespace App;
+
+interface Pool
+{{
+    public function commit(): bool;
+}}
+
+interface Adapter extends Pool
+{{
+}}
+
+final class Tags
+{{
+    public static function save(): \Closure
+    {{
+        return static function (Adapter $adapter, array $tags){return_type} {{
+            ksort($tags);
+
+            return $adapter->commit();
+        }};
+    }}
+}}"#
+            )
+        };
+        check(&source(""), &source(": bool"));
+    }
+
+    #[test]
     fn leaves_a_captured_variable_of_unsure_type_untouched() {
         let source = r#"<?php
 namespace App;
