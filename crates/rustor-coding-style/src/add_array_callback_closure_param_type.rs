@@ -2324,6 +2324,83 @@ class Importer extends AbstractImporter
         );
     }
 
+    /// symfony/symfony: TypeInfo UnionType reads a `list<T>` property by the bound of T; laravel/framework: Eloquent
+    /// Collection reads the inherited `array<TKey, TValue>` items by what its `@extends` gives TValue.
+    #[test]
+    fn types_the_items_of_a_template_by_its_bound_or_by_the_extends_tag() {
+        let source = r#"<?php
+namespace App;
+abstract class Model {}
+/**
+ * @template TKey of array-key
+ * @template-covariant TValue
+ */
+class Collection
+{
+    /** @var array<TKey, TValue> */
+    protected $items = [];
+    public function values(): array
+    {
+        return array_map(fn ($item) => $item, $this->items);
+    }
+    public function keys(): array
+    {
+        return array_map(fn ($key) => $key, array_keys($this->items));
+    }
+}
+/**
+ * @template TKey of array-key
+ * @template TModel of Model
+ * @extends Collection<TKey, TModel>
+ */
+class Models extends Collection
+{
+    public function ids(): array
+    {
+        return array_map(fn ($model) => $model->id, $this->items);
+    }
+}
+/** @extends Models<int, Model> */
+class Users extends Models
+{
+    public function names(): array
+    {
+        return array_map(fn ($user) => $user->name, $this->items);
+    }
+}
+class Plain extends Collection
+{
+    public function all(): array
+    {
+        return array_map(fn ($any) => $any, $this->items);
+    }
+}
+/** @template T of Model|Collection */
+final class Union
+{
+    /** @var list<T> */
+    private array $types;
+    /** @var list<?T> */
+    private array $nullable;
+    public function any(): bool
+    {
+        return array_any($this->types, fn ($type) => $type->ok()) || array_any($this->nullable, fn ($none) => $none);
+    }
+}"#;
+        let expected = source
+            .replace("fn ($key)", "fn (int|string $key)")
+            .replace("fn ($model)", "fn (\\App\\Model $model)")
+            .replace("fn ($user)", "fn (\\App\\Model $user)")
+            .replace("fn ($type)", "fn (\\App\\Model|\\App\\Collection $type)");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
+
     /// symfony/symfony: SortFirewallListenersPass maps array_diff() of keys and BeforeAfterSorter keys sorted by
     /// usort(), which PHPStan reads with the items of the array they come from.
     #[test]

@@ -1,11 +1,12 @@
 //! Docblock types of methods and properties, and the methods of traits.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use php_parser::ast::{Node, StmtClassMethod, StmtFunction, StmtPropertyList, StmtTrait};
 use php_parser::token::{Token, TokenId};
 
-use super::{Collector, Method, method, normalize};
+use super::{Class, Collector, Method, method, normalize};
 use crate::docclass::Imports;
 use crate::flow;
 use crate::nodeutil::{has_modifier_in, identifier_name, text};
@@ -284,9 +285,10 @@ fn constant_wildcard(type_text: &str, constants: &[(String, Option<String>)]) ->
 /// Records the `@var` type of each property of the list without hooks as the flow pass reads it, generics kept, class
 /// names fully qualified; a static one under `::name`.
 pub(super) fn record_property_var_types(
-    var_types: &mut HashMap<String, String>,
+    declared: &mut Class,
     list: &StmtPropertyList<'_>,
     imports: &Imports,
+    class_doc: &str,
 ) {
     if list.hooks.is_some() {
         return;
@@ -308,19 +310,93 @@ pub(super) fn record_property_var_types(
         Some(rest) => rest.to_string(),
         None => imports.resolve(name).unwrap_or_else(|| name.to_string()),
     };
-    let Some(documented) = flow::Type::parse_doc(type_text, &resolve) else {
-        return;
-    };
-    let documented = documented.members().join("|");
+    let templates = template_bounds(class_doc);
+    let bound = bound_templates(type_text, &templates);
+    // a subclass reads the templates by what its `@extends` gives them
+    let generic = (bound.as_deref() != Some(type_text)).then(|| {
+        let keep = |name: &str| {
+            if templates.iter().any(|(template, _)| template == name) {
+                name.to_string()
+            } else {
+                resolve(name)
+            }
+        };
+        flow::Type::parse_doc(type_text, &keep).map(|generic| generic.members().join("|"))
+    });
+    let documented = bound
+        .and_then(|type_text| flow::Type::parse_doc(&type_text, &resolve))
+        .map(|documented| documented.members().join("|"));
     for property in list.props.iter().flatten() {
         if let Node::StmtProperty(property) = property
             && let Some(Node::ExprVariable(variable)) = property.var.as_ref()
             && let Some(name) = identifier_name(variable.name.as_ref())
         {
-            let name = name.strip_prefix('$').unwrap_or(name);
-            var_types.insert(format!("{prefix}{name}"), documented.clone());
+            let name = format!("{prefix}{}", name.strip_prefix('$').unwrap_or(name));
+            if let Some(Some(generic)) = &generic {
+                declared.property_var_generics.insert(name.clone(), generic.clone());
+            }
+            if let Some(documented) = &documented {
+                declared.property_var_types.insert(name, documented.clone());
+            }
         }
     }
+}
+
+/// The `@template` names a class-like's docblock declares, in order, each with its bound as the flow pass reads it:
+/// `mixed` without one, none for one it cannot read.
+pub(super) fn template_types(class_doc: &str, imports: &Imports) -> Vec<(String, Option<String>)> {
+    let resolve = |name: &str| match name.strip_prefix('\\') {
+        Some(rest) => rest.to_string(),
+        None => imports.resolve(name).unwrap_or_else(|| name.to_string()),
+    };
+    template_bounds(class_doc)
+        .into_iter()
+        .map(|(name, bound)| {
+            let bound = bound
+                .filter(|bound| bound != "mixed")
+                .map_or(Some("mixed".to_string()), |bound| {
+                    flow::Type::parse_doc(&bound, &resolve).map(|known| known.members().join("|"))
+                });
+            (name, bound)
+        })
+        .collect()
+}
+
+/// The types a class's `@extends` tag gives the templates of its parent, as the flow pass reads them, its own
+/// templates kept as `\Name`; empty without a tag naming the parent.
+pub(super) fn extends_arguments(class_doc: &str, parent: &str, imports: &Imports) -> Vec<Option<String>> {
+    let templates = template_bounds(class_doc);
+    let keep = |name: &str| {
+        if templates.iter().any(|(template, _)| template == name) {
+            return name.to_string();
+        }
+        match name.strip_prefix('\\') {
+            Some(rest) => rest.to_string(),
+            None => imports.resolve(name).unwrap_or_else(|| name.to_string()),
+        }
+    };
+    let Some(extends) = ["@phpstan-extends", "@psalm-extends", "@template-extends", "@extends"]
+        .iter()
+        .find_map(|tag| tag_type_text(class_doc, tag))
+    else {
+        return Vec::new();
+    };
+    let Some((base, arguments)) = extends.strip_suffix('>').and_then(|extends| extends.split_once('<')) else {
+        return Vec::new();
+    };
+    if parent.is_empty() || normalize(&keep(base)) != parent {
+        return Vec::new();
+    }
+    split_top_level(arguments, ',')
+        .into_iter()
+        .map(|argument| {
+            let argument = argument.trim();
+            if argument == "mixed" {
+                return Some("mixed".to_string());
+            }
+            flow::Type::parse_doc(argument, &keep).map(|known| known.members().join("|"))
+        })
+        .collect()
 }
 
 /// Records the constructor's `@param` type of each property it promotes without hooks, as the flow pass reads it,
@@ -329,6 +405,7 @@ pub(super) fn record_promoted_var_types(
     var_types: &mut HashMap<String, String>,
     constructor: &StmtClassMethod<'_>,
     imports: &Imports,
+    class_doc: &str,
 ) {
     let carrier = first_carrier(constructor.attr_groups.as_deref(), constructor.modifiers.as_deref())
         .or(constructor.function_tkn);
@@ -340,6 +417,7 @@ pub(super) fn record_promoted_var_types(
         Some(rest) => rest.to_string(),
         None => imports.resolve(name).unwrap_or_else(|| name.to_string()),
     };
+    let templates = template_bounds(class_doc);
     for parameter in constructor.params.iter().flatten() {
         let Node::Parameter(parameter) = parameter else {
             continue;
@@ -366,7 +444,8 @@ pub(super) fn record_promoted_var_types(
                     .find(|tag| tag.name == *tag_name && tag.variable == name)
                     // PHPStan reads no non-empty array a constructor documents for a promoted property
                     .filter(|tag| !tag.r#type.contains("non-empty-"))
-                    .and_then(|tag| flow::Type::parse_doc(&tag.r#type, &resolve))
+                    .and_then(|tag| bound_templates(&tag.r#type, &templates))
+                    .and_then(|type_text| flow::Type::parse_doc(&type_text, &resolve))
             });
         if let Some(documented) = documented {
             var_types.insert(
@@ -375,6 +454,68 @@ pub(super) fn record_promoted_var_types(
             );
         }
     }
+}
+
+/// The `@template` names a class-like's docblock declares, each with the bound PHPStan reads it as inside the
+/// class-like: `mixed` without one.
+fn template_bounds(class_doc: &str) -> Vec<(String, Option<String>)> {
+    class_doc
+        .split('\n')
+        .filter_map(crate::docblock::parse_tag_line)
+        .filter_map(|tag| {
+            let tag_name = tag.name.trim_start_matches("@phpstan-").trim_start_matches("@psalm-");
+            if !matches!(
+                tag_name.trim_start_matches('@'),
+                "template" | "template-covariant" | "template-contravariant"
+            ) {
+                return None;
+            }
+            let (name, rest) = tag
+                .description
+                .split_once(char::is_whitespace)
+                .unwrap_or((&tag.description, ""));
+            let rest = rest.trim_start();
+            let bound = rest
+                .strip_prefix("of ")
+                .or_else(|| rest.strip_prefix("as "))
+                .and_then(|bound| split_top_level(bound.trim_start(), ' ').first().copied())
+                .unwrap_or("mixed");
+            Some((name.to_string(), Some(bound.to_string())))
+        })
+        .collect()
+}
+
+/// A type with each template it names written as the type given; None for a template without one, or where a union
+/// would not read as one, as in `?T` or `T[]`.
+fn bound_templates(type_text: &str, templates: &[(String, Option<String>)]) -> Option<String> {
+    let is_word = |character: char| character.is_alphanumeric() || "_\\-".contains(character) || !character.is_ascii();
+    let mut bound = String::new();
+    let mut rest = type_text;
+    let mut previous = None;
+    while let Some(character) = rest.chars().next() {
+        if !is_word(character) {
+            bound.push(character);
+            previous = Some(character);
+            rest = &rest[character.len_utf8()..];
+            continue;
+        }
+        let end = rest.find(|character: char| !is_word(character)).unwrap_or(rest.len());
+        let (word, after) = rest.split_at(end);
+        match templates.iter().find(|(name, _)| name == word) {
+            Some((_, template_bound)) => {
+                let template_bound = template_bound.as_deref()?;
+                let is_union = split_top_level(template_bound, '|').len() > 1;
+                if is_union && (previous == Some('?') || after.trim_start().starts_with(['[', '&'])) {
+                    return None;
+                }
+                bound.push_str(template_bound);
+            }
+            None => bound.push_str(word),
+        }
+        previous = word.chars().last();
+        rest = after;
+    }
+    Some(bound)
 }
 
 /// The token a member's docblock hangs off: its first attribute group, else its first modifier.
@@ -553,10 +694,13 @@ impl Collector {
     }
 
     /// The `@var` type of a property of a class or its parents, a static one named `::name`, generics kept, found as
-    /// [`Collector::read_property_type`] finds the declared one; none for a trait property.
-    pub fn read_property_var_type(&self, class_fqn: &str, property_name: &str) -> Option<&str> {
+    /// [`Collector::read_property_type`] finds the declared one; none for a trait property. The templates of a parent
+    /// read as the `@extends` tag of the class gives them.
+    pub fn read_property_var_type(&self, class_fqn: &str, property_name: &str) -> Option<Cow<'_, str>> {
         let mut seen = std::collections::HashSet::new();
         let mut name = normalize(class_fqn);
+        // the type each template of the current class stands for, its bound unless a subclass gives one
+        let mut arguments: Option<Vec<(String, Option<String>)>> = None;
         while !name.is_empty() && seen.insert(name.clone()) {
             let current = self.class(&name)?;
             if current.ambiguous || current.is_interface {
@@ -567,9 +711,39 @@ impl Collector {
                 if is_inherited && current.private_properties.contains(property_name) {
                     return None;
                 }
-                return current.property_var_types.get(property_name).map(String::as_str);
+                if let (Some(arguments), Some(generic)) = (&arguments, current.property_var_generics.get(property_name))
+                {
+                    return bound_templates(generic, arguments).map(Cow::Owned);
+                }
+                return current
+                    .property_var_types
+                    .get(property_name)
+                    .map(|known| Cow::Borrowed(known.as_str()));
             }
+            let own = arguments.take().unwrap_or_else(|| {
+                current
+                    .templates
+                    .iter()
+                    .map(|(template, bound)| (format!("\\{template}"), bound.clone()))
+                    .collect()
+            });
             name = current.parent.clone();
+            let Some(parent) = self.class(&name) else {
+                continue;
+            };
+            if !parent.templates.is_empty() && current.extends_arguments.len() == parent.templates.len() {
+                arguments = Some(
+                    parent
+                        .templates
+                        .iter()
+                        .zip(&current.extends_arguments)
+                        .map(|((template, _), argument)| {
+                            let argument = argument.as_deref().and_then(|argument| bound_templates(argument, &own));
+                            (format!("\\{template}"), argument)
+                        })
+                        .collect(),
+                );
+            }
         }
         None
     }
@@ -605,16 +779,16 @@ final class Pools
 }",
         );
         assert_eq!(
-            collector.read_property_var_type("App\\Pools", "pools"),
+            collector.read_property_var_type("App\\Pools", "pools").as_deref(),
             Some("array<\\Vendor\\Pool>")
         );
         assert_eq!(
-            collector.read_property_var_type("App\\Pools", "names"),
+            collector.read_property_var_type("App\\Pools", "names").as_deref(),
             None,
             "PHPStan reads no non-empty array"
         );
         assert_eq!(
-            collector.read_property_var_type("App\\Pools", "plain"),
+            collector.read_property_var_type("App\\Pools", "plain").as_deref(),
             None,
             "not promoted"
         );

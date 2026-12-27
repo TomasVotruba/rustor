@@ -25,8 +25,8 @@ mod requireextends;
 pub mod vendor;
 
 use doctypes::{
-    function_raw_doc_return_type, record_doc_return, record_promoted_var_types, record_property_doc_types,
-    record_property_var_types,
+    extends_arguments, function_raw_doc_return_type, record_doc_return, record_promoted_var_types,
+    record_property_doc_types, record_property_var_types, template_types,
 };
 
 /// Which kind of constant value a literal holds.
@@ -192,6 +192,14 @@ struct Class {
     property_doc_types: HashMap<String, String>,
     /// The `@var` type of each non-static property without hooks, as the flow pass reads it.
     property_var_types: HashMap<String, String>,
+    /// The `@var` type of each property of [`Self::property_var_types`] naming a template, the template kept as
+    /// `\Name`.
+    property_var_generics: HashMap<String, String>,
+    /// The `@template` names of the docblock, in order, with their bounds, none for one the flow pass cannot read.
+    templates: Vec<(String, Option<String>)>,
+    /// The types the `@extends` tag gives the parent's templates, in order, the class's own templates kept as
+    /// `\Name`; none for one the flow pass cannot read.
+    extends_arguments: Vec<Option<String>>,
     ambiguous: bool,
     methods: HashMap<String, Method>,
     /// Declared type of each property without hooks, keyed by name without
@@ -1148,6 +1156,8 @@ impl Collector {
         declared.entity_document = class_doc.is_some_and(is_entity_document);
         declared.method_tags = class_doc.map(method_tag_names).unwrap_or_default();
         let class_no_named_arguments = class_doc.is_some_and(|comment| comment.contains("@no-named-arguments"));
+        declared.templates = template_types(class_doc.unwrap_or_default(), imports);
+        declared.extends_arguments = extends_arguments(class_doc.unwrap_or_default(), &declared.parent, imports);
         let inherits = node.extends.is_some() || node.implements.is_some();
         let constants = (!inherits).then(|| constant_values(node.stmts.as_deref().unwrap_or_default()));
         for statement in node.stmts.iter().flatten() {
@@ -1166,7 +1176,8 @@ impl Collector {
                     record_properties(&mut declared, member);
                     let constants = constants.as_deref();
                     record_property_doc_types(&mut declared.property_doc_types, member, imports, constants);
-                    record_property_var_types(&mut declared.property_var_types, member, imports);
+                    let class_doc = class_doc.unwrap_or_default();
+                    record_property_var_types(&mut declared, member, imports, class_doc);
                 }
                 Node::StmtClassMethod(member) => {
                     if let Some(mut method) = method(member) {
@@ -1178,7 +1189,8 @@ impl Collector {
                         .is_some_and(|name| name.eq_ignore_ascii_case("__construct"))
                     {
                         record_promoted_properties(&mut declared, member.params.as_deref().unwrap_or_default());
-                        record_promoted_var_types(&mut declared.property_var_types, member, imports);
+                        let class_doc = class_doc.unwrap_or_default();
+                        record_promoted_var_types(&mut declared.property_var_types, member, imports, class_doc);
                     }
                 }
                 _ => {}
