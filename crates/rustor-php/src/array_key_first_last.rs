@@ -1,23 +1,22 @@
-//! Replaces `reset($items); $key = key($items);` with
-//! `$key = array_key_first($items);`, and the `end()` twin with
-//! `array_key_last()` (requires PHP 7.3+). Dropping the positioning call leaves
-//! the internal pointer where it was, so a variable whose pointer is read
-//! anywhere else in the file, other than after a later kept `reset()`/`end()`, is left alone.
+//! Replaces `reset($items); $key = key($items);` with `$key = array_key_first($items);`, and the `end()` twin with
+//! `array_key_last()` (requires PHP 7.3+), as Rector's ArrayKeyFirstLastRector does. The statement right after the
+//! `reset()`/`end()` must call `key()` of the same argument; the first `key()` of it in each later statement is
+//! renamed too, up to the next `reset()`/`end()` statement. A `prev()`, `next()`, `current()` or `pos()` of the
+//! argument in a later statement of the block, before it is moved again, keeps the pointer call.
 
 use std::collections::{HashMap, HashSet};
 
-use php_parser::ast::Node;
+use php_parser::ast::{Argument, ExprFunctionCall, IntoNode, Name, Node};
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::nodeutil::{node_id, text};
-use rustor_base::rule::internal::nodewalk::{
-    comment_text, inspect, inspect_mut, remove_statements, rewrite_statements,
-};
+use rustor_base::rule::internal::callarg::is_first_class_callable;
+use rustor_base::rule::internal::funccall::{self, adopt_leading_trivia};
+use rustor_base::rule::internal::nodeutil::{identifier_name, node_id, text};
+use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, remove_statements, rewrite_statements, token_text};
 
-/// The functions whose result depends on the internal pointer.
-const POINTER_READERS: &[&str] = &["current", "pos", "key", "next", "prev", "each"];
+/// The functions that read or move the internal pointer, which a dropped `reset()`/`end()` would leave elsewhere.
+const POINTER_READERS: [&str; 4] = ["prev", "next", "current", "pos"];
 
 /// Replaces a `reset()`/`end()` and `key()` pair with `array_key_first()`/`array_key_last()`.
 #[derive(Default)]
@@ -31,11 +30,11 @@ impl ArrayKeyFirstLast {
     }
 }
 
-/// A `reset()`/`end()` statement and the `key()` calls reading the position it set.
-struct Run {
-    positioning: usize,
-    new_name: &'static str,
-    key_calls: Vec<usize>,
+/// What the rule changes: the positioning statements dropped and the `key()` calls renamed, by address.
+#[derive(Default)]
+struct Changes {
+    removed: HashSet<usize>,
+    renamed: HashMap<usize, &'static str>,
 }
 
 impl Rule for ArrayKeyFirstLast {
@@ -55,182 +54,194 @@ impl Rule for ArrayKeyFirstLast {
             return false;
         }
 
-        let mut runs_by_variable: HashMap<String, Vec<Run>> = HashMap::new();
-        let mut moved_again = HashSet::new();
-        rewrite_statements(root, &mut |statements| {
-            for index in 0..statements.len() {
-                let Some((variable, new_name)) = positioning(&statements[index]) else {
-                    continue;
-                };
-                match collect_run(statements, index, &variable, new_name) {
-                    Some(found) => runs_by_variable.entry(variable).or_default().push(found),
-                    None => collect_moved_again(statements, index, &variable, &mut moved_again),
-                }
-            }
-        });
-        if runs_by_variable.is_empty() {
-            return false;
-        }
-
-        let mut readers: HashMap<String, Vec<usize>> = HashMap::new();
-        for_each_pointer_read(root, &mut |name, read| readers.entry(name).or_default().push(read));
-        let mut removed = HashSet::new();
-        let mut renamed = HashMap::new();
-        for (variable, runs) in &runs_by_variable {
-            let key_calls: HashSet<usize> = runs.iter().flat_map(|found| found.key_calls.iter().copied()).collect();
-            let other_read = readers
-                .get(variable)
-                .into_iter()
-                .flatten()
-                .any(|read| !key_calls.contains(read) && !moved_again.contains(read));
-            if other_read {
-                continue;
-            }
-            for found in runs {
-                removed.insert(found.positioning);
-                for key_call in &found.key_calls {
-                    renamed.insert(*key_call, found.new_name);
-                }
-            }
-        }
-        if removed.is_empty() {
+        let mut changes = Changes::default();
+        rewrite_statements(root, &mut |statements| process(statements, 0, &mut changes));
+        if changes.removed.is_empty() {
             return false;
         }
 
         inspect_mut(root, &mut |node| {
-            if let Some(new_name) = renamed.get(&node_id(node))
+            if let Some(new_name) = changes.renamed.get(&node_id(node))
                 && let Node::ExprFunctionCall(call) = node
             {
+                unqualify(context.arena, call);
                 funccall::rename(context.arena, call, new_name);
             }
             true
         });
         rewrite_statements(root, &mut |statements| {
             remove_statements(context.arena, statements, &mut |statement| {
-                removed.contains(&node_id(statement))
+                changes.removed.contains(&node_id(statement))
             });
         });
         true
     }
 }
 
-/// Matches a `reset($items);` or `end($items);` statement on a plain variable,
-/// returning the variable and the function its `key()` becomes.
-fn positioning(statement: &Node<'_>) -> Option<(String, &'static str)> {
+/// Drops the leading backslash of `\key()`, as Rector names the call anew.
+fn unqualify<'a>(arena: &'a php_parser::ast::Arena, call: &mut ExprFunctionCall<'a>) {
+    let Some(Node::NameFullyQualified(qualified)) = &mut call.function else {
+        return;
+    };
+    let mut name = Name {
+        parts: qualified.parts.take(),
+        separator_tkns: qualified.separator_tkns.take(),
+        ..Default::default()
+    }
+    .node(arena);
+    if let Some(qualified) = call.function.take() {
+        adopt_leading_trivia(arena, &mut name, &qualified);
+    }
+    call.function = Some(name);
+}
+
+/// Rector's `processArrayKeyFirstLast()`: from jump on, the first `reset()`/`end()` statement whose next statement
+/// calls `key()` of the same argument goes, with the `key()` calls that read the position it set.
+fn process(statements: &[Node<'_>], jump: usize, changes: &mut Changes) {
+    for index in jump..statements.len().saturating_sub(1) {
+        let Some((new_name, argument)) = positioning(&statements[index]) else {
+            continue;
+        };
+        let Some(key_call) = key_call(&statements[index + 1], argument, changes) else {
+            continue;
+        };
+        if pointer_read_next(&statements[index + 1..], argument) {
+            continue;
+        }
+        changes.renamed.insert(key_call, new_name);
+        rename_next_key_calls(statements, index + 2, argument, new_name, changes);
+        changes.removed.insert(node_id(&statements[index]));
+        return;
+    }
+}
+
+/// Rector's `changeNextKeyCall()`: renames the first `key()` of the argument in each following statement, up to
+/// the next `reset()`/`end()` statement, which is processed in turn.
+fn rename_next_key_calls(
+    statements: &[Node<'_>],
+    from: usize,
+    argument: &Argument<'_>,
+    new_name: &'static str,
+    changes: &mut Changes,
+) {
+    for (index, statement) in statements.iter().enumerate().skip(from) {
+        if pointer_call(statement, &["reset", "end"]).is_some() {
+            process(statements, index, changes);
+            break;
+        }
+        if let Some(key_call) = key_call(statement, argument, changes) {
+            changes.renamed.insert(key_call, new_name);
+        }
+    }
+}
+
+/// A `reset(...);` or `end(...);` statement spelled in lowercase, with the function its `key()` becomes and the
+/// argument it moves.
+fn positioning<'t, 'a>(statement: &'t Node<'a>) -> Option<(&'static str, &'t Argument<'a>)> {
+    let call = pointer_call(statement, &["reset", "end"])?;
+    let new_name = match text(funccall::single_name_part(call.function.as_ref())?.value) {
+        "reset" => "array_key_first",
+        "end" => "array_key_last",
+        _ => return None,
+    };
+    Some((new_name, array_argument(call)?))
+}
+
+/// The call of the expression statement, when it calls one of the functions, in any casing.
+fn pointer_call<'t, 'a>(statement: &'t Node<'a>, names: &[&str]) -> Option<&'t ExprFunctionCall<'a>> {
     let Node::StmtExpression(expression) = statement else {
         return None;
     };
-    if !comment_text(statement).is_empty() {
+    let Some(Node::ExprFunctionCall(call)) = &expression.expr else {
         return None;
-    }
-    let expr = expression.expr.as_ref()?;
-    let (call, new_name) = match funccall::named(expr, "reset", 1) {
-        Some(call) => (call, "array_key_first"),
-        None => (funccall::named(expr, "end", 1)?, "array_key_last"),
     };
-    Some((variable_name(first_argument(&call.args)?)?, new_name))
+    is_call_of(call, names).then_some(call)
 }
 
-/// Gathers the `key()` calls on variable in the statements following the one
-/// at index, up to the next `reset()`/`end()` of it. The first of them must
-/// call `key()`, and the variable may appear in them only as its argument.
-fn collect_run(statements: &[Node<'_>], index: usize, variable: &str, new_name: &'static str) -> Option<Run> {
-    let mut found = Run {
-        positioning: node_id(&statements[index]),
-        new_name,
-        key_calls: Vec::new(),
-    };
-    for statement in &statements[index + 1..] {
-        if positioning(statement).is_some_and(|(next, _)| next == variable) {
-            break;
+fn is_call_of(call: &ExprFunctionCall<'_>, names: &[&str]) -> bool {
+    funccall::single_name_part(call.function.as_ref())
+        .is_some_and(|part| names.iter().any(|name| text(part.value).eq_ignore_ascii_case(name)))
+}
+
+/// The first `key()` call in the statement of an argument written as the one given, not yet renamed.
+fn key_call(statement: &Node<'_>, argument: &Argument<'_>, changes: &Changes) -> Option<usize> {
+    let wanted = token_text_of(argument);
+    let mut found = None;
+    inspect(statement, &mut |node| {
+        if found.is_some() {
+            return false;
         }
-        let key_calls = key_calls_only(statement, variable)?;
-        if found.key_calls.is_empty() && key_calls.is_empty() {
+        if let Node::ExprFunctionCall(call) = node
+            && is_call_of(call, &["key"])
+            && !changes.renamed.contains_key(&node_id(node))
+            && array_argument(call).is_some_and(|key_argument| token_text_of(key_argument) == wanted)
+        {
+            found = Some(node_id(node));
+        }
+        found.is_none()
+    });
+    found
+}
+
+/// Rector's `hasInternalPointerUsedNext()`: whether a statement reads or moves the pointer of the argument before
+/// one statement moves it again with `reset()`/`end()`.
+fn pointer_read_next(statements: &[Node<'_>], argument: &Argument<'_>) -> bool {
+    let Some(wanted) = argument.expr.as_ref().map(token_text) else {
+        return true;
+    };
+    let same_value = |call: &ExprFunctionCall<'_>| {
+        array_argument(call)
+            .and_then(|other| other.expr.as_ref())
+            .is_some_and(|other| token_text(other) == wanted)
+    };
+    for statement in statements {
+        if pointer_call(statement, &["reset", "end"]).is_some_and(same_value) {
+            return false;
+        }
+        let mut read = false;
+        inspect(statement, &mut |node| {
+            if let Node::ExprFunctionCall(call) = node
+                && is_call_of(call, &POINTER_READERS)
+            {
+                read |= is_first_class_callable(call.args.as_deref().unwrap_or_default())
+                    || array_argument(call).is_none()
+                    || same_value(call);
+            }
+            !read
+        });
+        if read {
+            return true;
+        }
+    }
+    false
+}
+
+/// PHP-Parser's `getArg('array', 0)`: the argument named `array`, else the first one when unnamed; none of a
+/// first-class callable, nor a spread one.
+fn array_argument<'t, 'a>(call: &'t ExprFunctionCall<'a>) -> Option<&'t Argument<'a>> {
+    let arguments = call.args.as_deref().unwrap_or_default();
+    if is_first_class_callable(arguments) {
+        return None;
+    }
+    arguments.iter().enumerate().find_map(|(position, argument)| {
+        let Node::Argument(argument) = argument else {
+            return None;
+        };
+        if argument.variadic_tkn.is_some() {
             return None;
         }
-        found.key_calls.extend(key_calls);
-    }
-    (!found.key_calls.is_empty()).then_some(found)
-}
-
-/// The `key()` calls on variable within a statement, or none when the
-/// variable appears there any other way.
-fn key_calls_only(statement: &Node<'_>, variable: &str) -> Option<Vec<usize>> {
-    let mut key_calls = Vec::new();
-    let mut clean = true;
-    inspect(statement, &mut |node| {
-        if !clean {
-            return false;
-        }
-        if let Some(call) = funccall::named(node, "key", 1)
-            && first_argument(&call.args)
-                .and_then(variable_name)
-                .is_some_and(|name| name == variable)
-        {
-            key_calls.push(node_id(node));
-            return false;
-        }
-        if variable_name(node).is_some_and(|name| name == variable) {
-            clean = false;
-        }
-        true
-    });
-    clean.then_some(key_calls)
-}
-
-/// Collects the pointer reads of variable after a kept `reset()`/`end()` at
-/// index, up to its next one: they read the pointer that call set.
-fn collect_moved_again(statements: &[Node<'_>], index: usize, variable: &str, moved_again: &mut HashSet<usize>) {
-    for statement in &statements[index + 1..] {
-        if positioning(statement).is_some_and(|(next, _)| next == variable) {
-            break;
-        }
-        for_each_pointer_read(statement, &mut |name, read| {
-            if name == variable {
-                moved_again.insert(read);
-            }
-        });
-    }
-}
-
-/// Visits every call that reads the internal pointer of a variable, with
-/// the variable name and the call address.
-fn for_each_pointer_read(root: &Node<'_>, found: &mut dyn FnMut(String, usize)) {
-    inspect(root, &mut |node| {
-        let Node::ExprFunctionCall(call) = node else {
-            return true;
+        let matches = match &argument.name {
+            Some(name) => identifier_name(Some(name)) == Some("array"),
+            None => position == 0,
         };
-        let Some(part) = funccall::single_name_part(call.function.as_ref()) else {
-            return true;
-        };
-        let name = text(part.value);
-        if !POINTER_READERS.iter().any(|reader| name.eq_ignore_ascii_case(reader)) {
-            return true;
-        }
-        if let Some(name) = first_argument(&call.args).and_then(variable_name) {
-            found(name, node_id(node));
-        }
-        true
-    });
+        matches.then_some(&**argument)
+    })
 }
 
-fn first_argument<'t, 'a>(args: &'t Option<php_parser::ast::Vec<'a, Node<'a>>>) -> Option<&'t Node<'a>> {
-    match args.as_deref()?.first()? {
-        Node::Argument(argument) => argument.expr.as_ref(),
-        _ => None,
-    }
-}
-
-/// The name of a plain variable other than `$this`.
-fn variable_name(node: &Node<'_>) -> Option<String> {
-    let Node::ExprVariable(variable) = node else {
-        return None;
-    };
-    let Some(Node::Identifier(identifier)) = &variable.name else {
-        return None;
-    };
-    let name = text(identifier.value);
-    (name != "$this").then(|| name.to_string())
+/// How an argument reads, name included, as Rector compares two printed nodes.
+fn token_text_of(argument: &Argument<'_>) -> String {
+    let name = identifier_name(argument.name.as_ref()).unwrap_or_default();
+    format!("{name}:{}", argument.expr.as_ref().map(token_text).unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -342,6 +353,86 @@ mod tests {
     fn leaves_current_after_a_removed_positioning_call_untouched() {
         let source = "<?php function run(array $items) {\n    reset($items);\n    current($items);\n    end($items);\n    $key = key($items);\n    next($items);\n}";
         assert_rule(&ArrayKeyFirstLast::default(), source, source);
+    }
+
+    #[test]
+    fn replaces_key_in_an_item_write_and_of_an_item() {
+        assert_rule(
+            &ArrayKeyFirstLast::default(),
+            r"<?php
+function run(array $items, array $item, string $c, string $line) {
+    end($items);
+    $items[key($items)] .= $line;
+    end($item[$c]);
+    $item[$c][key($item[$c])] .= $line;
+    return [$items, $item];
+}",
+            r"<?php
+function run(array $items, array $item, string $c, string $line) {
+    $items[array_key_last($items)] .= $line;
+    $item[$c][array_key_last($item[$c])] .= $line;
+    return [$items, $item];
+}",
+        );
+    }
+
+    #[test]
+    fn replaces_key_of_a_property_and_of_an_array_passed_on() {
+        assert_rule(
+            &ArrayKeyFirstLast::default(),
+            r"<?php
+function run($object, array $items) {
+    end($object->items);
+    $last = key($object->items);
+    reset($items);
+    $first = key($items);
+    sort($items);
+    return [$last, $first];
+}",
+            r"<?php
+function run($object, array $items) {
+    $last = array_key_last($object->items);
+    $first = array_key_first($items);
+    sort($items);
+    return [$last, $first];
+}",
+        );
+    }
+
+    #[test]
+    fn leaves_a_key_not_in_the_next_statement_untouched() {
+        let source = r"<?php
+function run(array $items) {
+    reset($items);
+    echo 1;
+    return key($items);
+}";
+        assert_rule(&ArrayKeyFirstLast::default(), source, source);
+    }
+
+    #[test]
+    fn renames_the_first_key_of_each_later_statement() {
+        assert_rule(
+            &ArrayKeyFirstLast::default(),
+            r"<?php
+function run(array $items) {
+    // move to the end
+    end($items);
+    if ($items) {
+        $k = key($items);
+        $j = key($items);
+    }
+    return \key($items);
+}",
+            r"<?php
+function run(array $items) {
+    if ($items) {
+        $k = array_key_last($items);
+        $j = key($items);
+    }
+    return array_key_last($items);
+}",
+        );
     }
 
     #[test]
