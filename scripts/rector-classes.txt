@@ -521,6 +521,7 @@ match-assert-same-expected-type Rector\PHPUnit\CodeQuality\Rector\MethodCall\Mat
 max-length-symfony-form-option-to-attr Rector\Symfony\Symfony25\Rector\MethodCall\MaxLengthSymfonyFormOptionToAttrRector
 mb-strpos-to-str-contains Rector\Php80\Rector\NotIdentical\MbStrContainsRector
 mb-strrpos-encoding-argument-position Rector\Php74\Rector\FuncCall\MbStrrposEncodingArgumentPositionRector
+merge-assign-and-coalesce-assign Rector\CodeQuality\Rector\StmtsAwareInterface\MergeAssignAndCoalesceAssignRector
 merge-identical-catch-blocks Rector\Php71\Rector\TryCatch\MultiExceptionCatchRector
 merge-method-annotation-to-route-annotation Rector\Symfony\Symfony34\Rector\ClassMethod\MergeMethodAnnotationToRouteAnnotationRector
 merge-phpstan-doc-tag-into-native Rector\TypeDeclarationDocblocks\Rector\Property\MergePhpstanDocTagIntoNativeRector

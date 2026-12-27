@@ -89,6 +89,7 @@ const CODE_QUALITY: &[&str] = &[
     "dirname-dir-concat-to-direct-path",
     "array-filter-preg-match-to-bool",
     "remove-return-from-magic-set",
+    "merge-assign-and-coalesce-assign",
 ];
 
 /// Rector set `coding-style`.
