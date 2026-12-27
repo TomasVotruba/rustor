@@ -816,15 +816,20 @@ impl ClosureTyper {
         let mut members = Vec::new();
         for atom in self.types.documented(array_expr).map(Type::atoms).unwrap_or_default() {
             match atom {
-                // a class-string is declared string
+                // a class-string is declared string, an array of known items array
                 Atom::Array(Some(items)) if let Some(value) = &items.value => {
-                    members.extend(value.members().into_iter().map(|member| {
-                        if member.starts_with("class-string") {
+                    for member in value.members() {
+                        let member = if member.starts_with("class-string") {
                             "string".to_string()
+                        } else if member.starts_with("array") {
+                            "array".to_string()
                         } else {
                             member
+                        };
+                        if !members.contains(&member) {
+                            members.push(member);
                         }
-                    }))
+                    }
                 }
                 _ => return unresolved(Resolution::Unknown),
             }
@@ -2314,6 +2319,42 @@ final class Runner
             .replace("fn ($pair)", "fn (array $pair)");
         assert_rule(
             &AddArrayCallbackClosureParamType::new(Some(Version::new(8, 4))),
+            source,
+            &expected,
+        );
+    }
+
+    #[test]
+    fn types_items_of_a_parameter_documented_by_the_parent_method() {
+        let source = r#"<?php
+namespace App;
+
+class Processor
+{
+    /**
+     * @param  list<array<string, mixed>>  $results
+     */
+    public function processColumns($results)
+    {
+        return $results;
+    }
+}
+
+class MySqlProcessor extends Processor
+{
+    /** @inheritDoc */
+    public function processColumns($results)
+    {
+        return array_map(function ($result) {
+            return ['name' => $result['name']];
+        }, $results);
+    }
+}"#;
+        let expected = source.replace("function ($result)", "function (array $result)");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
             source,
             &expected,
         );
