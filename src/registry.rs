@@ -730,7 +730,7 @@ pub fn doctrine_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
     ]
 }
 
-/// The Pest upgrade rules.
+/// The Pest rules.
 pub fn pest_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
     vec![
         Box::new(pest_tap_to_defer::PestTapToDefer),
@@ -742,6 +742,12 @@ pub fn pest_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(pest_theme_to_printer::PestThemeToPrinter),
         Box::new(pest_uses_compact_to_printer_compact::PestUsesCompactToPrinterCompact),
         Box::new(pest_remove_covers_nothing::PestRemoveCoversNothing),
+        Box::new(pest_to_equal_to_to_be::PestToEqualToToBe::with_signatures(
+            data.signatures(),
+        )),
+        Box::new(pest_expect_identical_to_to_be::PestExpectIdenticalToToBe),
+        Box::new(pest_to_be_to_specific_matcher::PestToBeToSpecificMatcher),
+        Box::new(pest_expect_count_to_have_count::PestExpectCountToHaveCount),
     ]
 }
 
