@@ -363,7 +363,8 @@ fn boolean_literal(expr: &Node<'_>) -> Option<&'static str> {
 pub(crate) struct MappedItems {
     /// Named with its `$`.
     parameter: String,
-    /// Set when every item is a string literal, else the items have a type left unresolved.
+    /// Set when every item is a string literal or the array is a native list of strings, `explode()`, else the items
+    /// have a type left unresolved.
     strings: bool,
 }
 
@@ -523,6 +524,7 @@ pub(crate) fn array_map_items(root: &Node<'_>) -> HashMap<usize, MappedItems> {
             {
                 false
             }
+            Some(list) if nativefunction::returns_string_list(list) => true,
             _ => return true,
         };
         if let Some(Node::Parameter(parameter)) = params.unwrap_or_default().first()
@@ -2822,6 +2824,16 @@ class NodeBuilder implements NodeParentInterface
             &AddArrowFunctionReturnType::with_collector(None, Some(Arc::new(collector))),
             &source([""; 4]),
             &source([": \\ReflectionFunction", ": \\ReflectionFunction", "", ""]),
+        );
+    }
+
+    #[test]
+    fn types_the_items_of_a_native_string_list_as_strings() {
+        // symfony/symfony src/Symfony/Component/DependencyInjection/Dumper/PhpDumper.php
+        assert_rule(
+            &AddArrowFunctionReturnType::new(None),
+            "<?php\n$c = array_map(static fn ($line) => $line ? '    '.$line : $line, explode(\"\\n\", $c));\n$p = array_map(fn ($p) => $p, preg_split('/,/', $c));",
+            "<?php\n$c = array_map(static fn ($line): string => $line ? '    '.$line : $line, explode(\"\\n\", $c));\n$p = array_map(fn ($p) => $p, preg_split('/,/', $c));",
         );
     }
 }
