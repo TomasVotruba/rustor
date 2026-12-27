@@ -129,7 +129,7 @@ impl Rule for AddClosureReturnType {
         let no_scope = Scope::default();
         let php = Php {
             php80: static_allowed,
-            php81: self.allows(8, 1),
+            never: self.allows(8, 1),
             php82: self.allows(8, 2),
         };
         let captured = captured_types(root, php, self.collector.as_deref());
