@@ -10,7 +10,6 @@ use super::facts::Facts;
 use super::{Atom, ClassScope, Env, Flow, Items, Jump, Place, Type, join};
 use crate::boolexpr;
 use crate::classsignature::{is_non_numeric_string, type_of};
-use crate::nativefunction;
 use crate::nodeutil::{has_modifier_in, identifier_name, name_text, node_id, text};
 
 /// Rounds after which a loop variable still changing its type is given up.
@@ -253,10 +252,12 @@ impl<'a> Flow<'a, '_> {
         let iterated = self.optional(foreach.expr.as_ref());
         // the keys of an XML element are the names of its children
         let is_element = foreach.expr.as_ref().is_some_and(|expr| self.is_xml_element(expr));
-        let key_type = is_element.then(|| Type::from(Atom::String));
+        let items = foreach.expr.as_ref().and_then(|expr| self.iterated_items(expr));
+        let (key, value) = items.map_or((None, None), |items| (items.key, items.value));
+        let key_type = is_element.then(|| Type::from(Atom::String)).or(key);
         let item = iterated.filter(|known| known.is(&Atom::class("DirectoryIterator")));
-        let is_split = foreach.expr.as_ref().is_some_and(nativefunction::returns_split_list);
-        let item = item.or_else(|| is_split.then(|| [Atom::String, Atom::ARRAY].into_iter().collect()));
+        // a reference may be written through
+        let item = item.or_else(|| value.filter(|_| foreach.ampersand_tkn.is_none()));
         self.repeat(
             |flow| {
                 let leave = flow.env.clone();

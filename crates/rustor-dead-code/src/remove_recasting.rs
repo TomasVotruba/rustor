@@ -1081,7 +1081,7 @@ mod tests {
             "$value = load();",
             "modify($value);",
             "$value .= 'a';",
-            "foreach ([1] as $value) {\n        }",
+            "foreach (find() as $value) {\n        }",
         ] {
             let source = format!(
                 "<?php\nfunction run($value)\n{{\n    if (is_int($value)) {{\n        {write}\n        return (int) $value;\n    }}\n}}"

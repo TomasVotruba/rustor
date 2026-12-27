@@ -1202,4 +1202,12 @@ mod tests {
             "<?php\nclass Search {\n    private int $order = SORT_DESC;\n    public function run(int $errno) {\n        return $errno === E_WARNING || $this->order !== SORT_DESC || ICONV_IMPL === 'libiconv' || $errno == PHP_OS;\n    }\n}",
         );
     }
+
+    #[test]
+    fn rewrites_the_keys_and_items_of_an_iterated_list() {
+        assert(
+            "<?php\nfunction run(string $path) {\n    $parts = explode('/', $path);\n    foreach ($parts as $index => $part) {\n        if ($index == 0 || $part == '..' || $part == '1') {\n            unset($parts[$index]);\n        }\n    }\n}",
+            "<?php\nfunction run(string $path) {\n    $parts = explode('/', $path);\n    foreach ($parts as $index => $part) {\n        if ($index === 0 || $part === '..' || $part == '1') {\n            unset($parts[$index]);\n        }\n    }\n}",
+        );
+    }
 }

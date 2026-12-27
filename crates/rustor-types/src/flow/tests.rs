@@ -1342,3 +1342,45 @@ fn narrows_an_identical_check_against_a_scalar_constant_as_against_its_value() {
         ["int", "int|callable", "int", "int|callable", "int", "-"]
     );
 }
+
+#[test]
+fn types_the_keys_and_items_of_an_iterated_list() {
+    assert_eq!(
+        returned(
+            "function split($s) { foreach (explode(',', $s) as $i => $part) { return $i; } }
+            function item($s) { $parts = explode(',', $s); foreach ($parts as $i => $part) { return $part; } }
+            function key_of($s) { $parts = explode(',', $s); foreach ($parts as $i => $part) { return $i; } }
+            function files($dir) { $files = scandir($dir); foreach ($files as $file) { return $file; } }
+            function trace() { foreach (debug_backtrace() as $i => $frame) { return $i; } }
+            function fields() { foreach (['city', 'country'] as $field) { return $field; } }
+            function named() { foreach (['a' => 1, 'b' => 'x'] as $name => $value) { return $name; } }
+            function mixed() { foreach (['a' => 1, 'b' => 'x'] as $name => $value) { return $value; } }"
+        ),
+        [
+            "int",
+            "string",
+            "int",
+            "string",
+            "int",
+            "string",
+            "string",
+            "int|string"
+        ]
+    );
+}
+
+#[test]
+fn leaves_the_items_of_a_list_written_since() {
+    assert_eq!(
+        returned(
+            "function added($s, $v) { $parts = explode(',', $s); $parts[] = $v; foreach ($parts as $part) { return $part; } }
+            function sorted() { $names = ['a' => 1]; sort($names); foreach ($names as $name => $value) { return $name; } }
+            function spread($v) { foreach (['a', ...$v] as $value) { return $value; } }
+            function numeric() { foreach (['1' => 1] as $key => $value) { return $key; } }
+            function passed(array $items) { foreach ($items as $item) { return $item; } }
+            function either($s, $v) { $parts = explode(',', $s); if ($v) { $parts = $v; } foreach ($parts as $part) { return $part; } }
+            function referenced($v) { $parts = ['a']; foreach ($parts as &$part) { $part = $v; return $part; } }"
+        ),
+        ["-", "-", "-", "-", "-", "-", "-"]
+    );
+}
