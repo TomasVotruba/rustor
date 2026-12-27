@@ -538,6 +538,9 @@ impl<'a> Flow<'a, '_> {
                 if constant.expr.as_ref().is_some_and(holds_text) {
                     self.class.non_numeric_constants.insert(name.to_string());
                 }
+                if let Some(built) = constant.expr.as_ref().and_then(|expr| self.built_array(expr)) {
+                    self.class.constant_arrays.insert(name.to_string(), built);
+                }
             }
         }
     }

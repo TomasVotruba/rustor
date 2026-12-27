@@ -2774,6 +2774,15 @@ class NodeBuilder implements NodeParentInterface
                 "$f = preg_replace_callback('/(a)/', fn ($m) => isset($m[1]) ? '\\\\'.$m[1] : $m[0], 'a')",
                 "$f = preg_replace_callback('/(a)/', fn ($m): string => isset($m[1]) ? '\\\\'.$m[1] : $m[0], 'a')",
             ),
+            // an item of an array built from literals and item writes
+            (
+                "$aliases = ['header' => 'a.header'];\nif ($_GET) {\n    $aliases['query'] = 'a.query';\n}\n$f = static fn (string $name) => $aliases[$name] ?? $name",
+                "$aliases = ['header' => 'a.header'];\nif ($_GET) {\n    $aliases['query'] = 'a.query';\n}\n$f = static fn (string $name): string => $aliases[$name] ?? $name",
+            ),
+            (
+                "$items = [];\nforeach ($_GET as $key => $value) {\n    $items[$key] = new Item();\n}\n$f = static fn ($key) => $items[$key]",
+                "$items = [];\nforeach ($_GET as $key => $value) {\n    $items[$key] = new Item();\n}\n$f = static fn ($key): \\App\\Item => $items[$key]",
+            ),
             // what a call documents may make one of several types too wide
             (
                 "$f = fn ($part) => $kept = preg_replace('/a/', '', $part)",

@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use php_parser::ast::Node;
+use php_parser::visitor::nsresolver::resolved_name;
 
 use super::expressions::keep_math;
 use super::{Atom, Flow, Items, Type};
@@ -34,10 +35,14 @@ impl<'a> Flow<'a, '_> {
             .documented_value(value)
             .filter(|documented| self.types.get(&node_id(value)) != Some(documented))
             .or_else(|| is_empty.then(|| Atom::Array(Some(Rc::new(empty))).into()));
+        let built = self.built_array(value);
         if let Some(env) = &mut self.env {
             env.values.insert(name, node_id(value));
             if let Some(closure) = closure {
                 env.closures.insert(name, closure);
+            }
+            if let Some(built) = built {
+                env.built.insert(name, built);
             }
             if let Some(names) = names {
                 env.names.insert(name, names);
@@ -45,6 +50,85 @@ impl<'a> Flow<'a, '_> {
             if let Some(documented) = documented {
                 env.documented.insert(name, documented);
             }
+        }
+    }
+
+    /// The array with its items a walked expression builds: an array literal of items of known type, a constant of
+    /// the class holding one, or a local built so.
+    pub(super) fn built_array(&self, expr: &Node<'a>) -> Option<Type> {
+        match expr {
+            Node::ExprBrackets(brackets) => self.built_array(brackets.expr.as_ref()?),
+            Node::ExprVariable(variable) => self
+                .env
+                .as_ref()?
+                .built
+                .get(identifier_name(variable.name.as_ref())?)
+                .cloned(),
+            Node::ExprClassConstFetch(fetch) => {
+                let class = resolved_name(fetch.class.as_ref()?)?;
+                let own = class.eq_ignore_ascii_case("self")
+                    || (!self.class.name.is_empty()
+                        && class.trim_start_matches('\\').eq_ignore_ascii_case(&self.class.name));
+                own.then(|| {
+                    self.class
+                        .constant_arrays
+                        .get(identifier_name(fetch.r#const.as_ref())?)
+                        .cloned()
+                })?
+            }
+            Node::ExprArray(array) => {
+                let mut key = Type::never();
+                let mut value = Type::never();
+                for item in array.items.iter().flatten() {
+                    let Node::ExprArrayItem(item) = item else {
+                        return None;
+                    };
+                    // the slot after a trailing comma
+                    let Some(item_value) = &item.val else {
+                        continue;
+                    };
+                    if item.ellipsis_tkn.is_some() || item.ampersand_tkn.is_some() {
+                        return None;
+                    }
+                    let item_key = match &item.key {
+                        None => Some(Atom::Int.into()),
+                        Some(item_key) => self.types.get(&node_id(item_key)).cloned(),
+                    };
+                    key = key.union(&array_key(item_key)?);
+                    value = value.union(self.types.get(&node_id(item_value))?);
+                }
+                Some(built(Some(key), value))
+            }
+            _ => None,
+        }
+    }
+
+    /// The type of an item a non-literal key reads of a local built from literals, none of an empty one.
+    pub(super) fn built_item(&self, array: Option<&Node<'a>>, key: Option<&Node<'a>>) -> Option<Type> {
+        let (Some(Node::ExprVariable(variable)), Some(key)) = (array, key) else {
+            return None;
+        };
+        // PHPStan reads the item of a literal key by its own type, or none for a key the array lacks
+        if matches!(key, Node::ScalarString(_) | Node::ScalarLnumber(_)) {
+            return None;
+        }
+        let built = self.env.as_ref()?.built.get(identifier_name(variable.name.as_ref())?)?;
+        let [Atom::Array(Some(items))] = built.atoms() else {
+            return None;
+        };
+        items.value.clone().filter(|value| !value.is_never())
+    }
+
+    /// Adds an item written to a local built from literals; an item of unknown type or key stops knowing it.
+    pub(super) fn build(&mut self, name: &'a str, before: Option<Type>, key: Option<Type>, value: Option<Type>) {
+        let (Some(before), Some(value)) = (before, value) else {
+            return;
+        };
+        let Some(env) = &mut self.env else {
+            return;
+        };
+        if env.variables.get(name).is_some_and(|known| known.is(&Atom::ARRAY)) {
+            env.built.insert(name, before.union(&built(array_key(key), value)));
         }
     }
 
@@ -211,6 +295,21 @@ impl<'a> Flow<'a, '_> {
         let first = values.next()??;
         values.all(|other| other.as_ref() == Some(&first)).then_some(first)
     }
+}
+
+/// An array of the items, with keys of any type for None.
+fn built(key: Option<Type>, value: Type) -> Type {
+    Atom::Array(Some(Rc::new(Items {
+        key,
+        value: Some(value),
+    })))
+    .into()
+}
+
+/// The key type of an item written with a key of the type, None for a key of another type than int and string.
+fn array_key(key: Option<Type>) -> Option<Type> {
+    key.map(|key| key.base())
+        .filter(|key| !key.is_never() && key.atoms().iter().all(|atom| matches!(atom, Atom::Int | Atom::String)))
 }
 
 /// The native functions giving some items of the first array passed, under their keys.
