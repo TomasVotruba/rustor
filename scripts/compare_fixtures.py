@@ -35,6 +35,8 @@ SET_FILE = re.compile(r"__DIR__\s*\.\s*'(/[^']*/config/sets/[^']+)'")
 CONTAINER_XML = re.compile(r"__DIR__\s*\.\s*'/([^']+\.xml)'")
 # a path into the test directory a skip names, e.g. `__DIR__ . '/../Fixture'`: the project's src stands for it
 TEST_DIRECTORY_PATH = re.compile(r"__DIR__\s*\.\s*'/\.\./(Fixture[^']*)'")
+# packages a required one installs too, with the lowest version its lowest version requires
+DEPENDENCIES = {"symfony/dependency-injection": {"symfony/service-contracts": "2.5"}}
 CLASS_LIKE = re.compile(r"^\s*((final|abstract|readonly)\s+)*(class|interface|trait|enum)\s+\w+", re.M)
 
 
@@ -141,6 +143,8 @@ def required_versions(composer):
             version = re.search(r"\d+(\.\d+)*", constraint)
             if package in bound and version is not None:
                 versions[package] = version[0]
+            for dependency, dependency_version in DEPENDENCIES.get(package, {}).items():
+                versions.setdefault(dependency, dependency_version)
     return versions
 
 

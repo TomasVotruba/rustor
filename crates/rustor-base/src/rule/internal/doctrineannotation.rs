@@ -592,9 +592,23 @@ pub fn parse_attribute<'a>(arena: &'a Arena, text: &str) -> Option<Node<'a>> {
     if groups.len() != 1 {
         return None;
     }
-    let group = groups.pop()?;
-    matches!(group, Node::AttributeGroup(_)).then_some(group)
+    let mut group = groups.pop()?;
+    let Node::AttributeGroup(attribute_group) = &mut group else {
+        return None;
+    };
+    for attribute in attribute_group.attrs.iter_mut().flatten() {
+        if let Node::Attribute(attribute) = attribute
+            && let Some(name @ Node::Name(_)) = attribute.name.as_mut()
+        {
+            name.attributes_mut().set(arena, ADDED_SHORT_NAME, "1");
+        }
+    }
+    Some(group)
 }
+
+/// Attribute key marking the short attribute names [`parse_attribute`] adds: Rector creates them without a
+/// namespaced name, so rules reading the name of an attribute in the same run don't match them.
+pub const ADDED_SHORT_NAME: &str = "addedShortName";
 
 /// Puts each group on its own line after the node's attributes; a node without
 /// attributes hands its leading comments to the first group, so a kept
