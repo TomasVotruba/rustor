@@ -600,11 +600,18 @@ fn join<'a>(left: Option<Env<'a>>, right: Option<Env<'a>>) -> Option<Env<'a>> {
                 Some((*name, held))
             })
             .collect(),
+        // two arrays of known items join as one of the items of both
         documented: left
             .documented
             .iter()
-            .filter(|(name, item)| right.documented.get(*name) == Some(item))
-            .map(|(name, item)| (*name, item.clone()))
+            .filter_map(|(name, item)| {
+                let other = right.documented.get(name)?;
+                if other == item {
+                    return Some((*name, item.clone()));
+                }
+                let is_array = |known: &Type| matches!(known.atoms(), [Atom::Array(Some(_))]);
+                (is_array(item) && is_array(other)).then(|| (*name, item.union(other)))
+            })
             .collect(),
         values: left
             .values

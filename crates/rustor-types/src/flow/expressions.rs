@@ -2,12 +2,12 @@
 
 use std::rc::Rc;
 
-use php_parser::ast::{ExprClosure, ExprConstFetch, ExprInstanceOf, Node};
+use php_parser::ast::{ExprArray, ExprClosure, ExprConstFetch, ExprInstanceOf, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::for_each_child;
 
 use super::facts::Facts;
-use super::{Atom, Env, Flow, Place, Type, join};
+use super::{Atom, Env, Flow, Items, Place, Type, join};
 use crate::classsignature::ConstantScalar;
 use crate::funccall::single_name_part;
 use crate::nativeclass;
@@ -133,7 +133,13 @@ impl<'a> Flow<'a, '_> {
                 Some(if is_line { Atom::Int } else { Atom::String }.into())
             }
             Node::ScalarEncapsed(_) | Node::ScalarHeredoc(_) => self.children(expr, Atom::String.into()),
-            Node::ExprArray(_) | Node::ExprCastArray(_) => self.children(expr, Atom::ARRAY.into()),
+            Node::ExprArray(array) => {
+                let known = self.children(expr, Atom::ARRAY.into());
+                let documented = self.literal_items(array);
+                self.document(expr, documented);
+                known
+            }
+            Node::ExprCastArray(_) => self.children(expr, Atom::ARRAY.into()),
             Node::ExprCastInt(_) => self.children(expr, Atom::Int.into()),
             Node::ExprCastDouble(_) => self.children(expr, Atom::Float.into()),
             Node::ExprCastString(_) => self.children(expr, Atom::String.into()),
@@ -233,8 +239,13 @@ impl<'a> Flow<'a, '_> {
             Node::ExprAssign(assign) => {
                 let value = self.optional(assign.expr.as_ref());
                 let bound = assign.expr.as_ref().and_then(|expr| self.bound_at(expr));
-                self.assign(assign.var.as_ref()?, value.clone(), bound);
+                let target = assign.var.as_ref()?;
+                let items = self.held_items(target);
+                self.assign(target, value.clone(), bound);
                 self.hold(assign.var.as_ref(), assign.expr.as_ref());
+                if let Some((name, items)) = items {
+                    self.write_item(name, items, target, assign.expr.as_ref());
+                }
                 value
             }
             Node::ExprAssignReference(assign) => {
@@ -642,6 +653,90 @@ impl<'a> Flow<'a, '_> {
         shared.flatten()
     }
 
+    /// The local an item write `$items[...] = ` writes, with the items it documents before.
+    fn held_items(&self, target: &Node<'a>) -> Option<(&'a str, Type)> {
+        let Node::ExprArrayDimFetch(fetch) = target else {
+            return None;
+        };
+        let Some(Node::ExprVariable(variable)) = &fetch.var else {
+            return None;
+        };
+        let name = identifier_name(variable.name.as_ref())?;
+        let held = self.env.as_ref()?.documented.get(name)?;
+        matches!(held.atoms(), [Atom::Array(Some(_))]).then(|| (name, held.clone()))
+    }
+
+    /// Documents a local by the items it held and the one just written, under an int or string key or any.
+    fn write_item(&mut self, name: &'a str, held: Type, target: &Node<'a>, value: Option<&Node<'a>>) {
+        let Node::ExprArrayDimFetch(fetch) = target else {
+            return;
+        };
+        let Some(value) = value
+            .and_then(|value| self.documented_value(value))
+            .filter(|value| !value.is_never())
+        else {
+            return;
+        };
+        let key = match &fetch.dim {
+            None => Some(Atom::Int.into()),
+            Some(Node::ScalarString(literal)) => literal_key(literal.value.unwrap_or_default()),
+            Some(dim) => self
+                .types
+                .get(&node_id(dim))
+                .and_then(|key| [Atom::Int, Atom::String].into_iter().find(|atom| key.is(atom)))
+                .map(Type::from),
+        };
+        let written: Type = Atom::Array(Some(Rc::new(Items {
+            key,
+            value: Some(value),
+        })))
+        .into();
+        if let Some(env) = &mut self.env {
+            env.documented.insert(name, held.union(&written));
+        }
+    }
+
+    /// The items PHPStan reads a walked array literal with, where the type of every key and value is known: int keys
+    /// or literal string ones.
+    fn literal_items(&self, array: &ExprArray<'a>) -> Option<Type> {
+        let mut keys: Option<Type> = None;
+        let mut values: Option<Type> = None;
+        for item in array.items.iter().flatten() {
+            let Node::ExprArrayItem(item) = item else {
+                return None;
+            };
+            let Some(value) = &item.val else {
+                continue;
+            };
+            // PHPStan reads no items into a literal from a spread of an array of unknown size
+            if item.ampersand_tkn.is_some() || item.ellipsis_tkn.is_some() {
+                return None;
+            }
+            let key: Type = match &item.key {
+                None => Atom::Int.into(),
+                Some(Node::ScalarString(literal)) => literal_key(literal.value.unwrap_or_default())?,
+                Some(key) => {
+                    self.types.get(&node_id(key)).filter(|key| key.is(&Atom::Int))?;
+                    Atom::Int.into()
+                }
+            };
+            let value = self.documented_value(value)?;
+            if value.is_never() {
+                return None;
+            }
+            keys = Some(keys.map_or(key.clone(), |known| known.union(&key)));
+            values = Some(values.map_or(value.clone(), |known| known.union(&value)));
+        }
+        // PHPStan's union puts the arrays after the other members
+        let values = values?;
+        let values = values.keep(|atom| !atom.is_array()).union(&values.keep(Atom::is_array));
+        let items = Items {
+            key: Some(keys?),
+            value: Some(values),
+        };
+        Some(Atom::Array(Some(Rc::new(items))).into())
+    }
+
     /// The type of every item of the array a variable holds, as `preg_match()` fills one.
     fn item_type(&self, array: Option<&Node<'a>>) -> Option<Type> {
         let Some(Node::ExprVariable(variable)) = array else {
@@ -1040,6 +1135,14 @@ fn object_cast(known: Option<Type>, is_variable: bool) -> Option<Type> {
         Some(known) if !known.atoms().iter().any(Atom::is_object) => std_class(),
         Some(_) => None,
     }
+}
+
+/// The type of a string literal key as PHP casts it: int for a decimal integer.
+fn literal_key(literal: &[u8]) -> Option<Type> {
+    let (key, _) = crate::phpstring::decode(literal)?;
+    let key = String::from_utf8(key).ok()?;
+    let is_int = key.parse::<i64>().is_ok_and(|number| number.to_string() == key);
+    Some(if is_int { Atom::Int } else { Atom::String }.into())
 }
 
 /// An operand PHPStan reads as `mixed` when this pass does not know it: an untyped variable, property or call.
