@@ -3122,4 +3122,67 @@ class Pass
             source.replace("function ($result)", "function (array $result)")
         );
     }
+
+    /// symfony/symfony: Lox24Transport and BackedEnumNormalizer map the cases of an enum, which PHPStan reads as
+    /// `list<static>`, also of a `class-string` narrowed by is_subclass_of(); a native constructor taking nothing by
+    /// reference leaves the narrowed string as it is.
+    #[test]
+    fn types_the_cases_of_an_enum() {
+        let source = r#"<?php
+namespace App;
+
+enum Lang: string
+{
+    case En = 'en';
+}
+
+final class OrderedMap
+{
+    public function __construct(array &$elements)
+    {
+    }
+}
+
+final class Normalizer
+{
+    /** @var class-string<\UnitEnum> */
+    private $type;
+
+    public function cases()
+    {
+        return array_map(static fn ($case) => $case->value, Lang::cases());
+    }
+
+    public function expected(string $type)
+    {
+        if (!is_subclass_of($type, \BackedEnum::class)) {
+            throw new \InvalidArgumentException();
+        }
+        $backing = (new \ReflectionEnum($type))->getBackingType();
+
+        return array_map(static fn ($case) => $case->value, $type::cases());
+    }
+
+    public function documented()
+    {
+        return array_filter($this->type::cases(), fn ($case): bool => $case !== null);
+    }
+
+    public function unknown(string $type)
+    {
+        return array_map(static fn ($case) => $case->value, $type::cases());
+    }
+}"#;
+        let expected = source
+            .replacen("static fn ($case)", "static fn (\\App\\Lang $case)", 1)
+            .replacen("static fn ($case)", "static fn (\\BackedEnum $case)", 1)
+            .replace("fn ($case): bool", "fn (\\UnitEnum $case): bool");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
 }
