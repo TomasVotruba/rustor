@@ -2359,6 +2359,39 @@ final class Sorter
         );
     }
 
+    /// laravel/framework: FormatsMessages maps `array_flip(array_keys($values))`, whose items PHPStan reads as the
+    /// int keys of the list.
+    #[test]
+    fn types_the_items_and_keys_of_a_flipped_array() {
+        let source = r#"<?php
+final class Flipper
+{
+    /** @param string[] $strings */
+    public function run(array $any, array $strings, $untyped): array
+    {
+        return [
+            array_map(fn ($index) => $index, array_flip(array_keys($any))),
+            array_map(fn ($key) => $key, array_flip($any)),
+            array_map(fn ($string) => $string, array_keys(array_flip($strings))),
+            array_map(fn ($all) => $all, array_keys($any)),
+            array_map(fn ($unknown) => $unknown, array_flip($untyped)),
+        ];
+    }
+}"#;
+        let expected = source
+            .replace("fn ($index)", "fn (int $index)")
+            .replace("fn ($key)", "fn (int|string $key)")
+            .replace("fn ($string)", "fn (string $string)")
+            .replace("fn ($all)", "fn (int|string $all)");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
+
     #[test]
     fn types_items_and_keys_of_constant_literals() {
         let source = r#"<?php
