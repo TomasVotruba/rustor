@@ -1,7 +1,8 @@
 //! Turns an array callable `[$object, 'method']` or `[Foo::class, 'method']`
 //! into a first-class callable (PHP 8.1+), where the caller's class is known
 //! and declares the method. The array is left where a Closure would not fit:
-//! an argument whose parameter type rejects one, the return of a function
+//! an argument whose parameter type rejects one or whose method reads it as
+//! an array, the return of a function
 //! declaring an array return type, a constant, property or parameter default,
 //! an attribute, an unpacked argument, a `callback`/`factory`/
 //! `validation_groups` config value, Symfony's `setFactory()`, an event
@@ -318,7 +319,7 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
     }
 
     /// Skips the array callables passed to a parameter whose declared type
-    /// does not accept a Closure.
+    /// does not accept a Closure, or which the method reads as an array.
     fn mark_arguments_rejecting_closure(&mut self, call: &Node<'_>, scope: &Scope<'t, 'a>) {
         let arguments = match call {
             Node::ExprMethodCall(typed) => &typed.args,
@@ -328,7 +329,7 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
             Node::ExprFunctionCall(typed) => &typed.args,
             _ => return,
         };
-        let mut params: Option<&[Parameter]> = None;
+        let mut called: Option<(String, &Method)> = None;
         for (position, argument) in arguments.iter().flatten().enumerate() {
             let Node::Argument(argument) = argument else {
                 continue;
@@ -339,22 +340,48 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
             if array_items(array).len() != 2 {
                 continue;
             }
-            if params.is_none() {
-                let Some(resolved) = self.parameters(call, scope) else {
-                    return;
-                };
-                params = Some(resolved);
+            if called.is_none() {
+                called = self.called_method(call, scope);
             }
-            if let Some(param) = match_parameter(argument, position, params.unwrap_or_default())
-                && !accepts_closure(&param.r#type.text)
+            let Some((class_name, method)) = &called else {
+                return;
+            };
+            if let Some(param_position) = match_parameter(argument, position, &method.params)
+                && (!accepts_closure(&method.params[param_position].r#type.text)
+                    || self.reads_as_array(class_name, method, param_position, &mut HashSet::new()))
             {
                 self.skipped.insert(node_id(array_node));
             }
         }
     }
 
-    /// The declared parameters of the function or method a call reaches.
-    fn parameters(&self, call: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<&'c [Parameter]> {
+    /// Whether a method reads the parameter as an array, itself or in a method of its class it passes it to.
+    fn reads_as_array(
+        &self,
+        class_name: &str,
+        method: &Method,
+        position: usize,
+        visited: &mut HashSet<(String, usize)>,
+    ) -> bool {
+        if method.params_read_as_array.contains(&position) {
+            return true;
+        }
+        if !visited.insert((method.name.to_lowercase(), position)) {
+            return false;
+        }
+        method
+            .params_passed_on
+            .iter()
+            .filter(|(passed, ..)| *passed == position)
+            .any(|(_, name, next_position)| {
+                self.collector
+                    .method(class_name, name)
+                    .is_some_and(|next| self.reads_as_array(class_name, next, *next_position, visited))
+            })
+    }
+
+    /// The method a call reaches, with the class it is called on.
+    fn called_method(&self, call: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<(String, &'c Method)> {
         let (classes, method_name) = match call {
             Node::ExprMethodCall(typed) => (
                 self.resolver.object_types(typed.var.as_ref()?, scope)?,
@@ -378,27 +405,26 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
         let [class_name] = classes.as_slice() else {
             return None;
         };
-        let method = self
-            .collector
-            .method(class_name.strip_prefix('\\').unwrap_or(class_name), &method_name)?;
-        Some(&method.params)
+        let class_name = class_name.strip_prefix('\\').unwrap_or(class_name);
+        let method = self.collector.method(class_name, &method_name)?;
+        Some((class_name.to_string(), method))
     }
 }
 
-/// The parameter an argument binds to: by name, by position, or the trailing
-/// variadic one.
-fn match_parameter<'p>(argument: &Argument<'_>, position: usize, params: &'p [Parameter]) -> Option<&'p Parameter> {
+/// The position of the parameter an argument binds to: by name, by position, or
+/// the trailing variadic one.
+fn match_parameter(argument: &Argument<'_>, position: usize, params: &[Parameter]) -> Option<usize> {
     if argument.name.is_some() {
         let name = identifier_name(argument.name.as_ref())?;
         let name = name.strip_prefix('$').unwrap_or(name);
         return params
             .iter()
-            .find(|param| param.name.strip_prefix('$').unwrap_or(&param.name) == name);
+            .position(|param| param.name.strip_prefix('$').unwrap_or(&param.name) == name);
     }
-    if let Some(param) = params.get(position) {
-        return Some(param);
+    if position < params.len() {
+        return Some(position);
     }
-    params.last().filter(|param| param.variadic)
+    params.last().filter(|param| param.variadic).map(|_| params.len() - 1)
 }
 
 /// Whether a declared type takes a Closure: no type, or a type naming
@@ -1064,6 +1090,31 @@ mod tests {
     fn leaves_an_argument_whose_parameter_type_rejects_a_closure() {
         keeps(
             "<?php class B { public function take(array $value) {} } class A { public function run(B $other) { $other->take([$this, 'name']); } public function name() {} }",
+        );
+    }
+
+    #[test]
+    fn leaves_an_argument_the_method_reads_as_an_array() {
+        for body in [
+            "$object = $callback[0];",
+            "[$object, $name] = $callback;",
+            "list($object, $name) = $callback;",
+            "$this->store($callback);",
+            "self::store($callback);",
+        ] {
+            for param in ["$callback", "callable $callback"] {
+                keeps(&format!(
+                    "<?php class B {{ public function take($type, {param}) {{ {body} }} private function store($stored) {{ return $stored[1]; }} }} class A {{ public function run(B $other) {{ $other->take(1, [$this, 'name']); $other->take(callback: [$this, 'name'], type: 1); }} public function name() {{}} }}"
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn converts_an_argument_the_method_only_calls_or_passes_on() {
+        check(
+            "<?php class B { public function take($callback, $items) { $callback($items[0]); $this->take($callback, $items); } } class A { public function run(B $other) { $other->take([$this, 'name'], []); } public function name() {} }",
+            "<?php class B { public function take($callback, $items) { $callback($items[0]); $this->take($callback, $items); } } class A { public function run(B $other) { $other->take($this->name(...), []); } public function name() {} }",
         );
     }
 
