@@ -1141,3 +1141,19 @@ fn types_a_called_object_by_its_invoke_method() {
         ["string", "string", "-"]
     );
 }
+
+#[test]
+fn types_a_call_returning_self_by_the_declaring_class() {
+    let classes = "class Base { public static function make(): self { return new self(); } }
+        class Child extends Base {}
+        class Own { public static function make(): self { return new self(); } public function with(): self { return $this; } }";
+    for (call, expected) in [
+        ("Own::make()", "\\Own"),
+        ("(new Own())->with()", "\\Own"),
+        // a parent declares it, whose `self` this pass does not look for
+        ("Child::make()", "-"),
+    ] {
+        let types = returned(&format!("{classes} function run() {{ return {call}; }}"));
+        assert_eq!(types.last().map(String::as_str), Some(expected), "{call}");
+    }
+}
