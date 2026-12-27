@@ -16,6 +16,7 @@ use php_parser::token::{Token, TokenId};
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::blankline;
 use rustor_base::rule::internal::flow::Kind as NativeKind;
 use rustor_base::rule::internal::localvalue::Values;
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, name_part, text};
@@ -646,12 +647,19 @@ fn rewrite<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, plans: &Has
             && let Some(plan) = plans.get(&address(switch))
         {
             let next = items.get_mut(index + 1).and_then(Option::as_mut);
-            statements.push(build_statement(arena, switch, next, plan));
+            let mut built = build_statement(arena, switch, next, plan);
             if plan.remove_next
                 && let Some(slot) = items.get_mut(index + 1)
             {
                 *slot = None;
+                // Rector removes the switch and the statement after it and adds the match, with the switch's comments
+                let is_first = statements.is_empty();
+                blankline::place_added(arena, &mut built, is_first, true);
+                if is_first && let Some(Some(after)) = items.get_mut(index + 2) {
+                    blankline::close_up(arena, after);
+                }
             }
+            statements.push(built);
             continue;
         }
         statements.push(node);
@@ -3024,6 +3032,22 @@ switch ($status) {
             &SwitchToMatch::new(),
             "<?php\nfunction label()\n{\n    $random = rand(1, 3);\n    switch ($random) {\n        case 1:\n            $out = 'one';\n            break;\n        default:\n            $out = 'other';\n    }\n}",
             "<?php\nfunction label()\n{\n    $random = rand(1, 3);\n    $out = match ($random) {\n        1 => 'one',\n        default => 'other',\n    };\n}",
+        );
+    }
+
+    #[test]
+    fn prints_a_match_taking_the_next_statement_as_rector_adds_it() {
+        // below a statement: on the next line, with the switch's comment
+        assert_rule(
+            &SwitchToMatch::new(),
+            "<?php\nfunction label(int $v)\n{\n    $a = 1;\n\n    // the switch\n    switch ($v) {\n        case 1:\n            return 'one';\n    }\n\n    throw new \\Exception('x');\n}",
+            "<?php\nfunction label(int $v)\n{\n    $a = 1;\n    // the switch\n    return match ($v) {\n        1 => 'one',\n        default => throw new \\Exception('x'),\n    };\n}",
+        );
+        // opening the list: the statement after goes right below it
+        assert_rule(
+            &SwitchToMatch::new(),
+            "<?php\nfunction label(int $v)\n{\n    switch ($v) {\n        case 1:\n            return 'one';\n    }\n\n    return 'two';\n\n    // tail\n    echo 1;\n}",
+            "<?php\nfunction label(int $v)\n{\n    return match ($v) {\n        1 => 'one',\n        default => 'two',\n    };\n    // tail\n    echo 1;\n}",
         );
     }
 }

@@ -5,7 +5,7 @@ use php_parser::ast::{Arena, Node};
 use php_parser::token::{Token, TokenId};
 use php_parser::visitor::leading::leading_token_mut;
 
-use super::nodewalk::inspect_mut;
+use super::nodewalk::{indentation, inspect_mut};
 use super::tokens;
 
 /// Drops the blank lines ahead of each statement of a list and ahead of the
@@ -121,4 +121,62 @@ pub fn collapse_before<'a>(arena: &'a Arena, statement: &mut Node<'a>) {
     if let Some(slot) = leading_token_mut(statement) {
         collapse_token(arena, slot);
     }
+}
+
+/// Lays out the statement php-parser's printer adds where a rule removed more statements than it put back,
+/// the statement holding the leading trivia of the first one removed. Below a kept statement it goes on the
+/// next line; opening the list it keeps the whitespace ahead of the first removed one, and the statement after
+/// it goes right below it ([`close_up`]). The comments stay with `comments`, for a rule that mirrors them.
+pub fn place_added<'a>(arena: &'a Arena, statement: &mut Node<'a>, opens_list: bool, comments: bool) {
+    let indent = indentation(statement);
+    let Some(slot) = leading_token_mut(statement) else {
+        return;
+    };
+    let trivia = slot.free_floating.unwrap_or_default();
+    let split = trivia
+        .iter()
+        .position(|token| token.id != TokenId::T_WHITESPACE)
+        .unwrap_or(trivia.len());
+    let mut placed = if opens_list {
+        trivia[..split].to_vec()
+    } else {
+        tokens::whitespace(arena, &format!("\n{indent}"))
+            .unwrap_or_default()
+            .to_vec()
+    };
+    if comments {
+        placed.extend_from_slice(&trivia[split..]);
+    }
+    *slot = tokens::with_trivia(arena, slot, Some(arena.alloc_slice_copy(&placed)));
+    if comments && !opens_list {
+        // each added comment goes on its own line
+        collapse_token(arena, slot);
+    }
+}
+
+/// Moves a statement right below the one before it: the blank lines ahead of it, or of its first comment, go.
+pub fn close_up<'a>(arena: &'a Arena, statement: &mut Node<'a>) {
+    let indent = indentation(statement);
+    let Some(slot) = leading_token_mut(statement) else {
+        return;
+    };
+    let Some(trivia) = slot.free_floating else {
+        return;
+    };
+    let split = trivia
+        .iter()
+        .position(|token| token.id != TokenId::T_WHITESPACE)
+        .unwrap_or(trivia.len());
+    let newlines: usize = trivia[..split]
+        .iter()
+        .map(|token| token.bytes().iter().filter(|byte| **byte == b'\n').count())
+        .sum();
+    if newlines < 2 {
+        return;
+    }
+    let mut closed = tokens::whitespace(arena, &format!("\n{indent}"))
+        .unwrap_or_default()
+        .to_vec();
+    closed.extend_from_slice(&trivia[split..]);
+    *slot = tokens::with_trivia(arena, slot, Some(arena.alloc_slice_copy(&closed)));
 }
