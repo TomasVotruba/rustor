@@ -462,6 +462,34 @@ fn types_a_call_of_a_local_holding_a_closure_by_what_it_returns() {
 }
 
 #[test]
+fn reads_an_item_of_an_array_built_from_literals() {
+    assert_eq!(
+        returned(
+            "class R {}
+            class A {
+                const ALIASES = ['query' => 'a.query', 'header' => 'a.header'];
+                function constant(string $key, bool $flag) {
+                    $aliases = self::ALIASES;
+                    if ($flag) { $aliases['header'] = 'a.dpop'; }
+                    return $aliases[$key];
+                }
+                function looped(array $names, string $key) {
+                    $references = [];
+                    foreach ($names as $name) { $references[$name] = new R(); }
+                    return $references[$key];
+                }
+                function appended(string $line, string $key) { $lines = [$line]; $lines[] = 'b'; return $lines[$key]; }
+                function literal_key() { $lines = ['a']; return $lines[0]; }
+                function unknown(string $key, $value) { $lines = ['a']; $lines[] = $value; return $lines[$key]; }
+                function nested(string $key) { $lines = ['a']; $lines['b'][] = 1; return $lines[$key]; }
+                function empty(string $key) { $lines = []; return $lines[$key]; }
+            }"
+        ),
+        ["string", "\\R", "string", "-", "-", "-", "-"]
+    );
+}
+
+#[test]
 fn narrows_a_list_check() {
     assert_eq!(
         returned(

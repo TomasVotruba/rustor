@@ -158,6 +158,9 @@ struct Env<'a> {
     values: HashMap<&'a str, usize>,
     /// What calling the closure or arrow function each local holds returns, where it is known.
     closures: HashMap<&'a str, Type>,
+    /// The array of each local built from array literals and item writes of known type, with its items: PHPStan
+    /// knows them natively.
+    built: HashMap<&'a str, Type>,
     /// The properties written or checked, by variable and name: `$this->name`. One that is missing is as declared,
     /// one without a type may hold anything.
     properties: HashMap<(&'a str, &'a str), Option<Type>>,
@@ -173,13 +176,14 @@ struct CheckedCall<'a> {
     known: Type,
 }
 
-/// The names, the documented types, the excluded types, the values and the closure returns of the variables of an
-/// [`Env`].
+/// The names, the documented types, the excluded types, the values, the closure returns and the built arrays of the
+/// variables of an [`Env`].
 type Held<'a> = (
     HashMap<&'a str, Vec<String>>,
     HashMap<&'a str, Type>,
     HashMap<&'a str, Vec<Atom>>,
     HashMap<&'a str, usize>,
+    HashMap<&'a str, Type>,
     HashMap<&'a str, Type>,
 );
 
@@ -225,6 +229,8 @@ struct ClassScope {
     constants: HashMap<String, Type>,
     /// The ones holding a string PHP never reads as a number.
     non_numeric_constants: HashSet<String>,
+    /// The arrays with their items of the constants declared here holding an array literal, by name.
+    constant_arrays: HashMap<String, Type>,
 }
 
 /// What reaches the end and the next round of a loop or `switch` by `break` and `continue`.
@@ -464,6 +470,7 @@ impl<'a> Env<'a> {
         self.closures.retain(|name, _| facts.tracks(name));
         self.calls
             .retain(|_, checked| checked.variables.iter().all(|name| facts.tracks(name)));
+        self.built.retain(|name, _| facts.tracks(name));
     }
 
     /// The type of a variable, the never type included, or its bound.
@@ -511,15 +518,17 @@ impl<'a> Env<'a> {
             self.excluded.clone(),
             self.values.clone(),
             self.closures.clone(),
+            self.built.clone(),
         )
     }
 
-    fn hold(&mut self, (names, documented, excluded, values, closures): Held<'a>) {
+    fn hold(&mut self, (names, documented, excluded, values, closures, built): Held<'a>) {
         self.names = names;
         self.documented = documented;
         self.excluded = excluded;
         self.values = values;
         self.closures = closures;
+        self.built = built;
     }
 
     /// Whether the variable holds something beyond its type.
@@ -529,6 +538,7 @@ impl<'a> Env<'a> {
             || self.documented.contains_key(name)
             || self.excluded.contains_key(name)
             || self.closures.contains_key(name)
+            || self.built.contains_key(name)
     }
 
     /// Stops knowing what a variable held, once it is written.
@@ -538,6 +548,7 @@ impl<'a> Env<'a> {
         self.excluded.remove(name);
         self.values.remove(name);
         self.closures.remove(name);
+        self.built.remove(name);
     }
 
     fn forget_calls(&mut self, variable: &str, made_on: Option<&str>) {
@@ -645,6 +656,11 @@ fn join<'a>(left: Option<Env<'a>>, right: Option<Env<'a>>) -> Option<Env<'a>> {
                 let variables = checked.variables.clone();
                 Some((call.clone(), CheckedCall { variables, known }))
             })
+            .collect(),
+        built: left
+            .built
+            .iter()
+            .filter_map(|(name, known)| Some((*name, known.union(right.built.get(name)?))))
             .collect(),
     };
     for name in left.bounds.keys().chain(right.bounds.keys()) {
