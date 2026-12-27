@@ -75,6 +75,7 @@ impl TypeMap {
             binding: None,
             declared_call: None,
             declared_calls: HashMap::new(),
+            closure_parameters: HashMap::new(),
         };
         flow.statement(root);
         flow.attributes(root);
@@ -278,6 +279,8 @@ struct Flow<'a, 's> {
     declared_call: Option<Type>,
     /// The declared type of each method call, by id, whatever a check of the same call leaves of it.
     declared_calls: HashMap<usize, Type>,
+    /// The parameters of each closure and arrow function, by address: name, by reference, variadic.
+    closure_parameters: HashMap<usize, Vec<(&'a str, bool, bool)>>,
 }
 
 impl<'a> Flow<'a, '_> {

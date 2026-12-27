@@ -462,6 +462,7 @@ impl<'a> Flow<'a, '_> {
                 .optional(clone.expr.as_ref())
                 .filter(|known| known.atoms().iter().all(Atom::is_object)),
             Node::ExprClosure(closure) => {
+                self.note_parameters(expr, closure.params.as_deref());
                 let bound = self.enter_bound(expr);
                 let returned = self.closure(closure);
                 self.note_closure_return(expr, returned);
@@ -471,6 +472,7 @@ impl<'a> Flow<'a, '_> {
                 Some(Atom::class("Closure").into())
             }
             Node::ExprArrowFunction(function) => {
+                self.note_parameters(expr, function.params.as_deref());
                 let bound = self.enter_bound(expr);
                 let mut env = self.env.clone().unwrap_or_default();
                 let parameters = function.params.as_deref().unwrap_or_default();
@@ -1098,6 +1100,22 @@ impl<'a> Flow<'a, '_> {
         let id = node_id(expr);
         let (_, object) = self.binding.take_if(|(closure, _)| *closure == id)?;
         Some(self.this.replace(object))
+    }
+
+    /// Notes the parameters of a closure or arrow function, which PHPStan reads a call of it by.
+    fn note_parameters(&mut self, expr: &Node<'a>, parameters: Option<&[Node<'a>]>) {
+        let parameters = parameters
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|parameter| match parameter {
+                Node::Parameter(parameter) => Some((
+                    variable_name(parameter.var.as_ref()).unwrap_or_default(),
+                    parameter.ampersand_tkn.is_some(),
+                    parameter.variadic_tkn.is_some(),
+                )),
+                _ => None,
+            });
+        self.closure_parameters.insert(node_id(expr), parameters.collect());
     }
 
     /// Notes what a walked closure or arrow function returns, as PHPStan infers it from the body.
