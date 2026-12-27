@@ -715,6 +715,21 @@ fn types_a_call_on_a_nullable_object_by_its_class() {
 }
 
 #[test]
+fn makes_an_object_of_each_class_name_a_literal_gives() {
+    assert_eq!(
+        returned(
+            "class A {} class B {}
+            function ternary(bool $flag) { $class = $flag ? A::class : B::class; return new $class(); }
+            function joined(bool $flag) { $class = 'A'; if ($flag) { $class = B::class; } return new $class(); }
+            function literal() { return new (A::class)(); }
+            function unknown(string $class) { return new $class(); }
+            function relative() { $class = static::class; return new $class(); }"
+        ),
+        ["\\A|\\B", "\\A|\\B", "\\A", "object", "object"]
+    );
+}
+
+#[test]
 fn keeps_a_nullable_call_repeated_only_in_assignments() {
     assert_eq!(
         returned(

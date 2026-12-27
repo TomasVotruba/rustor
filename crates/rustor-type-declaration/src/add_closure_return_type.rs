@@ -3571,6 +3571,35 @@ trait NestedElementQueryTrait
     }
 
     #[test]
+    fn types_new_of_the_class_names_a_local_holds() {
+        // laravel/framework src/Illuminate/Testing/Concerns/RunsInParallel.php
+        let source = |return_type: &str| {
+            format!(
+                r#"<?php
+namespace App;
+
+final class Runner
+{{
+    public function resolver(): \Closure
+    {{
+        return function ($options){return_type} {{
+            $class = class_exists(\ParaTest\WrapperRunner\WrapperRunner::class)
+                ? \ParaTest\WrapperRunner\WrapperRunner::class
+                : \ParaTest\Runners\PHPUnit\WrapperRunner::class;
+
+            return new $class($options);
+        }};
+    }}
+}}"#
+            )
+        };
+        check(
+            &source(""),
+            &source(": \\ParaTest\\WrapperRunner\\WrapperRunner|\\ParaTest\\Runners\\PHPUnit\\WrapperRunner"),
+        );
+    }
+
+    #[test]
     fn types_a_call_of_a_method_an_extended_interface_declares() {
         let source = |return_type: &str| {
             format!(
