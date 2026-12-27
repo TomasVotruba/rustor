@@ -107,6 +107,44 @@ impl<'a> Flow<'a, '_> {
         )
     }
 
+    /// What PHPStan reads `array_diff()` and alike as with the items of the first array known: those items, under
+    /// the same keys.
+    pub(super) fn subset(&self, name: &str, arguments: Option<&[Node<'a>]>) -> Option<Type> {
+        let name = name.trim_start_matches('\\').to_ascii_lowercase();
+        if !SUBSET_FUNCTIONS.contains(&name.as_str()) {
+            return None;
+        }
+        let arguments = positional_arguments(arguments?)?;
+        let [array, _, ..] = arguments.as_slice() else {
+            return None;
+        };
+        let array = self.documented_value(array.expr.as_ref()?)?;
+        matches!(array.atoms(), [Atom::Array(Some(_))]).then_some(array)
+    }
+
+    /// The items a native function sorting a variable in place leaves it: those it held, under int keys where it
+    /// makes a list.
+    pub(super) fn sorted_items(&self, name: &str, variable: &str) -> Option<Type> {
+        let name = name.trim_start_matches('\\').to_ascii_lowercase();
+        let is_list = match name.as_str() {
+            "sort" | "rsort" | "usort" | "shuffle" => true,
+            "asort" | "arsort" | "uasort" | "ksort" | "krsort" | "uksort" | "natsort" | "natcasesort" => false,
+            _ => return None,
+        };
+        let held = self.env.as_ref()?.documented.get(variable)?;
+        let [Atom::Array(Some(items))] = held.atoms() else {
+            return None;
+        };
+        if !is_list {
+            return Some(held.clone());
+        }
+        let items = Items {
+            key: Some(Atom::Int.into()),
+            value: items.value.clone(),
+        };
+        Some(Atom::Array(Some(Rc::new(items))).into())
+    }
+
     /// What PHPStan reads `max()` and `min()` as with the values known: ints, floats or strings alone, given one
     /// by one or as the array a native function mapped.
     pub(super) fn min_max(&self, name: &str, arguments: Option<&[Node<'a>]>) -> Option<Type> {
@@ -129,6 +167,15 @@ impl<'a> Flow<'a, '_> {
         values.all(|other| other.as_ref() == Some(&first)).then_some(first)
     }
 }
+
+/// The native functions giving some items of the first array passed, under their keys.
+const SUBSET_FUNCTIONS: &[&str] = &[
+    "array_diff",
+    "array_diff_assoc",
+    "array_diff_key",
+    "array_intersect",
+    "array_intersect_key",
+];
 
 /// The names a string literal, or a ternary of them, gives.
 fn literal_names(value: &Node<'_>) -> Option<Vec<String>> {

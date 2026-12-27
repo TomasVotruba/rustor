@@ -3122,4 +3122,42 @@ class Pass
             source.replace("function ($result)", "function (array $result)")
         );
     }
+
+    /// symfony/symfony: SortFirewallListenersPass maps array_diff() of keys and BeforeAfterSorter keys sorted by
+    /// usort(), which PHPStan reads with the items of the array they come from.
+    #[test]
+    fn types_the_items_of_a_subset_or_a_sorted_array() {
+        let source = r#"<?php
+final class Sorter
+{
+    /**
+     * @param array<string, int> $map
+     */
+    public function run(array $map, array $other)
+    {
+        $keys = array_keys($map);
+        $a = array_map(static fn ($diff) => $diff, array_diff($map, $other));
+        $b = array_map(static fn ($intersected) => $intersected, array_intersect_key($map, $other));
+        usort($keys, static fn ($left, $right) => $map[$left] <=> $map[$right]);
+        $c = array_map(static fn ($key) => $key, $keys);
+        asort($map);
+        $d = array_map(static fn ($value) => $value, $map);
+        $e = array_map(static fn ($unknown) => $unknown, array_diff($other, $map));
+
+        return [$a, $b, $c, $d, $e];
+    }
+}"#;
+        let expected = source
+            .replace("fn ($diff)", "fn (int $diff)")
+            .replace("fn ($intersected)", "fn (int $intersected)")
+            .replace("fn ($key)", "fn (string $key)")
+            .replace("fn ($value)", "fn (int $value)");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
 }

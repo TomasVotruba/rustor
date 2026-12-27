@@ -41,6 +41,7 @@ impl<'a> Flow<'a, '_> {
         };
         let name = text(part.value);
         let kept = self.kept_array(name, arguments);
+        let sorted = kept.and_then(|kept| self.sorted_items(name, kept));
         let pointed = self.pointed_value(name, arguments);
         self.matches_parameter = matches_parameter(call).map(node_id);
         if let Some(parameters) = nativefunction::parameters(name) {
@@ -67,10 +68,14 @@ impl<'a> Flow<'a, '_> {
         let documented = self
             .min_max(name, arguments)
             .or_else(|| self.array_keys(name, arguments))
+            .or_else(|| self.subset(name, arguments))
             .or_else(|| mapped(expr));
         self.document(expr, documented);
         if let Some(kept) = kept {
             self.write(kept, Some(Atom::ARRAY.into()));
+            if let (Some(sorted), Some(env)) = (sorted, &mut self.env) {
+                env.documented.insert(kept, sorted);
+            }
         }
         if let (Some((variable, value)), Some(env)) = (pointed, &mut self.env) {
             env.values.insert(variable, value);
