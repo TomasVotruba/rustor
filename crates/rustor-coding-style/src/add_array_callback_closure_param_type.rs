@@ -2,9 +2,11 @@
 //! array_map(), array_filter(), array_walk(), usort(), array_reduce(),
 //! array_any() or array_all() - from PHP 8.4 - from the array's item type. The array is a
 //! literal whose items share one type, a local assigned such a literal once, a
-//! `self::` constant holding such a literal, a range() of ints, an `array` or
-//! untyped parameter typed by a `@param` docblock, a variable typed by a `@var`
-//! docblock, or array_keys() or array_values() of one.
+//! `self::` constant of a class or trait holding such a literal, a range() of
+//! ints, an `array` or untyped parameter typed by a `@param` docblock, a
+//! variable typed by a `@var` docblock, or array_keys() or array_values() of
+//! one. A `Foo::class` item is a string; the keys of a constant literal are
+//! read as PHP casts them.
 //! Else the items are inferred from how the function builds the array, or from
 //! the `@return` tag of the method it comes from.
 //! The carry of an array_reduce() closure - no arrow function - is typed as the
@@ -24,7 +26,9 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use php_parser::ast::{Arena, ExprArray, ExprClosure, ExprFunctionCall, ExprVariable, Node, Parameter, StmtExpression};
+use php_parser::ast::{
+    Arena, ExprArray, ExprClassConstFetch, ExprClosure, ExprFunctionCall, ExprVariable, Node, Parameter, StmtExpression,
+};
 use php_parser::token::Token;
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::attributes_resolved_name;
@@ -46,6 +50,7 @@ use rustor_base::rule::internal::nativefunction::method_array_item_type;
 use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, name_text, node_id, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::nullargument;
+use rustor_base::rule::internal::phpstring;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 /// Which change the rule makes to an item parameter.
@@ -255,6 +260,13 @@ impl Rule for AddArrayCallbackClosureParamType {
     }
 }
 
+/// The item and key types of the array literal a class constant holds, None where they differ or are unknown.
+#[derive(Default)]
+struct ConstantArray {
+    items: Option<String>,
+    keys: Option<String>,
+}
+
 /// What happens to a parameter.
 enum Change {
     Type(String),
@@ -300,9 +312,9 @@ struct Scope<'t, 'a, 's> {
 struct ClosureTyper {
     /// The functions the file declares itself, which may shadow a native one.
     declared_functions: HashSet<String>,
-    /// The item type of each class constant holding an array literal, by
-    /// name, for names only one class of the file declares.
-    constant_items: HashMap<String, Option<String>>,
+    /// The item and key types of each class constant holding an array literal, by name, for names only one
+    /// class-like of the file declares.
+    constant_items: HashMap<String, ConstantArray>,
     /// The `@var` type of each documented property, by name, for names
     /// declared once in the file.
     property_types: HashMap<String, Option<String>>,
@@ -849,13 +861,12 @@ impl ClosureTyper {
                 }
             }
             Node::ExprFunctionCall(call) => self.resolve_call_items(call, current),
-            Node::ExprClassConstFetch(fetch) => {
-                let is_self = matches!(&fetch.class, Some(class @ Node::Name(_)) if name_text(class).eq_ignore_ascii_case("self"));
-                match identifier_name(fetch.r#const.as_ref()).and_then(|name| self.constant_items.get(name)) {
-                    Some(Some(type_name)) if is_self => (type_name.clone(), Resolution::Typed),
-                    _ => unresolved(Resolution::Unknown),
-                }
-            }
+            Node::ExprClassConstFetch(fetch) => match self.self_constant(fetch) {
+                Some(ConstantArray {
+                    items: Some(type_name), ..
+                }) => (type_name.clone(), Resolution::Typed),
+                _ => unresolved(Resolution::Unknown),
+            },
             Node::ExprTernary(ternary) => {
                 // `$items ?: []` keeps the truthy value, else an empty array
                 if ternary.if_true.is_some() || !is_empty_array_literal(ternary.if_false.as_ref()) {
@@ -872,6 +883,16 @@ impl ClosureTyper {
             }
             _ => unresolved(Resolution::Unknown),
         }
+    }
+
+    /// The array literal a `self::` constant holds.
+    fn self_constant(&self, fetch: &ExprClassConstFetch<'_>) -> Option<&ConstantArray> {
+        let is_self =
+            matches!(&fetch.class, Some(class @ Node::Name(_)) if name_text(class).eq_ignore_ascii_case("self"));
+        if !is_self {
+            return None;
+        }
+        self.constant_items.get(identifier_name(fetch.r#const.as_ref())?)
     }
 
     fn resolve_call_items<'t, 'a>(&self, call: &'t ExprFunctionCall<'a>, current: &Scope<'t, 'a, '_>) -> Items {
@@ -893,7 +914,7 @@ impl ClosureTyper {
                 unresolved(Resolution::Unknown)
             };
         }
-        if (name != "array_keys" && name != "array_values") || arguments.len() != 1 || !current.resolves_variables {
+        if (name != "array_keys" && name != "array_values") || arguments.len() != 1 {
             return unresolved(Resolution::Unknown);
         }
         let Node::Argument(argument) = &arguments[0] else {
@@ -902,9 +923,28 @@ impl ClosureTyper {
         if argument.name.is_some() || argument.variadic_tkn.is_some() {
             return unresolved(Resolution::Unknown);
         }
+        if let Some(constant @ Node::ExprClassConstFetch(fetch)) = &argument.expr {
+            if name == "array_values" {
+                return self.read_items(constant, current);
+            }
+            return match self.self_constant(fetch) {
+                Some(ConstantArray { keys: Some(keys), .. })
+                    if !keys.contains('|')
+                        || !self
+                            .php_version
+                            .is_some_and(|version| version.less(&Version::new(8, 0))) =>
+                {
+                    (keys.clone(), Resolution::Typed)
+                }
+                _ => unresolved(Resolution::Unknown),
+            };
+        }
         let Some(Node::ExprVariable(variable)) = &argument.expr else {
             return unresolved(Resolution::Unknown);
         };
+        if !current.resolves_variables {
+            return unresolved(Resolution::Unknown);
+        }
         let array_type = match self.documented_array(variable, current) {
             Ok(array_type) => array_type.as_array(),
             Err(state) => return unresolved(state),
@@ -1327,14 +1367,18 @@ fn callback_parameters<'t, 'a>(callback: &'t Node<'a>) -> Option<&'t [Node<'a>]>
 
 /// The item type of each class constant of the file assigned an array
 /// literal; a name several classes declare maps to None.
-fn constant_items(root: &Node<'_>) -> HashMap<String, Option<String>> {
-    let mut items: HashMap<String, Option<String>> = HashMap::new();
+fn constant_items(root: &Node<'_>) -> HashMap<String, ConstantArray> {
+    let mut items: HashMap<String, ConstantArray> = HashMap::new();
     let mut declared = HashSet::new();
     inspect(root, &mut |node| {
-        let Node::StmtClass(class) = node else {
-            return true;
+        let statements = match node {
+            Node::StmtClass(class) => &class.stmts,
+            Node::StmtTrait(declaration) => &declaration.stmts,
+            Node::StmtInterface(declaration) => &declaration.stmts,
+            Node::StmtEnum(declaration) => &declaration.stmts,
+            _ => return true,
         };
-        for statement in class.stmts.iter().flatten() {
+        for statement in statements.iter().flatten() {
             let Node::StmtClassConstList(list) = statement else {
                 continue;
             };
@@ -1345,14 +1389,17 @@ fn constant_items(root: &Node<'_>) -> HashMap<String, Option<String>> {
                 let Some(name) = identifier_name(constant.name.as_ref()) else {
                     continue;
                 };
-                let item = match &constant.expr {
-                    Some(Node::ExprArray(array)) => item_type(array).map(str::to_string),
-                    _ => None,
+                let array = match &constant.expr {
+                    Some(Node::ExprArray(array)) => ConstantArray {
+                        items: item_type(array).map(str::to_string),
+                        keys: key_type(array),
+                    },
+                    _ => ConstantArray::default(),
                 };
                 if declared.insert(name.to_string()) {
-                    items.insert(name.to_string(), item);
+                    items.insert(name.to_string(), array);
                 } else {
-                    items.insert(name.to_string(), None);
+                    items.insert(name.to_string(), ConstantArray::default());
                 }
             }
         }
@@ -1481,13 +1528,60 @@ fn item_type<'a>(array: &ExprArray<'a>) -> Option<&'a str> {
         if item.ellipsis_tkn.is_some() || item.ampersand_tkn.is_some() {
             return None;
         }
-        let value_type = literal_type(item.val.as_ref()?)?;
+        // the slot after a trailing comma
+        let Some(value) = &item.val else {
+            continue;
+        };
+        let value_type = literal_type(value)?;
         if type_name.is_some_and(|type_name| type_name != value_type) {
             return None;
         }
         type_name = Some(value_type);
     }
     type_name
+}
+
+/// The types of the keys of an array literal in order of appearance, as PHP casts them: a decimal integer string
+/// is an int key.
+fn key_type(array: &ExprArray<'_>) -> Option<String> {
+    let mut types: Vec<&str> = Vec::new();
+    for item in array.items.iter().flatten() {
+        let Node::ExprArrayItem(item) = item else {
+            return None;
+        };
+        if item.val.is_none() {
+            continue;
+        }
+        if item.ellipsis_tkn.is_some() {
+            return None;
+        }
+        let key_type = match &item.key {
+            None | Some(Node::ScalarLnumber(_)) => "int",
+            Some(Node::ScalarString(string)) => {
+                let (value, _) = phpstring::decode(string.value.unwrap_or_default())?;
+                if std::str::from_utf8(&value).is_ok_and(is_integer_key) {
+                    "int"
+                } else {
+                    "string"
+                }
+            }
+            Some(_) => return None,
+        };
+        if !types.contains(&key_type) {
+            types.push(key_type);
+        }
+    }
+    (!types.is_empty()).then(|| types.join("|"))
+}
+
+/// Whether PHP reads a string key as an int: a decimal integer without a leading zero or plus sign.
+fn is_integer_key(value: &str) -> bool {
+    let digits = value.strip_prefix('-').unwrap_or(value);
+    !digits.is_empty()
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && (digits == "0" || !digits.starts_with('0'))
+        && value != "-0"
+        && value.parse::<i64>().is_ok()
 }
 
 /// The type a literal value has whatever runs around it.
@@ -1503,6 +1597,9 @@ fn literal_type<'a>(expr: &Node<'a>) -> Option<&'a str> {
         Node::ExprArray(_) => Some("array"),
         Node::ExprConstFetch(fetch) => is_boolean_constant(fetch).then_some("bool"),
         Node::ExprNew(_) => expression_type(expr),
+        Node::ExprClassConstFetch(fetch) => (matches!(&fetch.class, Some(Node::Name(_) | Node::NameFullyQualified(_)))
+            && identifier_name(fetch.r#const.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("class")))
+        .then_some("string"),
         _ => None,
     }
 }
@@ -2165,6 +2262,58 @@ class Importer extends AbstractImporter
         rustor_base::testing::with_root(source, |_, root| collector.collect(root));
         assert_rule(
             &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
+
+    #[test]
+    fn types_items_and_keys_of_constant_literals() {
+        let source = r#"<?php
+namespace App;
+
+trait Loader
+{
+    private const KEYS = ['template', 'redirect_to'];
+
+    public function load(array $config)
+    {
+        return array_filter(self::KEYS, static fn ($key) => isset($config[$key]));
+    }
+}
+
+final class Runner
+{
+    private const KNOWN = [
+        Runner::class,
+        \DateTime::class,
+    ];
+    private const FORMATS = ['xlf12' => ['xlf'], 'xlf20' => ['xlf']];
+    private const NUMBERED = ['1' => 'a', '2' => 'b'];
+    private const MIXED = ['a' => 1, 2 => 2];
+
+    public function run($class, $name)
+    {
+        $a = array_any([Runner::class, \DateTime::class], fn ($interface) => is_a($class, $interface, true));
+        $b = array_any(self::KNOWN, fn ($known) => is_a($name, $known, true));
+        $c = array_map(static fn ($format) => $format, array_keys(self::FORMATS));
+        $d = array_map(static fn ($number) => $number + 1, array_keys(self::NUMBERED));
+        $e = array_map(static fn ($mixed) => $mixed, array_keys(self::MIXED));
+        $f = array_map(static fn ($pair) => $pair[0], array_values(self::FORMATS));
+        $g = array_map(static fn ($value) => $value, [$class, Runner::class]);
+        return [$a, $b, $c, $d, $e, $f, $g];
+    }
+}"#;
+        let expected = source
+            .replace("fn ($key)", "fn (string $key)")
+            .replace("fn ($interface)", "fn (string $interface)")
+            .replace("fn ($known)", "fn (string $known)")
+            .replace("fn ($format)", "fn (string $format)")
+            .replace("fn ($number)", "fn (int $number)")
+            .replace("fn ($mixed)", "fn (string|int $mixed)")
+            .replace("fn ($pair)", "fn (array $pair)");
+        assert_rule(
+            &AddArrayCallbackClosureParamType::new(Some(Version::new(8, 4))),
             source,
             &expected,
         );
