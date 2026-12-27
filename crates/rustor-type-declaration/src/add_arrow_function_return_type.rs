@@ -1822,7 +1822,7 @@ class NodeBuilder implements NodeParentInterface
                 ": string",
                 ": array",
                 ": true",
-                "",
+                ": true",
                 ": object",
                 ": object",
             ]),

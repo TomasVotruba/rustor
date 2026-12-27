@@ -1,6 +1,6 @@
 //! Turns `==`/`!=` into `===`/`!==` when both operands provably share one
 //! scalar type: bool, int or float. Strings count only when one side is a
-//! non-numeric literal or a `::class`, since two numeric strings compare as
+//! non-numeric literal, a constant or a local holding one, or a `::class`, since two numeric strings compare as
 //! numbers under `==`. A call to a native function is typed by its PHP 8.0+
 //! signature, also through a local it seeds. A variable read after an
 //! `is_string()` check that nothing in between may undo is a string. A class
@@ -31,14 +31,38 @@ use rustor_base::rule::internal::types;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 use rustor_base::rule::internal::{funccall, methodreturn, nativefunction, nodewalk, tokens};
 
-/// The PHP constants holding a string.
-const STRING_CONSTANTS: [&str; 6] = [
+/// The PHP constants holding a string that is never a number.
+const TEXT_CONSTANTS: [&str; 5] = [
     "DIRECTORY_SEPARATOR",
     "PATH_SEPARATOR",
     "PHP_EOL",
     "PHP_OS",
     "PHP_OS_FAMILY",
-    "PHP_VERSION",
+];
+
+/// The PHP constants holding a string that may read as a number.
+const STRING_CONSTANTS: [&str; 2] = ["ICONV_IMPL", "PHP_VERSION"];
+
+/// The PHP constants holding an int.
+const INT_CONSTANTS: [&str; 18] = [
+    "E_ALL",
+    "E_COMPILE_ERROR",
+    "E_COMPILE_WARNING",
+    "E_CORE_ERROR",
+    "E_CORE_WARNING",
+    "E_DEPRECATED",
+    "E_ERROR",
+    "E_NOTICE",
+    "E_PARSE",
+    "E_RECOVERABLE_ERROR",
+    "E_USER_DEPRECATED",
+    "E_USER_ERROR",
+    "E_USER_NOTICE",
+    "E_USER_WARNING",
+    "E_WARNING",
+    "PHP_VERSION_ID",
+    "SORT_ASC",
+    "SORT_DESC",
 ];
 
 /// Replaces a loose comparison of same-typed scalars with a strict one.
@@ -194,7 +218,7 @@ fn have_same_type(left: &Node<'_>, right: &Node<'_>, types: &Types<'_, '_, '_>) 
     }
     match left_kind {
         Kind::Bool | Kind::Int | Kind::Float => true,
-        Kind::String => is_non_numeric_string(left) || is_non_numeric_string(right),
+        Kind::String => types.is_non_numeric(left) || types.is_non_numeric(right),
         _ => false,
     }
 }
@@ -215,6 +239,23 @@ struct Types<'t, 'a, 'l> {
 }
 
 impl Types<'_, '_, '_> {
+    /// Whether an operand is a string PHP never reads as a number: a literal, a class name, a constant holding one,
+    /// or a local assigned one.
+    fn is_non_numeric(&self, expr: &Node<'_>) -> bool {
+        match expr {
+            Node::ExprBrackets(brackets) => {
+                return brackets.expr.as_ref().is_some_and(|expr| self.is_non_numeric(expr));
+            }
+            Node::ExprConstFetch(_) if TEXT_CONSTANTS.iter().any(|name| funccall::is_constant(expr, name)) => {
+                return true;
+            }
+            _ => {}
+        }
+        is_non_numeric_string(expr)
+            || self.flow.is_some_and(|flow| flow.is_non_numeric_constant(expr))
+            || matches!(expr, Node::ExprVariable(_)) && self.resolver.get(expr).is_some_and(is_non_numeric_string)
+    }
+
     /// The flow pass first, then what this rule proves where flow knows no scalar.
     fn kind(&self, expr: Option<&Node<'_>>) -> Kind {
         match expr
@@ -261,8 +302,14 @@ impl Types<'_, '_, '_> {
                     return kind;
                 }
             }
-            Node::ExprConstFetch(_) if STRING_CONSTANTS.iter().any(|name| funccall::is_constant(expr, name)) => {
-                return Kind::String;
+            Node::ExprConstFetch(_) => {
+                let is_any = |names: &[&str]| names.iter().any(|name| funccall::is_constant(expr, name));
+                if is_any(&TEXT_CONSTANTS) || is_any(&STRING_CONSTANTS) {
+                    return Kind::String;
+                }
+                if is_any(&INT_CONSTANTS) {
+                    return Kind::Int;
+                }
             }
             Node::ExprFunctionCall(_) if self.native_functions => {
                 if let Some(kind) = nativefunction::return_type(expr).and_then(scalar_kind) {
@@ -965,14 +1012,14 @@ mod tests {
     fn rewrites_a_global_constant_of_another_file() {
         assert_in_project(
             &[CONSTANTS],
-            "<?php\nnamespace App;\nfunction run(int $id, string $name) {\n    return $id == NEW_ENTRY || $id != \\NEW_ENTRY;\n}",
-            "<?php\nnamespace App;\nfunction run(int $id, string $name) {\n    return $id === NEW_ENTRY || $id !== \\NEW_ENTRY;\n}",
+            "<?php\nnamespace App;\nfunction run(int $id, string $name) {\n    return $id == NEW_ENTRY || $id != \\NEW_ENTRY || $name == NAME;\n}",
+            "<?php\nnamespace App;\nfunction run(int $id, string $name) {\n    return $id === NEW_ENTRY || $id !== \\NEW_ENTRY || $name === NAME;\n}",
         );
     }
 
     #[test]
     fn keeps_a_constant_of_unclear_type() {
-        let source = "<?php\nnamespace App;\nuse const Other\\NEW_ENTRY;\nfunction run(int $id, string $name, $any) {\n    return $id == NEW_ENTRY || $id == DEFINED || $id == UNKNOWN || $id == NAME || $name == NAME || $any == \\NEW_ENTRY;\n}";
+        let source = "<?php\nnamespace App;\nuse const Other\\NEW_ENTRY;\nfunction run(int $id, string $name, $any) {\n    return $id == NEW_ENTRY || $id == DEFINED || $id == UNKNOWN || $id == NAME || $any == \\NEW_ENTRY;\n}";
         assert_in_project(&[CONSTANTS], source, source);
         let source = "<?php\nfunction run(int $id) {\n    return $id == NEW_ENTRY;\n}";
         assert_in_project(&[CONSTANTS, "<?php\nconst NEW_ENTRY = 'new';"], source, source);
@@ -1113,6 +1160,46 @@ mod tests {
         assert(
             "<?php\nfunction run(int $first, float $second) {\n    return $first == $second;\n}",
             "<?php\nfunction run(int $first, float $second) {\n    return $first == $second;\n}",
+        );
+    }
+
+    const TABLE: &str = "<?php\nnamespace App;\ninterface Action {\n    const CASCADE = 'CASCADE';\n}\nclass Table {\n    public const string TEXT = 'text';\n    const LONG_TEXT = self::TEXT;\n    const ZERO = '0';\n    const LOOP = self::LOOP;\n}";
+
+    #[test]
+    fn rewrites_a_string_against_a_class_constant_holding_text() {
+        assert_in_project(
+            &[TABLE],
+            "<?php\nnamespace App;\nclass Adapter extends Table {\n    const NAME = 'name';\n    public function run(string $type) {\n        $name = self::NAME;\n        return $type == Table::TEXT || $type != Table::LONG_TEXT || $type == Action::CASCADE || $type == self::NAME\n            || $type == self::TEXT || $type == parent::TEXT || $type == $name;\n    }\n}",
+            "<?php\nnamespace App;\nclass Adapter extends Table {\n    const NAME = 'name';\n    public function run(string $type) {\n        $name = self::NAME;\n        return $type === Table::TEXT || $type !== Table::LONG_TEXT || $type === Action::CASCADE || $type === self::NAME\n            || $type === self::TEXT || $type === parent::TEXT || $type === $name;\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_string_against_a_constant_that_may_be_numeric() {
+        let source = "<?php\nnamespace App;\nclass Adapter extends Table {\n    const ONE = '1';\n    public function run(string $type, $any) {\n        return $type == Table::ZERO || $type == self::ONE || $type == static::TEXT || $type == Table::LOOP || $type == Table::NONE || $any == Table::TEXT;\n    }\n}";
+        assert_in_project(&[TABLE], source, source);
+        let source = "<?php\nnamespace App;\nfunction run(string $type) {\n    return $type == Table::TEXT;\n}";
+        assert_in_project(
+            &[TABLE, "<?php\nnamespace App;\nclass Table {\n    const TEXT = '1';\n}"],
+            source,
+            source,
+        );
+    }
+
+    #[test]
+    fn rewrites_a_string_against_a_native_constant_or_a_local_holding_text() {
+        assert_in_project(
+            &[],
+            "<?php\nfunction run(string $path) {\n    $empty = 'empty';\n    $number = '1';\n    return substr($path, 0, 1) == DIRECTORY_SEPARATOR || $path == $empty || $path == $number || $path == PHP_VERSION;\n}",
+            "<?php\nfunction run(string $path) {\n    $empty = 'empty';\n    $number = '1';\n    return substr($path, 0, 1) === DIRECTORY_SEPARATOR || $path === $empty || $path == $number || $path == PHP_VERSION;\n}",
+        );
+    }
+
+    #[test]
+    fn rewrites_native_int_constants_and_the_iconv_implementation() {
+        assert(
+            "<?php\nclass Search {\n    private int $order = SORT_DESC;\n    public function run(int $errno) {\n        return $errno == E_WARNING || $this->order != SORT_DESC || ICONV_IMPL == 'libiconv' || $errno == PHP_OS;\n    }\n}",
+            "<?php\nclass Search {\n    private int $order = SORT_DESC;\n    public function run(int $errno) {\n        return $errno === E_WARNING || $this->order !== SORT_DESC || ICONV_IMPL === 'libiconv' || $errno == PHP_OS;\n    }\n}",
         );
     }
 }

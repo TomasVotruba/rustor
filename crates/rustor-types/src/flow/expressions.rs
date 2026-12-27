@@ -179,7 +179,13 @@ impl<'a> Flow<'a, '_> {
                     "true" => Atom::True,
                     "false" => Atom::False,
                     "null" => Atom::Null,
-                    _ => return Type::parse(self.constant(fetch)?.type_name),
+                    _ => {
+                        let known = self.constant(fetch)?;
+                        if known.is_non_numeric_string {
+                            self.non_numeric.insert(node_id(expr));
+                        }
+                        return Type::parse(known.type_name);
+                    }
                 };
                 Some(atom.into())
             }
@@ -204,15 +210,25 @@ impl<'a> Flow<'a, '_> {
                 let class = resolved_name(fetch.class.as_ref()?)?;
                 let own = !self.class.name.is_empty()
                     && class.trim_start_matches('\\').eq_ignore_ascii_case(&self.class.name);
-                if class.eq_ignore_ascii_case("self") || own {
-                    return self.class.constants.get(name).cloned();
-                }
-                if class.eq_ignore_ascii_case("static") || class.eq_ignore_ascii_case("parent") {
+                let class = if class.eq_ignore_ascii_case("self") || own {
+                    if let Some(known) = self.class.constants.get(name).cloned() {
+                        if self.class.non_numeric_constants.contains(name) {
+                            self.non_numeric.insert(node_id(expr));
+                        }
+                        return Some(known);
+                    }
+                    self.class.name.clone()
+                } else if class.eq_ignore_ascii_case("parent") {
+                    self.class.parent.clone()
+                } else {
+                    class.to_string()
+                };
+                if class.is_empty() || class.eq_ignore_ascii_case("static") {
                     return None;
                 }
-                nativeclass::constant_type(class, name)
+                nativeclass::constant_type(&class, name)
                     .and_then(Type::parse)
-                    .or_else(|| self.project_constant(class, name))
+                    .or_else(|| self.project_constant(expr, &class, name))
             }
             Node::ExprAssign(assign) => {
                 let value = self.optional(assign.expr.as_ref());
@@ -640,12 +656,16 @@ impl<'a> Flow<'a, '_> {
 
     /// The type PHPStan reads a constant a project class declares as, by its literal value, or a case of an enum as
     /// the enum.
-    fn project_constant(&self, class: &str, name: &str) -> Option<Type> {
+    fn project_constant(&mut self, fetch: &Node<'a>, class: &str, name: &str) -> Option<Type> {
         let signatures = self.signatures?;
         if let Some(declared) = signatures.enum_declaration(class) {
             return declared.cases.contains(name).then(|| Atom::class(class).into());
         }
-        Type::parse(signatures.class_constant(class, name)?.value_type)
+        let constant = signatures.valued_constant(class, name)?;
+        if constant.is_non_numeric_string {
+            self.non_numeric.insert(node_id(fetch));
+        }
+        Type::parse(constant.value_type)
     }
 
     /// The scalar a constant the project declares holds. An unqualified name falls back to the global constant.
