@@ -2,7 +2,9 @@
 //! `if ($items) { foreach ($items ...) }` - or `$items !== []`,
 //! `!empty($items)`, `count($items) > 0` and friends - becomes the bare
 //! foreach, and an `if (empty($items)) { return; }` right before a function's
-//! closing foreach goes. The iterated expression must provably be an array.
+//! closing foreach goes. The iterated expression must provably be an array,
+//! by the checks below or by the native type the flow pass proves in the
+//! condition, as Rector reads it in the scope of the if.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -12,6 +14,7 @@ use php_parser::token::{Token, TokenId};
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::flow::{Kind, TypeMap};
 use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::scope::Scope;
 use rustor_base::rule::internal::types::Types;
@@ -46,6 +49,7 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
         let mut early_returns = HashSet::new();
         let shared: &Node<'a> = root;
         let resolver = context.file_object_types(shared);
+        let types = context.types(shared, Some(&self.collector));
         nodewalk::inspect(shared, &mut |node| {
             match node {
                 Node::StmtClass(class) => {
@@ -61,6 +65,7 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
                                 is_static: nodeutil::has_modifier(method, "static"),
                                 collector: &self.collector,
                                 resolver: &resolver,
+                                types: &types,
                             };
                             function.analyze(&mut unwraps, &mut early_returns);
                         }
@@ -74,6 +79,7 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
                     is_static: false,
                     collector: &self.collector,
                     resolver: &resolver,
+                    types: &types,
                 }
                 .analyze(&mut unwraps, &mut early_returns),
                 Node::ExprClosure(closure) => Function {
@@ -84,6 +90,7 @@ impl Rule for RemoveUnusedNonEmptyArrayBeforeForeach {
                     is_static: false,
                     collector: &self.collector,
                     resolver: &resolver,
+                    types: &types,
                 }
                 .analyze(&mut unwraps, &mut early_returns),
                 _ => {}
@@ -156,6 +163,7 @@ struct Function<'t, 'a> {
     is_static: bool,
     collector: &'t Collector,
     resolver: &'t Types<'t>,
+    types: &'t TypeMap,
 }
 
 impl<'t, 'a> Function<'t, 'a> {
@@ -197,6 +205,7 @@ impl<'t, 'a> Function<'t, 'a> {
             return false;
         }
         if !self.is_array(array)
+            && !self.flow_proves_array(condition, array)
             && !before
                 .last()
                 .is_some_and(|previous| assigns_array_literal(previous, array))
@@ -239,6 +248,26 @@ impl<'t, 'a> Function<'t, 'a> {
             _ => return None,
         }
         Some(node_id(if_statement))
+    }
+
+    /// Whether the flow pass proves the native type of the array read in the condition an array, as PHPStan reads it
+    /// in the scope of the if.
+    fn flow_proves_array(&self, condition: &Node<'_>, array: &Node<'_>) -> bool {
+        if let Node::ExprVariable(variable) = array
+            && nodeutil::identifier_name(variable.name.as_ref())
+                .is_none_or(|name| name == "$this" || name == "$GLOBALS" || name.starts_with("$_"))
+        {
+            return false;
+        }
+        let mut proven = false;
+        nodewalk::inspect(condition, &mut |node| {
+            if !proven && same(Some(node), Some(array)) {
+                proven = self.types.get(node).is_some_and(|known| known.kind() == Kind::Array);
+                return false;
+            }
+            !proven
+        });
+        proven
     }
 
     /// Whether an expression provably holds an array in the scope.
@@ -842,12 +871,6 @@ class RoleController
                 echo $value;
             }
         }
-        $files = $request->files->all();
-        if (!empty($files)) {
-            foreach ($files as $file) {
-                echo $file;
-            }
-        }
         $items = $other->request->all();
         if (!empty($items)) {
             foreach ($items as $item) {
@@ -1111,6 +1134,16 @@ function run($values, &$byReference)
         foreach ($captured as $value) {
         }
     }
+}"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn unwraps_a_local_the_flow_pass_proves_an_array() {
+        check(
+            r#"<?php
+function run($values, &$byReference)
+{
     $byReference = array_values($values);
     if (!empty($byReference)) {
         foreach ($byReference as $value) {
@@ -1123,8 +1156,51 @@ function run($values, &$byReference)
         foreach ($nested as $value) {
         }
     }
-}"#;
-        check(source, source);
+}"#,
+            r#"<?php
+function run($values, &$byReference)
+{
+    $byReference = array_values($values);
+    foreach ($byReference as $value) {
+    }
+    if ($values) {
+        $nested = array_values($values);
+    }
+    foreach ($nested as $value) {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn unwraps_a_local_assigned_a_method_of_a_nullable_receiver() {
+        let source = "<?php
+use Http\\Request;
+class RoleController
+{
+    public function put(Request $request)
+    {
+        $files = $request->files->all();
+        if (!empty($files)) {
+            foreach ($files as $file) {
+                echo $file;
+            }
+        }
+    }
+}";
+        let expected = "<?php
+use Http\\Request;
+class RoleController
+{
+    public function put(Request $request)
+    {
+        $files = $request->files->all();
+        foreach ($files as $file) {
+            echo $file;
+        }
+    }
+}";
+        check_with_collector(REQUEST, source, expected);
     }
 
     #[test]
@@ -1386,6 +1462,14 @@ function run(array $items, array $other)
     foreach ($items as $item) {
     }
 }"#,
+        );
+    }
+
+    #[test]
+    fn unwraps_a_check_on_a_variable_the_flow_pass_proves_an_array() {
+        check(
+            "<?php\nfinal class SomeClass\n{\n    public function run(?array $items = null): void\n    {\n        $items ??= [];\n        echo count($items);\n        if ($items) {\n            foreach ($items as $item) {\n                echo $item;\n            }\n        }\n    }\n}",
+            "<?php\nfinal class SomeClass\n{\n    public function run(?array $items = null): void\n    {\n        $items ??= [];\n        echo count($items);\n        foreach ($items as $item) {\n            echo $item;\n        }\n    }\n}",
         );
     }
 }
