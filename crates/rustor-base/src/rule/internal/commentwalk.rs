@@ -13,6 +13,8 @@ pub enum Edit {
     Rewrite(String),
     /// Drops the comment with one adjoining whitespace, so no blank line stays.
     Remove,
+    /// Like `Remove`, and drops a `//` comment trailing a line of code too.
+    RemoveTrailing,
 }
 
 /// Offers every `//`, `/* */` and `/** */` comment under root to the editor.
@@ -59,14 +61,21 @@ fn edit_comments<'a>(
                 edited[index].value = Some(value.as_bytes());
                 changed = true;
             }
-            Edit::Remove => removed.push(index),
+            Edit::Remove => removed.push((index, false)),
+            Edit::RemoveTrailing => removed.push((index, true)),
         }
     }
 
     let mut skip = vec![false; trivia.len()];
-    for &index in &removed {
+    for &(index, trailing) in &removed {
         if trivia[index].value.unwrap_or_default().ends_with(b"\n") {
-            if index > 0
+            if trailing && trails_code(&trivia[..index]) {
+                edited[index].value = Some(line_ending(trivia[index].value.unwrap_or_default()));
+                if index > 0 && trivia[index - 1].id == TokenId::T_WHITESPACE {
+                    skip[index - 1] = true;
+                }
+                changed = true;
+            } else if index > 0
                 && trivia[index - 1].id == TokenId::T_WHITESPACE
                 && let Some(trimmed) = trim_trailing_indent(edited[index - 1].value.unwrap_or_default())
             {
@@ -95,6 +104,19 @@ fn edit_comments<'a>(
         .filter_map(|(floating, skipped)| (!skipped).then_some(floating))
         .collect();
     Some(arena.alloc_slice_copy(&pruned))
+}
+
+/// Whether a comment after this trivia shares its line with the code before it.
+fn trails_code(before: &[Token<'_>]) -> bool {
+    before
+        .iter()
+        .all(|floating| floating.id == TokenId::T_WHITESPACE && !floating.value.unwrap_or_default().contains(&b'\n'))
+}
+
+/// The newline a `//` comment ends in, `\r\n` kept.
+fn line_ending(comment: &[u8]) -> &[u8] {
+    let length = if comment.ends_with(b"\r\n") { 2 } else { 1 };
+    &comment[comment.len() - length..]
 }
 
 /// The whitespace cut after its last newline, or none when it holds no newline,
@@ -156,6 +178,15 @@ mod tests {
             "<?php\n$x = 1; // drop me\n$y = 2;",
             &mut remove_marked,
             "<?php\n$x = 1; // drop me\n$y = 2;",
+        );
+    }
+
+    #[test]
+    fn removes_a_trailing_line_comment_when_asked_to() {
+        assert_edit(
+            "<?php\n$x = 1; // drop me\n// drop me\n$y = 2;\n    // drop me\n$z = 3;",
+            &mut |_| Edit::RemoveTrailing,
+            "<?php\n$x = 1;\n// drop me\n$y = 2;\n$z = 3;",
         );
     }
 
