@@ -3,6 +3,7 @@
 use php_parser::ast::{Arena, IntoNode, Node, Nullable, Parameter};
 use php_parser::token::TokenId;
 
+use super::funccall::is_constant;
 use super::nodeutil::identifier;
 use super::nodewalk::set_leading_trivia;
 use super::tokens;
@@ -49,6 +50,42 @@ pub fn add_type<'a>(arena: &'a Arena, parameter: &mut Parameter<'a>, type_name: 
         Some(_) => parameter.ampersand_tkn = spaced,
         None => name.identifier_tkn = spaced,
     }
+}
+
+/// Whether the type may hold the literal default, as PHPStan's `accepts()` with strict types reads it: false only
+/// when no member can, a default of unknown type may fit.
+pub fn may_accept(type_name: &str, default: &Node<'_>) -> bool {
+    let kind = match default {
+        Node::ExprUnaryMinus(minus) if matches!(minus.expr, Some(Node::ScalarLnumber(_))) => "int",
+        Node::ExprUnaryMinus(minus) if matches!(minus.expr, Some(Node::ScalarDnumber(_))) => "float",
+        Node::ScalarLnumber(_) => "int",
+        Node::ScalarDnumber(_) => "float",
+        Node::ScalarString(_) => "string",
+        Node::ExprArray(_) => "array",
+        _ => match ["null", "true", "false"]
+            .into_iter()
+            .find(|name| is_constant(default, name))
+        {
+            Some(name) => name,
+            None => return true,
+        },
+    };
+    let type_name = type_name.to_ascii_lowercase();
+    let (nullable, type_name) = match type_name.strip_prefix('?') {
+        Some(inner) => (true, inner),
+        None => (false, type_name.as_str()),
+    };
+    (nullable && kind == "null")
+        || type_name
+            .split('|')
+            .any(|member| match member.trim_start_matches('\\') {
+                "mixed" => true,
+                "bool" => kind == "true" || kind == "false",
+                "float" => kind == "float" || kind == "int",
+                "iterable" => kind == "array",
+                // a class or an intersection holds no literal
+                member => kind == member,
+            })
 }
 
 /// Whether a parameter is a plain, untyped, by-value, non-variadic,

@@ -163,7 +163,11 @@ fn fold_into_else_if<'a>(arena: &'a Arena, if_node: &mut StmtIf<'a>) -> bool {
     let Some(Node::StmtElseIf(else_if)) = if_node.else_if.as_ref().and_then(|else_ifs| else_ifs.first()) else {
         return false;
     };
-    if else_if.colon_tkn.is_some() || !sideeffect::pure(if_node.cond.as_ref()) {
+    // a condition that writes a variable still runs, only a bare assign stays, as in Rector
+    if else_if.colon_tkn.is_some()
+        || matches!(if_node.cond, Some(Node::ExprAssign(_)))
+        || !sideeffect::pure_but_writes(if_node.cond.as_ref())
+    {
         return false;
     }
     if !matches!(else_if.stmt, Some(Node::StmtStmtList(_)))
@@ -312,6 +316,7 @@ fn negate<'a>(arena: &'a Arena, condition: Node<'a>) -> Node<'a> {
         set_leading_trivia(arena, &mut condition, None);
     }
     if !binds_tighter_than_not(&condition) {
+        unwrap_right_assign(arena, &mut condition);
         condition = brackets(arena, condition);
     }
     ExprBooleanNot {
@@ -320,6 +325,27 @@ fn negate<'a>(arena: &'a Arena, condition: Node<'a>) -> Node<'a> {
         ..Default::default()
     }
     .node(arena)
+}
+
+/// Drops the brackets of an assign on the right of `&&` or `||`, as php-parser prints it.
+fn unwrap_right_assign<'a>(arena: &'a Arena, condition: &mut Node<'a>) {
+    let right = match condition {
+        Node::ExprBinaryBooleanAnd(expr) => &mut expr.right,
+        Node::ExprBinaryBooleanOr(expr) => &mut expr.right,
+        _ => return,
+    };
+    if let Some(Node::ExprBrackets(wrapped)) = right
+        && matches!(wrapped.expr, Some(Node::ExprAssign(_)))
+        && !has_comment(wrapped.open_parenthesis_tkn)
+        && !has_comment(wrapped.close_parenthesis_tkn)
+    {
+        let trivia = wrapped.open_parenthesis_tkn.and_then(|token| token.free_floating);
+        let mut inner = wrapped.expr.take();
+        if let Some(inner) = &mut inner {
+            set_leading_trivia(arena, inner, trivia);
+        }
+        *right = inner;
+    }
 }
 
 /// Flips `===` to `!==` and back, `==` to `!=` and back; gives the condition
@@ -382,6 +408,10 @@ fn binds_tighter_than_not(node: &Node<'_>) -> bool {
             | Node::ExprIsset(_)
             | Node::ExprEmpty(_)
             | Node::ExprBrackets(_)
+            | Node::ExprPreInc(_)
+            | Node::ExprPreDec(_)
+            | Node::ExprPostInc(_)
+            | Node::ExprPostDec(_)
     )
 }
 
@@ -541,6 +571,40 @@ class SomeClass
     #[test]
     fn keeps_an_empty_if_with_a_side_effect_followed_by_an_elseif() {
         let source = "<?php\nif ($this->load()) {\n} elseif ($b) {\n    echo 2;\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_an_empty_branch_whose_condition_writes_a_variable() {
+        for condition in [
+            "!($first = $items[0])",
+            "$a && ($b = $c)",
+            "$a++",
+            "--$this->count",
+            "$items ??= []",
+        ] {
+            let source = &format!("<?php\nif ({condition}) {{\n}}");
+            check(source, source);
+            let source = &format!("<?php\nif ($value) {{\n    echo 1;\n}} elseif ({condition}) {{\n}}");
+            check(source, source);
+        }
+    }
+
+    #[test]
+    fn negates_a_condition_writing_a_variable_another_branch_keeps() {
+        check(
+            "<?php\nif ($a && ($x = $b)) {\n} else {\n    echo 1;\n}",
+            "<?php\nif (!($a && $x = $b)) {\n    echo 1;\n}",
+        );
+        check(
+            "<?php\nif ($a++) {\n} elseif ($b) {\n    echo 2;\n}",
+            "<?php\nif (!$a++ && $b) {\n    echo 2;\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_an_empty_if_assigning_its_condition_followed_by_an_elseif() {
+        let source = "<?php\nif ($a = $c) {\n} elseif ($b) {\n    echo 2;\n}";
         check(source, source);
     }
 

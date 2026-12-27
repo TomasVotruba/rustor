@@ -12,7 +12,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::methodparam::add_type;
+use rustor_base::rule::internal::methodparam::{add_type, may_accept};
 use rustor_base::rule::internal::methodreturn::{file_registry, merge_types};
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_text, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
@@ -72,6 +72,14 @@ impl AddMethodPropertyParamType {
             let Some(type_name) = self.assigned_property_type(body, name, property_types) else {
                 continue;
             };
+            // a default of another type is a fatal error
+            if parameter
+                .default_value
+                .as_ref()
+                .is_some_and(|default| !may_accept(&type_name, default))
+            {
+                continue;
+            }
             if has_parent_class_method() {
                 return Vec::new();
             }
@@ -428,5 +436,53 @@ mod tests {
             &source,
             &source,
         );
+    }
+
+    #[test]
+    fn skips_a_default_the_property_type_does_not_accept() {
+        for (property_type, default) in [
+            ("array", "false"),
+            ("string", "8080"),
+            ("string", "-1"),
+            ("string", "null"),
+            ("\\DateTime", "null"),
+            ("int", "1.5"),
+        ] {
+            let source = &class(
+                "class",
+                &format!("private {property_type} $value;"),
+                &format!("private function setValue($value = {default})"),
+                "$this->value = $value;",
+                &[],
+            );
+            check(source, source);
+        }
+    }
+
+    #[test]
+    fn adds_the_type_accepting_the_default() {
+        for (property_type, default) in [
+            ("array", "[]"),
+            ("float", "0"),
+            ("?string", "null"),
+            ("bool", "FALSE"),
+            ("int|string", "-1"),
+        ] {
+            let with_signature = |signature: &str| {
+                class(
+                    "class",
+                    &format!("private {property_type} $value;"),
+                    signature,
+                    "$this->value = $value;",
+                    &[],
+                )
+            };
+            check(
+                &with_signature(&format!("private function setValue($value = {default})")),
+                &with_signature(&format!(
+                    "private function setValue({property_type} $value = {default})"
+                )),
+            );
+        }
     }
 }
