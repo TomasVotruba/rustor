@@ -457,8 +457,8 @@ mod tests {
         };
         assert_eq!(returned("Upload", "content").as_deref(), Some("string"));
         assert_eq!(returned("Child", "content").as_deref(), Some("string"));
-        // a nested trait may declare it, and an alias renames a trait method
-        assert_eq!(returned("Upload", "name"), None);
+        // a nested trait declares it, and an alias renames a trait method
+        assert_eq!(returned("Upload", "name").as_deref(), Some("int"));
         assert_eq!(returned("Renamed", "content"), None);
     }
 

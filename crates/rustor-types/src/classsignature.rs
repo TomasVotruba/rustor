@@ -765,9 +765,14 @@ impl Collector {
         if let Some(method) = current.methods.get(&method_name.to_lowercase()) {
             return Some(method);
         }
-        if current.is_interface || current.uses_traits && !self.traits_lack_method(current, &method_name.to_lowercase())
-        {
+        if current.is_interface {
             return None;
+        }
+        // a trait's method wins over the parent's
+        if current.uses_traits
+            && let Some(method) = self.used_trait_method(current, &method_name.to_lowercase())?
+        {
+            return Some(method);
         }
         self.parent_method(class_fqn, method_name)
     }
@@ -775,9 +780,16 @@ impl Collector {
     /// Whether the class uses traits, each known and declared once, that do not declare the method, nor do the
     /// traits they use.
     fn traits_lack_method(&self, declaration: &Class, method_key: &str) -> bool {
+        matches!(self.used_trait_method(declaration, method_key), Some(None))
+    }
+
+    /// The method the traits of the class bring in, each known and declared once, through the traits they use too:
+    /// None when one is unknown, the class adapts them or two declare the method, Some(None) when none does.
+    fn used_trait_method(&self, declaration: &Class, method_key: &str) -> Option<Option<&Method>> {
         if declaration.traits.is_empty() || declaration.adapts_traits {
-            return false;
+            return None;
         }
+        let mut found = None;
         let mut seen = HashSet::new();
         let mut pending: Vec<&String> = declaration.traits.iter().collect();
         while let Some(trait_name) = pending.pop() {
@@ -786,22 +798,22 @@ impl Collector {
             }
             let (methods, used) = match (self.trait_methods.get(trait_name), self.trait_constants.get(trait_name)) {
                 (Some(Some(methods)), Some(Some((_, used)))) => (methods, used),
-                (None, None) => match self
+                (None, None) => self
                     .vendor
                     .as_ref()
                     .and_then(|vendor| vendor.trait_declaration(trait_name))
-                {
-                    Some((methods, used)) => (methods, used),
-                    None => return false,
-                },
-                _ => return false,
+                    .map(|(methods, used)| (methods, used))?,
+                _ => return None,
             };
-            if methods.contains_key(method_key) {
-                return false;
+            if let Some(method) = methods.get(method_key) {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(method);
             }
             pending.extend(used);
         }
-        true
+        Some(found)
     }
 
     /// Whether any collected class, interface or trait declares a method of
@@ -3248,6 +3260,32 @@ final class Plain {}"#]);
         for class in [r"App\Computed", r"App\Plain", r"App\Missing"] {
             assert_eq!(collector.attribute_flags(class), None, "{class}");
         }
+    }
+
+    #[test]
+    fn declared_method_reads_the_method_a_trait_brings_in() {
+        // symfony/symfony src/Symfony/Component/Security/Http/AccessToken/Oidc/OidcTokenHandler.php
+        let collector = collect(&[r#"<?php
+namespace App;
+class Base { public function make(): int { return 1; } }
+trait Makes { public function make(): string { return ''; } }
+trait Nested { use Makes; }
+trait AlsoMakes { public function make(): float { return 1.0; } }
+class Handler extends Base { use Makes; }
+class Deep extends Base { use Nested; }
+class Twice extends Base { use Makes, AlsoMakes; }
+class Unknown extends Base { use \Vendor\Missing; }"#]);
+        let returned = |class: &str| {
+            collector
+                .declared_method(class, "make")
+                .map(|method| method.return_type.source.clone())
+        };
+        // the trait's method wins over the parent's, through a trait it uses too
+        assert_eq!(returned(r"App\Handler").as_deref(), Some("string"));
+        assert_eq!(returned(r"App\Deep").as_deref(), Some("string"));
+        // two traits declaring it need an `insteadof`, an unknown one may declare it
+        assert_eq!(returned(r"App\Twice"), None);
+        assert_eq!(returned(r"App\Unknown"), None);
     }
 
     #[test]
