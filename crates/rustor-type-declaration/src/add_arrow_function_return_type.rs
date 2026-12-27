@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use php_parser::ast::{
     ExprArrowFunction, ExprClosure, ExprConstFetch, ExprFunctionCall, ExprMatch, ExprMethodCall, ExprNew,
-    ExprPropertyFetch, ExprStaticCall, ExprTernary, Node,
+    ExprPropertyFetch, ExprStaticCall, ExprTernary, ExprUnaryMinus, ExprUnaryPlus, Node,
 };
 use php_parser::version::Version;
 use php_parser::visitor::nsresolver::attributes_resolved_name;
@@ -222,6 +222,18 @@ fn has_union_call(expr: &Node<'_>, flow: &TypeMap) -> bool {
                 .into_iter()
                 .flatten()
                 .any(|branch| has_union_call(branch, flow));
+            return false;
+        }
+        // the sign of a mixed call, which the flow pass reads as an int or a float, unions nothing a call documents
+        if let Node::ExprUnaryMinus(ExprUnaryMinus {
+            expr: Some(operand), ..
+        })
+        | Node::ExprUnaryPlus(ExprUnaryPlus {
+            expr: Some(operand), ..
+        }) = node
+            && flow.get(operand).is_none()
+            && flow.get(node).is_some()
+        {
             return false;
         }
         union_call |= matches!(
@@ -2787,6 +2799,15 @@ class NodeBuilder implements NodeParentInterface
             (
                 "$items = [];\nforeach ($_GET as $key => $value) {\n    $items[$key] = new Item();\n}\n$f = static fn ($key) => $items[$key]",
                 "$items = [];\nforeach ($_GET as $key => $value) {\n    $items[$key] = new Item();\n}\n$f = static fn ($key): \\App\\Item => $items[$key]",
+            ),
+            // the sign of a call of a callable, mixed to PHPStan
+            (
+                "$f = static fn (callable $sort, Item $a) => -$sort($a)",
+                "$f = static fn (callable $sort, Item $a): int|float => -$sort($a)",
+            ),
+            (
+                "$f = static fn (callable $sort) => +$sort()",
+                "$f = static fn (callable $sort): int|float => +$sort()",
             ),
             // what a call documents may make one of several types too wide
             (

@@ -490,6 +490,20 @@ fn reads_an_item_of_an_array_built_from_literals() {
 }
 
 #[test]
+fn reads_the_sign_of_a_callable_call_as_a_number() {
+    assert_eq!(
+        returned(
+            "function narrowed(int|callable $sort) { if (\\is_callable($sort)) { return -$sort(1, 2); } return $sort; }
+            function declared(callable $sort) { return +$sort(); }
+            function unknown($sort) { return -$sort(); }
+            function closure(\\Closure $sort) { return -$sort(); }
+            function string(string|callable $sort) { if (\\is_callable($sort)) { return -$sort(); } return 1; }"
+        ),
+        ["int|float", "int", "int|float", "-", "-", "-", "int"]
+    );
+}
+
+#[test]
 fn narrows_a_list_check() {
     assert_eq!(
         returned(
@@ -1312,5 +1326,19 @@ fn reads_a_static_property_a_coalescing_write_alone_narrows_by_its_declared_type
             "class Once { protected static ?self $instance = null; protected static $plain; public static function instance() { return static::$instance ??= new static(); } public static function a() { return static::$plain ??= new static(); } public static function b() { static::$instance = null; return static::$instance ??= new static(); } public static function c() { return self::$instance ?? new self(); } }"
         ),
         ["\\Once|static", "-", "-", "-"]
+    );
+}
+
+#[test]
+fn narrows_an_identical_check_against_a_scalar_constant_as_against_its_value() {
+    assert_eq!(
+        returned(
+            "class A { const X = 1; const LIST = [1];
+            function constant(int|callable $sort) { if (self::X === $sort) { return $sort; } return $sort; }
+            function literal(int|callable $sort) { if (1 === $sort) { return $sort; } return $sort; }
+            function array(int|callable $sort) { if (self::LIST === $sort) { return 1; } return $sort; }
+            }"
+        ),
+        ["int", "int|callable", "int", "int|callable", "int", "-"]
     );
 }
