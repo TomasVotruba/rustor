@@ -324,6 +324,16 @@ impl<'t, 'a> Inferrer<'_> {
         let signatures = self.signatures?;
         let method_name = identifier_name(method)?;
         let class_names = if self.documented_receivers {
+            // Rector reflects no method on the result of a call whose `@return` lets it be null
+            let is_call = matches!(object, Node::ExprMethodCall(_) | Node::ExprStaticCall(_));
+            if is_call
+                && self
+                    .objects
+                    .documented(object)
+                    .is_some_and(|known| known.atoms().contains(&super::flow::Atom::Null))
+            {
+                return None;
+            }
             self.objects.documented_object_types(object, scope)?
         } else {
             self.objects.object_types(object, scope)?
@@ -336,9 +346,12 @@ impl<'t, 'a> Inferrer<'_> {
             .or_else(|| signatures.object_interface_method(class_name, method_name));
         let source = match declared {
             Some(method) => method.return_type.source.clone(),
-            // a method of a built-in class, from its signature
+            // a method of a built-in class, from its signature, or of the built-in class a `@mixin` names
             None => {
-                let owner = signatures.builtin_method_owner(class_name, method_name)?;
+                let owner = signatures.builtin_method_owner(class_name, method_name).or_else(|| {
+                    let mixin = signatures.mixin_for(class_name, method_name)?;
+                    signatures.builtin_method_owner(mixin, method_name)
+                })?;
                 let declared = super::nativefunction::method_return_type(&owner, method_name)?;
                 declared
                     .split('|')

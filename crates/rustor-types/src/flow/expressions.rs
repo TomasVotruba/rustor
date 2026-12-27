@@ -561,7 +561,14 @@ impl<'a> Flow<'a, '_> {
                 let checked = self.checked_call(expr);
                 self.forget_changed_calls(expr);
                 let returned = checked.or(returned);
-                let documented = self.documented_return(object.as_ref(), call.method.as_ref());
+                // PHPStan reads the object by its docblocks too
+                let documented_object = call
+                    .var
+                    .as_ref()
+                    .and_then(|var| self.documented.get(&node_id(var)))
+                    .map(Type::without_null)
+                    .or(object);
+                let documented = self.documented_return(documented_object.as_ref(), call.method.as_ref());
                 self.document(expr, documented);
                 returned
             }
