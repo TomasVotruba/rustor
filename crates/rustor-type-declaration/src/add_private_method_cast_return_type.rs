@@ -1,12 +1,17 @@
 //! Adds a scalar return type to a private method when every return is a cast
 //! of the same kind: a cast forces its result's type, whatever the operand.
-//! Requires PHP 7.0+.
+//! Requires PHP 7.0+. As in Rector, a method returning only `(object)` casts
+//! gets `object` even when it can fall off the end.
 
-use php_parser::ast::Node;
+use php_parser::ast::{Arena, Node, StmtClassMethod};
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::methodreturn::{every_return, type_methods};
+use rustor_base::rule::internal::methodreturn::{
+    add_type, collect_returns, contains_yield, every_return, type_methods,
+};
+use rustor_base::rule::internal::nodeutil::has_modifier;
+use rustor_base::rule::internal::nodewalk::inspect_mut;
 
 /// Types private methods returning casts.
 #[derive(Default)]
@@ -35,8 +40,9 @@ impl Rule for AddPrivateMethodCastReturnType {
         let object_type_allowed = self
             .php_version
             .is_none_or(|version| !version.less(&Version::new(7, 2)));
+        let mut resolved = object_type_allowed
+            && type_object_casts(context.arena, root, &mut |method| has_modifier(method, "private"));
         let mut classify = every_return(|expr| classify_cast_return(expr?, object_type_allowed));
-        let mut resolved = false;
         type_methods(context.arena, root, &mut |returns, body| {
             let type_name = classify(returns, body);
             resolved |= type_name.is_some();
@@ -58,6 +64,34 @@ pub(crate) fn classify_cast_return(expr: &Node<'_>, object_type_allowed: bool) -
         Node::ExprCastObject(_) if object_type_allowed => Some("object"),
         _ => None,
     }
+}
+
+/// Types `object` the untyped methods accept takes whose returns are all `(object)` casts. Rector checks no other
+/// path there, so one falling off the end is typed too.
+pub(crate) fn type_object_casts<'a>(
+    arena: &'a Arena,
+    root: &mut Node<'a>,
+    accept: &mut dyn FnMut(&StmtClassMethod<'a>) -> bool,
+) -> bool {
+    let mut typed = false;
+    inspect_mut(root, &mut |node| {
+        let Node::StmtClassMethod(method) = node else {
+            return true;
+        };
+        let Some(body) = &method.stmt else {
+            return true;
+        };
+        if method.return_type.is_some() || contains_yield(body) || !accept(method) {
+            return true;
+        }
+        let returns = collect_returns(body);
+        if !returns.is_empty() && returns.iter().all(|r| matches!(r.expr, Some(Node::ExprCastObject(_)))) {
+            add_type(arena, method, "object");
+            typed = true;
+        }
+        true
+    });
+    typed
 }
 
 #[cfg(test)]
@@ -139,6 +173,26 @@ mod tests {
     #[test]
     fn leaves_untyped_when_a_path_falls_through() {
         assert_untouched("if ($x) { return (array) $a; }");
+    }
+
+    #[test]
+    fn types_object_when_a_path_falls_through() {
+        assert_typed("if ($x) { return (object) $x; }", ": object");
+    }
+
+    #[test]
+    fn leaves_untyped_when_an_object_cast_meets_another_cast() {
+        assert_untouched("if ($x) { return (int) $x; }\n        return (object) $x;");
+    }
+
+    #[test]
+    fn skips_a_falling_through_object_cast_below_php72() {
+        let source = returns("if ($x) { return (object) $x; }");
+        assert_rule(
+            &AddPrivateMethodCastReturnType::new(Some(Version::new(7, 1))),
+            &source,
+            &source,
+        );
     }
 
     #[test]

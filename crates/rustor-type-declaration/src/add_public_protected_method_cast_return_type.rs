@@ -5,10 +5,10 @@
 
 use std::sync::Arc;
 
-use php_parser::ast::Node;
+use php_parser::ast::{Node, StmtClassMethod};
 use php_parser::version::Version;
 
-use crate::add_private_method_cast_return_type::classify_cast_return;
+use crate::add_private_method_cast_return_type::{classify_cast_return, type_object_casts};
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::methodreturn;
@@ -67,14 +67,13 @@ impl Rule for AddPublicProtectedMethodCastReturnType {
             }
         };
         let is_typable = methodreturn::overridable_gate(root, class_registry);
+        // no visibility modifier means public; the constructor family cannot carry a return type
+        let mut accept = |method: &StmtClassMethod<'a>| {
+            !has_modifier(method, "private") && !is_return_type_forbidden(method) && is_typable(method)
+        };
+        let typed_objects = object_type_allowed && type_object_casts(context.arena, root, &mut accept);
         let mut resolve = methodreturn::every_return(|expr| classify_cast_return(expr?, object_type_allowed));
-        methodreturn::type_methods_checked(
-            context.arena,
-            root,
-            // no visibility modifier means public; the constructor family cannot carry a return type
-            &mut |method| !has_modifier(method, "private") && !is_return_type_forbidden(method) && is_typable(method),
-            &mut resolve,
-        )
+        methodreturn::type_methods_checked(context.arena, root, &mut accept, &mut resolve) || typed_objects
     }
 }
 
@@ -213,6 +212,24 @@ mod tests {
             &AddPublicProtectedMethodCastReturnType::new(),
             &public_method("if ($x) { return (int) $a; }"),
             &public_method("if ($x) { return (int) $a; }"),
+        );
+    }
+
+    #[test]
+    fn types_object_when_a_path_falls_through() {
+        assert_rule(
+            &AddPublicProtectedMethodCastReturnType::new(),
+            &public_method("if ($x) { return (object) $x; }"),
+            &public_method_typed("if ($x) { return (object) $x; }", ": object"),
+        );
+    }
+
+    #[test]
+    fn leaves_a_private_object_cast_to_the_sibling_private_rule() {
+        assert_rule(
+            &AddPublicProtectedMethodCastReturnType::new(),
+            &private_method("return (object) $x;"),
+            &private_method("return (object) $x;"),
         );
     }
 
