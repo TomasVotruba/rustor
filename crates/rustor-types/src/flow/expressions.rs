@@ -98,7 +98,12 @@ impl<'a> Flow<'a, '_> {
             Node::ExprBrackets(brackets) => self.optional(brackets.expr.as_ref()),
             Node::ExprErrorSuppress(suppress) => self.optional(suppress.expr.as_ref()),
             Node::ExprVariable(variable) => match identifier_name(variable.name.as_ref())? {
-                "$this" => self.this(),
+                "$this" => {
+                    // a check of `$this` narrows it to the checked class, as PHPStan's intersection prints
+                    let is_own = self.this.is_none() && self.class.has_this;
+                    let narrowed = if is_own { self.read("$this") } else { None };
+                    narrowed.or_else(|| self.this())
+                }
                 // an array of known items tells its item reads only: PHPStan may know more of the array itself
                 name => {
                     let documented = self.env.as_ref().and_then(|env| env.documented.get(name)).cloned();

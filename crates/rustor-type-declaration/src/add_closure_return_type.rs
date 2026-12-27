@@ -22,8 +22,8 @@
 //! parameters, a local assigned a `new` once, method calls by their declared
 //! return types, `null`, a property of a variable a ternary narrows with
 //! instanceof, on PHP 8.2+ also through an interface's
-//! `@phpstan-require-extends` class - joined in the order they appear, as Rector does;
-//! never `mixed`. Every path must return. Requires PHP 7.0+; the `object` type
+//! `@phpstan-require-extends` class, else the type the flow pass proves - joined in the order they appear, as Rector
+//! does; never `mixed`. Every path must return. Requires PHP 7.0+; the `object` type
 //! needs 7.2+.
 
 use std::collections::{HashMap, HashSet};
@@ -59,8 +59,8 @@ use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 use crate::add_arrow_function_return_type::{
     Members, Php, Scope, TypeResolver, array_map_items, arrow_function_scopes, declared_members, function_call_type,
-    is_json_encode_throwing_branch, is_never_null, object_cast_type, object_parameter_types, parameter_types, render,
-    untyped_parameters,
+    is_json_encode_throwing_branch, is_never_null, object_cast_type, object_parameter_types, parameter_types,
+    proven_members as flow_members, render, untyped_parameters,
 };
 
 /// Types closures returning one syntax-fixed type.
@@ -263,7 +263,13 @@ impl Rule for AddClosureReturnType {
                     .resolve_returns(&returns)
                     .or_else(|| arrayvariable::resolve_return_type_in(&returns, statements))
                     .or_else(|| resolved_type(&returns, &resolver, php))
-                    .or_else(|| proven_type(&returns, &resolver, &flow, &var_tagged, php))
+                    .or_else(|| {
+                        // PHPStan reads the matches by the pattern, and `assertInstanceOf()` only in a test case
+                        let wide = !match_callbacks.contains_key(&address)
+                            && (scopes.in_test_case.contains(&address)
+                                || !asserts_returned_instance(statements, &returns));
+                        proven_type(&returns, &resolver, &flow, &var_tagged, php, wide)
+                    })
                     .or_else(|| {
                         self.allows(7, 1)
                             .then(|| classifier.resolve_nullable_returns(&returns))
@@ -1603,37 +1609,57 @@ fn resolved_type(returns: &[&StmtReturn<'_>], resolver: &TypeResolver<'_>, php: 
     joined_type(returns, php, &|expr| return_members(expr, resolver))
 }
 
-/// [`resolved_type`], a return the resolver cannot type taking the one scalar or array type the flow pass proves.
-/// Not where it reads a variable of var_tagged, which PHPStan types by the tag.
+/// [`resolved_type`], a return the resolver cannot type taking the type the flow pass proves, as the arrow function
+/// rule does, or only its one scalar or array type unless wide. Not where it reads a variable of var_tagged, which
+/// PHPStan types by the tag.
 fn proven_type(
     returns: &[&StmtReturn<'_>],
     resolver: &TypeResolver<'_>,
     flow: &TypeMap,
     var_tagged: &HashSet<String>,
     php: Php,
+    wide: bool,
 ) -> Option<String> {
-    joined_type(returns, php, &|expr| proven_members(expr, resolver, flow, var_tagged))
+    let known = Proven {
+        resolver,
+        flow,
+        var_tagged,
+        php,
+        wide,
+    };
+    joined_type(returns, php, &|expr| known.members(expr))
 }
 
-/// The members of a returned expression, else the scalar the flow pass proves for it, or for each branch of a
-/// ternary.
-fn proven_members(
-    expr: &Node<'_>,
-    resolver: &TypeResolver<'_>,
-    flow: &TypeMap,
-    var_tagged: &HashSet<String>,
-) -> Option<Members> {
-    if let Some(members) = return_members(expr, resolver) {
-        return Some(members);
-    }
-    match expr {
-        Node::ExprBrackets(node) => proven_members(node.expr.as_ref()?, resolver, flow, var_tagged),
-        Node::ExprTernary(node) if !is_json_encode_throwing_branch(node) => {
-            let mut members = proven_members(node.if_true.as_ref()?, resolver, flow, var_tagged)?;
-            members.extend(proven_members(node.if_false.as_ref()?, resolver, flow, var_tagged)?);
-            Some(members)
+/// What [`proven_type`] reads a return by.
+struct Proven<'p, 'c> {
+    resolver: &'p TypeResolver<'c>,
+    flow: &'p TypeMap,
+    var_tagged: &'p HashSet<String>,
+    php: Php,
+    wide: bool,
+}
+
+impl Proven<'_, '_> {
+    /// The members of a returned expression, else the type the flow pass proves for it, or for each branch of a
+    /// ternary.
+    fn members(&self, expr: &Node<'_>) -> Option<Members> {
+        if let Some(members) = return_members(expr, self.resolver) {
+            return Some(members);
         }
-        _ => Some(Members::from([proven_scalar(expr, flow, var_tagged)?.to_string()])),
+        match expr {
+            Node::ExprBrackets(node) => self.members(node.expr.as_ref()?),
+            Node::ExprTernary(node) if !is_json_encode_throwing_branch(node) => {
+                let mut members = self.members(node.if_true.as_ref()?)?;
+                members.extend(self.members(node.if_false.as_ref()?)?);
+                Some(members)
+            }
+            _ if !self.wide => Some(Members::from([
+                proven_scalar(expr, self.flow, self.var_tagged)?.to_string()
+            ])),
+            _ if reads_var_tagged(expr, self.var_tagged) => None,
+            _ => flow_members(expr, self.flow, self.php)
+                .filter(|members| self.resolver.relative_allowed || !members.contains("static")),
+        }
     }
 }
 
@@ -2283,6 +2309,18 @@ fn passes_as_argument(statement: &Node<'_>, name: &str) -> bool {
     passed
 }
 
+/// Whether a statement of the body is an `assertInstanceOf()` of a returned variable.
+fn asserts_returned_instance(statements: &[Node<'_>], returns: &[&StmtReturn<'_>]) -> bool {
+    returns.iter().any(|node| match &node.expr {
+        Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()).is_some_and(|name| {
+            statements
+                .iter()
+                .any(|statement| asserted_class(statement, name).is_some())
+        }),
+        _ => false,
+    })
+}
+
 /// The class of a `$this->assertInstanceOf(Foo::class, $name)` statement, or
 /// its `self::`/`static::` form, as written and fully qualified.
 fn asserted_class(statement: &Node<'_>, name: &str) -> Option<(String, String)> {
@@ -2442,7 +2480,7 @@ class Child extends Factory {}
     }
 
     #[test]
-    fn keeps_an_inherited_self_return_and_an_instance_method() {
+    fn keeps_an_inherited_self_return_and_types_an_instance_method() {
         check(
             &format!(
                 "{FACTORY}{}",
@@ -2450,7 +2488,7 @@ class Child extends Factory {}
             ),
             &format!(
                 "{FACTORY}{}",
-                "$a = function () { return Child::create(); };\n$b = function () { return Factory::instance(); };"
+                "$a = function () { return Child::create(); };\n$b = function (): \\Factory { return Factory::instance(); };"
             ),
         );
     }
@@ -2821,8 +2859,6 @@ class Tree
             "if ($item) {\n        $html = 'a';\n    }\n    return $html;",
             // assigned after the read
             "foreach ($item as $value) {\n        if ($value) {\n            return $html;\n        }\n        $html = 'a';\n    }\n    return 'b';",
-            // a later write of another type
-            "$html = 'a';\n    while ($item) {\n        if ($item > 1) {\n            return $html;\n        }\n        $html = 1;\n    }\n    return 'b';",
             // unknown value
             "$html = Html::beginTag('li');\n    return $html;",
             // passed to a call that may take it by reference
@@ -2838,6 +2874,9 @@ class Tree
         ] {
             check(&closure("", body), &closure("", body));
         }
+        // a later write of another type
+        let body = "$html = 'a';\n    while ($item) {\n        if ($item > 1) {\n            return $html;\n        }\n        $html = 1;\n    }\n    return 'b';";
+        check(&closure("", body), &closure(": int|string", body));
         let source =
             "<?php\n$callback = function () use (&$html) {\n    $html = 'a';\n    run();\n    return $html;\n};";
         check(source, source);
@@ -2852,10 +2891,15 @@ class Tree
             &format!("{volume}$callback = function ($item) {{\n    {body}\n}};"),
             &format!("{volume}$callback = function ($item): ?int {{\n    {body}\n}};"),
         );
-        // not narrowed outside the ternary, nor when the branch rebinds the variable
+        // the flow pass types the assignment by its value
+        let body = "return $item instanceof Volume ? ($item = $item->id) : null;";
+        check(
+            &format!("{volume}$callback = function ($item) {{\n    {body}\n}};"),
+            &format!("{volume}$callback = function ($item): ?int {{\n    {body}\n}};"),
+        );
+        // not narrowed outside the ternary
         for body in [
             "return $item->id;",
-            "return $item instanceof Volume ? ($item = $item->id) : null;",
             "return !$item instanceof Volume ? $item->id : null;",
         ] {
             let source = format!("{volume}$callback = function ($item) {{\n    {body}\n}};");
@@ -3020,7 +3064,7 @@ $callback = function () {
     }
 
     #[test]
-    fn leaves_a_written_parameter_untouched() {
+    fn types_a_written_parameter_by_what_the_flow_pass_proves() {
         check(
             r#"<?php
 $callback = function (int $number) {
@@ -3030,7 +3074,7 @@ $callback = function (int $number) {
     return $number;
 };"#,
             r#"<?php
-$callback = function (int $number) {
+$callback = function (int $number): int|string {
     if ($number > 1) {
         $number = 'one';
     }
@@ -3065,14 +3109,14 @@ $callback = function (?int $number): ?int {
     }
 
     #[test]
-    fn leaves_an_implicitly_nullable_parameter_untouched() {
+    fn types_an_implicitly_nullable_parameter() {
         check(
             r#"<?php
 $callback = function (int $number = null) {
     return $number;
 };"#,
             r#"<?php
-$callback = function (int $number = null) {
+$callback = function (int $number = null): ?int {
     return $number;
 };"#,
         );
@@ -3283,10 +3327,9 @@ class Application
         });
     }
 }"#;
-        let expected = source.replacen(
+        let expected = source.replace(
             "function(mixed $values) {",
             "function(mixed $values): \\Illuminate\\Support\\Collection {",
-            1,
         );
         check(source, &expected);
     }
@@ -3372,7 +3415,9 @@ $f = function () {
     assert($this instanceof Field);
     return $this;
 };"#;
-        check(source, source);
+        // the guard throws on the one path that leaves it no Field
+        let expected = source.replace("$d = function ($field) {", "$d = function ($field): \\Field {");
+        check(source, &expected);
     }
 
     #[test]
@@ -3563,6 +3608,7 @@ class UsersController
         let expected = source
             .replace("use ($twice) {", "use ($twice): string {")
             .replace("use ($nested) {", "use ($nested): string {")
+            .replace("($limit) { $limit = null;", "($limit): null { $limit = null;")
             .replace(
                 "$g = function() use ($limit) {",
                 "$g = function() use ($limit): string {",
@@ -3806,7 +3852,9 @@ class ElementQuery
         };
     }
 }"#;
-        let expected = source.replace("function(array $match) {", "function(array $match): string {");
+        let expected = source
+            .replace("function(array $match) {", "function(array $match): string {")
+            .replace("function() {", "function(): ?string {");
         check(source, &expected);
     }
 
