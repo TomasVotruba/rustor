@@ -346,7 +346,7 @@ impl<'a> Flow<'a, '_> {
 
     fn object(&self, env: &Env<'a>, name: &str) -> Option<Type> {
         if name == "$this" {
-            return self.class.has_this.then(|| Atom::Static.into());
+            return self.this();
         }
         env.variable(name)
     }
