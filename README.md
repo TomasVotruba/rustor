@@ -234,7 +234,7 @@ Two phpunit rules differ from Rector on purpose, as in reco:
   ([rector-phpunit#862](https://github.com/rectorphp/rector-phpunit/pull/862)): `at($index)` is a call index, so all
   `at()` expectations of a mock collapse into one `exactly(n)` expectation, or none changes.
 
-Two core rules are smarter than Rector's on purpose, so do not compare their output with Rector or change them to match:
+Three core rules are smarter than Rector's on purpose, so do not compare their output with Rector or change them to match:
 
 - `ReadOnlyPropertyRector` (`add-readonly-private-property`) keeps a property writable when reflection or a bound closure
   anywhere in the project may write it. Rector has no such check and adds `readonly`, so that write then fails with
@@ -244,6 +244,10 @@ Two core rules are smarter than Rector's on purpose, so do not compare their out
 - `ReadOnlyClassRector` (`readonly-class`) also declines a class using a trait and one writing a property it does not
   declare. `scripts/parity.py` counts no class only one of them makes readonly, nor the member `readonly` that class
   modifier drops.
+- `AddVoidReturnTypeWhereNoReturnRector` (`add-public-method-void-return-type`) reads the child classes too. It adds no
+  `void` when an override in a child class returns a value, as PHP then fails with "Declaration of B::run() must be
+  compatible with A::run(): void". Rector reads the parents only and adds it, e.g. to `TagSet::flushTag()` of Laravel.
+  Ignore these differences: `scripts/parity.py` still counts them as a missing return type.
 
 `entity-document-create-mock-to-direct-new` is ported from reco, but its Rector rule is deprecated, so it does not count
 above.

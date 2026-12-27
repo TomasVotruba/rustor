@@ -23,6 +23,8 @@ Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of R
 - Behavior must match Go exactly: same edge cases, same printed output.
   One exception: a changed call in a chain keeps its own line, never joined to the call before - unless Rector's
   fixtures show the join, as for the withConsecutive() rules (`phpunit::join_call_to_chain`).
+- Some rules are smarter than Rector's on purpose, see "Rector parity" in the README. Ignore their parity differences,
+  never change them to match Rector.
 - Port every case of `rule_test.go` verbatim into a `#[cfg(test)] mod tests` using `rustor_base::testing::assert_rule`.
 - Shared Go helpers from `rector/rule/internal/<pkg>/` live in `crates/rustor-base/src/rule/internal/<pkg>.rs`. Port only what is used,
   and reuse existing helpers before adding new ones.
