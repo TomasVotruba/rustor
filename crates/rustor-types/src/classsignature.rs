@@ -145,6 +145,10 @@ pub struct Method {
     /// The position of the parameter typed `class-string<T>` for a `@template T`
     /// the method returns as `@return T`, so a `Foo::class` argument makes it return a Foo.
     pub class_string_param: Option<usize>,
+    /// The positions of the parameters the body reads as an array, as `$callback[0]` or `[$object, $name] = $callback`.
+    pub params_read_as_array: HashSet<usize>,
+    /// The parameters passed as they are to a method of the same class: position, method name, position there.
+    pub params_passed_on: Vec<(usize, String, usize)>,
     /// Set when the docblock says `@return void` or `@phpstan-impure`.
     pub documents_side_effects: bool,
     /// Set when the `@return` type names a `@template` of the method or its class-like.
@@ -1573,6 +1577,9 @@ pub fn method(node: &StmtClassMethod<'_>) -> Option<Method> {
         method.reads_arguments = reads_arguments(body);
     }
     method.params = parameters(node.params.as_deref().unwrap_or_default())?;
+    if let Some(body) = &node.stmt {
+        record_params_read_as_array(&mut method, body);
+    }
     method.default_constants = default_constants(node.params.as_deref().unwrap_or_default());
     method.callable_doc = callable_doc(node);
     method.class_string_param = class_string_param(node);
@@ -2530,6 +2537,75 @@ const ARGUMENT_READERS: [&str; 5] = [
     "get_defined_vars",
     "debug_backtrace",
 ];
+
+/// Records which parameters that take a callable are read as an array, or passed on within the class.
+fn record_params_read_as_array(method: &mut Method, body: &Node<'_>) {
+    let names: HashMap<String, usize> = method
+        .params
+        .iter()
+        .enumerate()
+        .filter(|(_, param)| {
+            let type_text = param.r#type.text.to_lowercase();
+            !param.variadic
+                && (type_text.is_empty()
+                    || ["callable", "mixed", "object"]
+                        .iter()
+                        .any(|name| type_text.contains(name)))
+        })
+        .map(|(position, param)| (param.name.clone(), position))
+        .collect();
+    if names.is_empty() {
+        return;
+    }
+    let position_of = |node: Option<&Node<'_>>| {
+        let Some(Node::ExprVariable(variable)) = node else {
+            return None;
+        };
+        let name = identifier_name(variable.name.as_ref())?;
+        names.get(name.strip_prefix('$').unwrap_or(name)).copied()
+    };
+    inspect(body, &mut |node| {
+        let (name, args) = match node {
+            Node::ExprArrayDimFetch(fetch) => {
+                method.params_read_as_array.extend(position_of(fetch.var.as_ref()));
+                return true;
+            }
+            Node::ExprAssign(assign) => {
+                if matches!(assign.var, Some(Node::ExprArray(_) | Node::ExprList(_))) {
+                    method.params_read_as_array.extend(position_of(assign.expr.as_ref()));
+                }
+                return true;
+            }
+            Node::ExprMethodCall(call) if is_this_variable(call.var.as_ref()) => (call.method.as_ref(), &call.args),
+            Node::ExprStaticCall(call) if is_own_class(call.class.as_ref()) => (call.call.as_ref(), &call.args),
+            _ => return true,
+        };
+        let Some(name) = identifier_name(name) else {
+            return true;
+        };
+        for (passed_position, argument) in args.iter().flatten().enumerate() {
+            if let Node::Argument(argument) = argument
+                && argument.name.is_none()
+                && argument.variadic_tkn.is_none()
+                && let Some(position) = position_of(argument.expr.as_ref())
+            {
+                method
+                    .params_passed_on
+                    .push((position, name.to_string(), passed_position));
+            }
+        }
+        true
+    });
+}
+
+fn is_this_variable(node: Option<&Node<'_>>) -> bool {
+    matches!(node, Some(Node::ExprVariable(variable)) if identifier_name(variable.name.as_ref()) == Some("$this"))
+}
+
+fn is_own_class(node: Option<&Node<'_>>) -> bool {
+    node.and_then(last_name_part)
+        .is_some_and(|name| matches!(name.to_lowercase().as_str(), "self" | "static"))
+}
 
 fn reads_arguments(body: &Node<'_>) -> bool {
     let mut found = false;
