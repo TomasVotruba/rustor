@@ -535,6 +535,12 @@ impl<'a> Flow<'a, '_> {
             {
                 self.children(expr, Atom::String.into())
             }
+            Node::ExprStaticPropertyFetch(fetch) => {
+                self.children(expr, Type::never());
+                let documented = self.static_property(fetch);
+                self.document(expr, documented);
+                None
+            }
             Node::ExprYield(_) | Node::ExprYieldFrom(_) => {
                 self.children(expr, Type::never());
                 None

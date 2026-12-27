@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use php_parser::ast::{ExprFunctionCall, ExprStaticCall, Node};
+use php_parser::ast::{ExprFunctionCall, ExprStaticCall, ExprStaticPropertyFetch, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 
 use super::held::mapped;
@@ -427,6 +427,26 @@ impl<'a> Flow<'a, '_> {
         self.signatures?
             .read_property_var_type(&receiver.class_name, property)
             .and_then(Type::parse)
+    }
+
+    /// The type PHPStan reads a static property of a named class as by its `@var`, where it fits the declared type.
+    pub(super) fn static_property(&self, fetch: &ExprStaticPropertyFetch<'a>) -> Option<Type> {
+        let class = self.class_name(&self.class_atom(fetch.class.as_ref()?)?)?;
+        let Some(Node::ExprVariable(variable)) = &fetch.prop else {
+            return None;
+        };
+        let name = identifier_name(variable.name.as_ref())?.trim_start_matches('$');
+        if self.facts.narrows_static_property(name) {
+            return None;
+        }
+        let property = format!("::{name}");
+        let signatures = self.signatures?;
+        let documented = Type::parse(signatures.read_property_var_type(&class, &property)?)?;
+        let declared = signatures.property_type(&class, name, true);
+        Some(match declared.and_then(|declared| Type::parse(&declared.source)) {
+            Some(declared) => fit_declared(documented, declared),
+            None => documented,
+        })
     }
 
     /// A property read through anything but a variable: its declared type, and the one its `@var` gives.

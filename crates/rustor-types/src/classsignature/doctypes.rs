@@ -281,17 +281,22 @@ fn constant_wildcard(type_text: &str, constants: &[(String, Option<String>)]) ->
     (!values.is_empty()).then(|| values.join("|"))
 }
 
-/// Records the `@var` type of each non-static property of the list without hooks as the flow pass reads it, generics
-/// kept, class names fully qualified.
+/// Records the `@var` type of each property of the list without hooks as the flow pass reads it, generics kept, class
+/// names fully qualified; a static one under `::name`.
 pub(super) fn record_property_var_types(
     var_types: &mut HashMap<String, String>,
     list: &StmtPropertyList<'_>,
     imports: &Imports,
 ) {
-    let is_static = has_modifier_in(list.modifiers.as_deref(), "static");
-    if list.hooks.is_some() || is_static {
+    if list.hooks.is_some() {
         return;
     }
+    // a static property goes by `::name`, as its declared type does
+    let prefix = if has_modifier_in(list.modifiers.as_deref(), "static") {
+        "::"
+    } else {
+        ""
+    };
     let doc = last_doc_comment(first_carrier(list.attr_groups.as_deref(), list.modifiers.as_deref()));
     let Some(type_text) = ["@phpstan-var", "@psalm-var", "@var"]
         .iter()
@@ -312,7 +317,8 @@ pub(super) fn record_property_var_types(
             && let Some(Node::ExprVariable(variable)) = property.var.as_ref()
             && let Some(name) = identifier_name(variable.name.as_ref())
         {
-            var_types.insert(name.strip_prefix('$').unwrap_or(name).to_string(), documented.clone());
+            let name = name.strip_prefix('$').unwrap_or(name);
+            var_types.insert(format!("{prefix}{name}"), documented.clone());
         }
     }
 }
@@ -546,7 +552,7 @@ impl Collector {
         None
     }
 
-    /// The `@var` type of a non-static property of a class or its parents, generics kept, found as
+    /// The `@var` type of a property of a class or its parents, a static one named `::name`, generics kept, found as
     /// [`Collector::read_property_type`] finds the declared one; none for a trait property.
     pub fn read_property_var_type(&self, class_fqn: &str, property_name: &str) -> Option<&str> {
         let mut seen = std::collections::HashSet::new();
