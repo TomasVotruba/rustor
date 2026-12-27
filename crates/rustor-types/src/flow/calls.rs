@@ -227,6 +227,7 @@ impl<'a> Flow<'a, '_> {
             return Some(Atom::class("Closure").into());
         }
         self.apply_side_effects(receiver.as_ref(), declared, variable, name, arguments);
+        self.declared_call = None;
         let receiver = receiver?;
         let declared_type = declared.map(|declared| &declared.return_type);
         if declared_type.is_some_and(|declared| declared.source.eq_ignore_ascii_case("never")) {
@@ -256,7 +257,8 @@ impl<'a> Flow<'a, '_> {
                 Atom::Static if !receiver.is_static => own.clone(),
                 _ => atom.clone(),
             })
-            .collect();
+            .collect::<Type>();
+        self.declared_call = Some(returned.clone());
         self.called(name, returned)
     }
 

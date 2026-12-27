@@ -337,7 +337,11 @@ impl<'a> Flow<'a, '_> {
                 self.env = holds;
                 let chosen = match &ternary.if_true {
                     Some(if_true) => self.value(Some(if_true)),
-                    None => self.types.get(&node_id(condition)).map(Type::truthy),
+                    None => {
+                        let declared = self.declared_calls.get(&node_id(condition)).map(Type::truthy);
+                        let known = self.types.get(&node_id(condition)).map(Type::truthy);
+                        known.or_else(|| declared.filter(|declared| declared.atoms().len() == 1))
+                    }
                 };
                 let after = self.env.take();
                 self.env = fails;
@@ -497,10 +501,22 @@ impl<'a> Flow<'a, '_> {
                         call.args.as_deref().and_then(|arguments| arguments.first()),
                     );
                 }
-                // PHPStan reads a call on a nullable object by the object's class
-                let object = self.optional(call.var.as_ref()).map(|object| object.without_null());
+                // PHPStan reads a call on `Foo|false|null` by the class, the only member with the method
+                let object = self.optional(call.var.as_ref()).map(|object| {
+                    let objects = object.keep(Atom::is_object);
+                    if objects.is_never() {
+                        object.without_null()
+                    } else {
+                        objects
+                    }
+                });
+                let object = object.or_else(|| self.declared_object(call.var.as_ref()?));
                 let variable = variable_name(call.var.as_ref());
                 let returned = self.method_call(object.as_ref(), variable, call.method.as_ref(), call.args.as_deref());
+                self.declare_call(expr);
+                let checked = self.checked_call(expr);
+                self.forget_changed_calls(expr);
+                let returned = checked.or(returned);
                 let documented = self.documented_return(object.as_ref(), call.method.as_ref());
                 self.document(expr, documented);
                 returned
@@ -529,7 +545,9 @@ impl<'a> Flow<'a, '_> {
                 if is_bind && let Some([Node::Argument(callable), new_this, ..]) = call.args.as_deref() {
                     self.bind(callable.expr.as_ref(), Some(new_this));
                 }
+                self.declared_call = None;
                 let returned = self.static_call(call);
+                self.declare_call(expr);
                 let class = call
                     .class
                     .as_ref()
@@ -743,6 +761,14 @@ impl<'a> Flow<'a, '_> {
             .zip(other)
             .map(|(known, other)| known.without_null().union(&other));
         (value, throws)
+    }
+
+    /// Keeps the type the call just walked declares.
+    fn declare_call(&mut self, call: &Node<'a>) {
+        match self.declared_call.take() {
+            Some(declared) => self.declared_calls.insert(node_id(call), declared),
+            None => self.declared_calls.remove(&node_id(call)),
+        };
     }
 
     /// The type before and after `++` or `--`.

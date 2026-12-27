@@ -130,6 +130,7 @@ impl RemoveRecasting {
                 && ((before_php80 && nativefunction::call_return_changed_in_php80(operand))
                     || native_kind(operand) != kind)
                 && member_kind != kind
+                && (kind != Kind::String || !is_loose_base64_decode(operand))
                 && (kind != Kind::String || !is_throwing_json_encode(operand))
                 && (kind != Kind::String || !is_string_replace(operand, &exact))
             {
@@ -140,7 +141,7 @@ impl RemoveRecasting {
                 return true;
             }
             match operand {
-                Node::ExprPropertyFetch(_) if member_kind != kind => return true,
+                Node::ExprPropertyFetch(_) if member_kind != kind && exact(operand) != kind => return true,
                 Node::ExprUnaryMinus(_)
                 | Node::ExprUnaryPlus(_)
                 | Node::ExprArrayDimFetch(_)
@@ -365,6 +366,15 @@ fn remove_cast<'a>(arena: &'a Arena, node: &mut Node<'a>, unbracket: bool) -> Op
     Some(operand)
 }
 
+/// Whether the operand is `base64_decode()` without its strict flag, which returns no false.
+fn is_loose_base64_decode(operand: &Node<'_>) -> bool {
+    let Node::ExprFunctionCall(call) = operand else {
+        return false;
+    };
+    single_name_part(call.function.as_ref()).is_some_and(|part| text(part.value).eq_ignore_ascii_case("base64_decode"))
+        && positional_arguments(call.args.as_deref().unwrap_or_default()).is_some_and(|arguments| arguments.len() == 1)
+}
+
 /// The kind of a property fetch whose object is proven to be of classes that all declare the property with the
 /// same scalar or array type. Property types are invariant, so it holds for any subclass.
 fn property_kind<'t, 'a>(
@@ -406,6 +416,7 @@ fn cast<'t, 'a>(node: &'t Node<'a>) -> Option<(Option<&'a Token<'a>>, Option<&'t
 /// The kind of a declared scalar or array type.
 fn native_type_kind(type_name: &str) -> Option<Kind> {
     match type_name {
+        "bool" => Some(Kind::Bool),
         "int" => Some(Kind::Int),
         "float" => Some(Kind::Float),
         "string" => Some(Kind::String),
@@ -1121,5 +1132,43 @@ mod tests {
             "Assert::isInstanceOf(CustomUrl::class, $customUrl)",
         );
         check_own_signatures(&reversed, &reversed);
+    }
+
+    #[test]
+    fn signatures_drops_a_cast_of_a_call_a_ternary_checks_for_null() {
+        let source = |cast: &str| {
+            format!(
+                "<?php\nclass Order\n{{\n    public function getWeight(): ?float\n    {{\n        return null;\n    }}\n}}\n\nfunction map(Order $order, $dto)\n{{\n    $dto->weight = $order->getWeight() !== null ? {cast}$order->getWeight() : null;\n}}"
+            )
+        };
+        check_own_signatures(&source("(float) "), &source(""));
+    }
+
+    #[test]
+    fn signatures_drops_a_bool_cast_of_a_method_declaring_bool() {
+        let source = |cast: &str| {
+            format!(
+                "<?php\nclass Module\n{{\n    public function isEnabled(): bool\n    {{\n        return true;\n    }}\n}}\n\nfunction run(Module $module)\n{{\n    return {cast}$module->isEnabled();\n}}"
+            )
+        };
+        check_own_signatures(&source("(bool) "), &source(""));
+    }
+
+    #[test]
+    fn drops_a_cast_of_base64_decode_without_the_strict_flag() {
+        check(
+            "<?php\nfunction run(string $key)\n{\n    return [(string) base64_decode($key), (string) base64_decode($key, true)];\n}",
+            "<?php\nfunction run(string $key)\n{\n    return [base64_decode($key), (string) base64_decode($key, true)];\n}",
+        );
+    }
+
+    #[test]
+    fn signatures_drops_a_cast_of_a_property_narrowed_by_a_null_coalescing_assignment() {
+        let source = |cast: &str| {
+            format!(
+                "<?php\nclass Collection\n{{\n    protected ?int $total = null;\n\n    public function getSize(): int\n    {{\n        $this->total ??= count([]);\n        return {cast}$this->total;\n    }}\n}}"
+            )
+        };
+        check_own_signatures(&source("(int) "), &source(""));
     }
 }

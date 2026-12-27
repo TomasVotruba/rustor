@@ -246,16 +246,18 @@ impl<'a> Flow<'a, '_> {
     }
 
     fn foreach(&mut self, foreach: &StmtForeach<'a>) {
-        let item = self
-            .optional(foreach.expr.as_ref())
-            .filter(|known| known.is(&Atom::class("DirectoryIterator")));
+        let iterated = self.optional(foreach.expr.as_ref());
+        // the keys of an XML element are the names of its children
+        let is_element = foreach.expr.as_ref().is_some_and(|expr| self.is_xml_element(expr));
+        let key_type = is_element.then(|| Type::from(Atom::String));
+        let item = iterated.filter(|known| known.is(&Atom::class("DirectoryIterator")));
         let is_split = foreach.expr.as_ref().is_some_and(nativefunction::returns_split_list);
         let item = item.or_else(|| is_split.then(|| [Atom::String, Atom::ARRAY].into_iter().collect()));
         self.repeat(
             |flow| {
                 let leave = flow.env.clone();
                 if let Some(key) = &foreach.key {
-                    flow.assign(key, None, None);
+                    flow.assign(key, key_type.clone(), None);
                 }
                 if let Some(target) = &foreach.var {
                     // a directory iterator hands out itself
@@ -267,6 +269,37 @@ impl<'a> Flow<'a, '_> {
             |_| {},
             BreakOrder::First,
         );
+    }
+
+    /// Whether a walked expression is an XML element, or an empty array where there is none.
+    fn is_xml_element(&self, expr: &Node<'a>) -> bool {
+        let is_empty_array =
+            |expr: &Node<'a>| matches!(expr, Node::ExprArray(array) if array.items.iter().flatten().next().is_none());
+        let either = |left: &Node<'a>, right: &Node<'a>| {
+            (self.is_xml_element(left) && (is_empty_array(right) || self.is_xml_element(right)))
+                || (is_empty_array(left) && self.is_xml_element(right))
+        };
+        match expr {
+            Node::ExprBrackets(brackets) => brackets.expr.as_ref().is_some_and(|expr| self.is_xml_element(expr)),
+            Node::ExprTernary(ternary) => {
+                let branches = ternary.if_true.as_ref().zip(ternary.if_false.as_ref());
+                branches.is_some_and(|(left, right)| either(left, right))
+            }
+            Node::ExprBinaryCoalesce(coalesce) => {
+                let operands = coalesce.left.as_ref().zip(coalesce.right.as_ref());
+                operands.is_some_and(|(left, right)| either(left, right))
+            }
+            _ => {
+                let known = self
+                    .types
+                    .get(&node_id(expr))
+                    .or_else(|| self.declared_calls.get(&node_id(expr)));
+                let element = Atom::class("SimpleXMLElement");
+                known.map(Type::without_null).is_some_and(|known| {
+                    known.is_object() && known.atoms().iter().all(|atom| self.is_instance(atom, &element))
+                })
+            }
+        }
     }
 
     fn switch(&mut self, switch: &StmtSwitch<'a>) {

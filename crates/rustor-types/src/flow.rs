@@ -19,6 +19,7 @@ pub use types::{Atom, Items, Kind, Type};
 mod asserts;
 mod bounds;
 mod calls;
+mod checkedcalls;
 mod conditions;
 mod expressions;
 mod facts;
@@ -67,6 +68,8 @@ impl TypeMap {
             matches_parameter: None,
             this: None,
             binding: None,
+            declared_call: None,
+            declared_calls: HashMap::new(),
         };
         flow.statement(root);
         flow.attributes(root);
@@ -142,6 +145,16 @@ struct Env<'a> {
     /// The properties written or checked, by variable and name: `$this->name`. One that is missing is as declared,
     /// one without a type may hold anything.
     properties: HashMap<(&'a str, &'a str), Option<Type>>,
+    /// The method calls a check narrowed, by their code.
+    calls: HashMap<String, CheckedCall<'a>>,
+}
+
+/// What a check left of the type of a method call, until something may change what it returns.
+#[derive(Clone, PartialEq)]
+struct CheckedCall<'a> {
+    /// The variables the call reads, `$` included.
+    variables: Vec<&'a str>,
+    known: Type,
 }
 
 /// The names, the documented types, the excluded types and the values of the variables of an [`Env`].
@@ -229,6 +242,10 @@ struct Flow<'a, 's> {
     this: Option<Type>,
     /// The closure, by address, a call binds next, with the object.
     binding: Option<(usize, Type)>,
+    /// The type the method last called declares.
+    declared_call: Option<Type>,
+    /// The declared type of each method call, by id, whatever a check of the same call leaves of it.
+    declared_calls: HashMap<usize, Type>,
 }
 
 impl<'a> Flow<'a, '_> {
@@ -267,6 +284,7 @@ impl<'a> Flow<'a, '_> {
                 .zip(value.as_ref().or(bound.as_ref()))
                 .map(|(known, value)| known.union(value));
             thrown.forget_held(name);
+            thrown.forget_calls(name, None);
             thrown.properties.retain(|(object, _), _| *object != name);
             match (&value, thrown.variables.get_mut(name)) {
                 (Some(value), Some(known)) => {
@@ -285,6 +303,7 @@ impl<'a> Flow<'a, '_> {
         if let Some(env) = &mut self.env {
             env.properties.retain(|(object, _), _| *object != name);
             env.forget_held(name);
+            env.forget_calls(name, None);
             env.maybe_undefined.remove(name);
             env.set(name, value);
             env.set_bound(name, bound);
@@ -294,6 +313,7 @@ impl<'a> Flow<'a, '_> {
     /// Writes a property; None leaves it as declared.
     fn write_property(&mut self, object: &'a str, property: &'a str, value: Option<Type>) {
         let place = (object, property);
+        self.forget_calls(object, None);
         for thrown in &mut self.tries {
             match (&value, thrown.properties.get_mut(&place)) {
                 (Some(value), Some(Some(known))) => *known = known.union(value),
@@ -313,6 +333,7 @@ impl<'a> Flow<'a, '_> {
 
     /// Stops knowing a property.
     fn forget_property(&mut self, object: &'a str, property: &'a str) {
+        self.forget_calls(object, None);
         for env in self.tries.iter_mut().chain(&mut self.env) {
             env.properties.insert((object, property), None);
         }
@@ -331,6 +352,13 @@ impl<'a> Flow<'a, '_> {
     fn forget_properties(&mut self, object: &str) {
         for env in self.tries.iter_mut().chain(&mut self.env) {
             env.forget_properties(object);
+        }
+    }
+
+    /// Stops knowing the checked calls that read a variable, other than those made on the result of the given one.
+    fn forget_calls(&mut self, variable: &str, made_on: Option<&str>) {
+        for env in self.tries.iter_mut().chain(&mut self.env) {
+            env.forget_calls(variable, made_on);
         }
     }
 
@@ -395,6 +423,8 @@ impl<'a> Env<'a> {
         self.documented.retain(|name, _| facts.tracks(name));
         self.excluded.retain(|name, _| facts.tracks(name));
         self.values.retain(|name, _| facts.tracks(name));
+        self.calls
+            .retain(|_, checked| checked.variables.iter().all(|name| facts.tracks(name)));
     }
 
     /// The type of a variable, the never type included, or its bound.
@@ -455,6 +485,12 @@ impl<'a> Env<'a> {
         self.documented.remove(name);
         self.excluded.remove(name);
         self.values.remove(name);
+    }
+
+    fn forget_calls(&mut self, variable: &str, made_on: Option<&str>) {
+        self.calls.retain(|call, checked| {
+            !checked.variables.contains(&variable) || made_on.is_some_and(|made_on| call.starts_with(made_on))
+        });
     }
 
     fn forget_properties(&mut self, object: &str) {
@@ -535,6 +571,15 @@ fn join<'a>(left: Option<Env<'a>>, right: Option<Env<'a>>) -> Option<Env<'a>> {
             })
             .collect(),
         properties,
+        calls: left
+            .calls
+            .iter()
+            .filter_map(|(call, checked)| {
+                let known = checked.known.union(&right.calls.get(call)?.known);
+                let variables = checked.variables.clone();
+                Some((call.clone(), CheckedCall { variables, known }))
+            })
+            .collect(),
     };
     for name in left.bounds.keys().chain(right.bounds.keys()) {
         let bound = left.bound(name).zip(right.bound(name));
