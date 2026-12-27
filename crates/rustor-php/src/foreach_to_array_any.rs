@@ -713,8 +713,9 @@ function run(array $animals)
     }
 
     #[test]
-    fn leaves_a_by_reference_loop_untouched() {
-        let source = r"<?php
+    fn folds_a_by_reference_loop_returning_early() {
+        check(
+            r"<?php
 function run(array $animals)
 {
     foreach ($animals as &$animal) {
@@ -723,8 +724,64 @@ function run(array $animals)
         }
     }
     return false;
-}";
-        check(source, source);
+}",
+            r"<?php
+function run(array $animals)
+{
+    return array_any($animals, fn($animal) => $animal === 'cat');
+}",
+        );
+    }
+
+    #[test]
+    fn folds_a_by_reference_loop_setting_a_flag() {
+        check(
+            r"<?php
+function run(array $animals)
+{
+    $found = false;
+    foreach ($animals as &$animal) {
+        if ($animal === 'cat') {
+            $found = true;
+            break;
+        }
+    }
+    return $found;
+}",
+            r"<?php
+function run(array $animals)
+{
+    $found = array_any($animals, fn($animal) => $animal === 'cat');
+    return $found;
+}",
+        );
+    }
+
+    #[test]
+    fn folds_an_early_return_whose_variables_are_read_elsewhere() {
+        check(
+            r"<?php
+function run(array $animals, int $times)
+{
+    for ($i = 0; $i < $times; $i++) {
+        echo $animal, $key;
+        foreach ($animals as $key => $animal) {
+            if ($animal === $key) {
+                return true;
+            }
+        }
+        return false;
+    }
+}",
+            r"<?php
+function run(array $animals, int $times)
+{
+    for ($i = 0; $i < $times; $i++) {
+        echo $animal, $key;
+        return array_any($animals, fn($animal, $key) => $animal === $key);
+    }
+}",
+        );
     }
 
     #[test]
