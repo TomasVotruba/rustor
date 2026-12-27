@@ -623,11 +623,12 @@ impl<'a> Flow<'a, '_> {
     }
 }
 
-/// The variable or property a check is about, `$value` in `($value = find()) !== null`.
+/// The variable, property or item a check is about, `$value` in `($value = find()) !== null`.
 fn subject<'a>(expr: &Node<'a>) -> Option<Place<'a>> {
     match expr {
         Node::ExprBrackets(brackets) => subject(brackets.expr.as_ref()?),
         Node::ExprAssign(assign) => subject(assign.var.as_ref()?),
+        Node::ExprArrayDimFetch(_) => Place::item(expr),
         _ => Place::of(expr),
     }
 }

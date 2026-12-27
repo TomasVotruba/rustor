@@ -165,6 +165,9 @@ struct Env<'a> {
     /// The properties written or checked, by variable and name: `$this->name`. One that is missing is as declared,
     /// one without a type may hold anything.
     properties: HashMap<(&'a str, &'a str), Option<Type>>,
+    /// The items a check narrowed, by variable and literal key as written: `$options['data']`. Any write or call
+    /// stops knowing them.
+    items: HashMap<(&'a str, &'a str), Type>,
     /// The method calls a check narrowed, by their code.
     calls: HashMap<String, CheckedCall<'a>>,
 }
@@ -194,9 +197,28 @@ enum Place<'a> {
     Variable(&'a str),
     /// The variable holding the object, `$` included, and the property name.
     Property(&'a str, &'a str),
+    /// The variable holding the array or `ArrayAccess` object, `$` included, and the literal key as written.
+    Item(&'a str, &'a str),
 }
 
 impl<'a> Place<'a> {
+    /// An item of a variable by a literal string or int key, as `$options['data']`.
+    fn item(expr: &Node<'a>) -> Option<Place<'a>> {
+        let Node::ExprArrayDimFetch(fetch) = expr else {
+            return None;
+        };
+        let Some(Node::ExprVariable(variable)) = &fetch.var else {
+            return None;
+        };
+        let variable = identifier_name(variable.name.as_ref()).filter(|name| *name != "$this")?;
+        let key = match fetch.dim.as_ref()? {
+            Node::ScalarString(literal) => literal.value?,
+            Node::ScalarLnumber(literal) => literal.value?,
+            _ => return None,
+        };
+        Some(Place::Item(variable, std::str::from_utf8(key).ok()?))
+    }
+
     fn of(expr: &Node<'a>) -> Option<Place<'a>> {
         match expr {
             Node::ExprVariable(variable) => Some(Place::Variable(identifier_name(variable.name.as_ref())?)),
@@ -459,6 +481,7 @@ impl<'a> Env<'a> {
             None => self.variables.remove(name),
         };
         self.bounds.remove(name);
+        self.items.retain(|(variable, _), _| *variable != name);
     }
 
     /// Stops knowing the variables something may write behind the statements' back.
@@ -474,6 +497,7 @@ impl<'a> Env<'a> {
         self.calls
             .retain(|_, checked| checked.variables.iter().all(|name| facts.tracks(name)));
         self.built.retain(|name, _| facts.tracks(name));
+        self.items.retain(|(name, _), _| facts.tracks(name));
     }
 
     /// The type of a variable, the never type included, or its bound.
@@ -509,6 +533,12 @@ impl<'a> Env<'a> {
             }
             Place::Property(object, property) => {
                 self.properties.insert((object, property), value);
+            }
+            Place::Item(variable, key) => {
+                match value {
+                    Some(value) => self.items.insert((variable, key), value),
+                    None => self.items.remove(&(variable, key)),
+                };
             }
         }
     }
@@ -664,6 +694,11 @@ fn join<'a>(left: Option<Env<'a>>, right: Option<Env<'a>>) -> Option<Env<'a>> {
             .built
             .iter()
             .filter_map(|(name, known)| Some((*name, known.union(right.built.get(name)?))))
+            .collect(),
+        items: left
+            .items
+            .iter()
+            .filter_map(|(item, known)| Some((*item, known.union(right.items.get(item)?))))
             .collect(),
     };
     for name in left.bounds.keys().chain(right.bounds.keys()) {

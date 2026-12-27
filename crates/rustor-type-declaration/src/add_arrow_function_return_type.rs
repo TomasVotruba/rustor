@@ -2070,6 +2070,11 @@ class NodeBuilder implements NodeParentInterface
                 "fn () => new (Item::class)()",
                 "fn (): \\App\\Item => new (Item::class)()",
             ),
+            // an item a check narrows
+            (
+                "fn (\\ArrayAccess $options) => isset($options['data']) && \\is_object($options['data']) ? $options['data']::class : null",
+                "fn (\\ArrayAccess $options): ?string => isset($options['data']) && \\is_object($options['data']) ? $options['data']::class : null",
+            ),
             // throw
             (
                 "fn () => throw new \\Exception()",
