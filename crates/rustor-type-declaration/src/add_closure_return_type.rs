@@ -1698,19 +1698,6 @@ fn joined_type(
     for return_node in returns {
         members.extend(members_of(return_node.expr.as_ref()?)?);
     }
-    // `true` beside other types and `false` beside `bool` fold into `bool`, as
-    // does a `false` only null joins before PHP 8.2
-    let false_alone = members.iter().all(|member| member == "false" || member == "null");
-    let has_bool = members.iter().any(|member| member == "bool" || member == "true") || (false_alone && !php.php82);
-    let mut folded = Members::default();
-    for member in members.iter() {
-        folded.insert(match member.as_str() {
-            "true" => "bool".to_string(),
-            "false" if has_bool => "bool".to_string(),
-            _ => member.clone(),
-        });
-    }
-    let members = folded;
     // an inferred mixed is never declared, and Rector names the interface of an anonymous class
     if members.contains("mixed") || members.contains("object") {
         return None;
@@ -2669,7 +2656,7 @@ class Tree
     fn joins_returned_types_in_the_order_they_appear() {
         check(
             "<?php\n$callback = function () {\n    if (rand(0, 1)) {\n        return true;\n    }\n    return rand(0, 1) ? [] : 0;\n};\n$reversed = function ($item) {\n    if ($item) {\n        return 'one';\n    }\n    return 1;\n};",
-            "<?php\n$callback = function (): bool|array|int {\n    if (rand(0, 1)) {\n        return true;\n    }\n    return rand(0, 1) ? [] : 0;\n};\n$reversed = function ($item): string|int {\n    if ($item) {\n        return 'one';\n    }\n    return 1;\n};",
+            "<?php\n$callback = function (): true|array|int {\n    if (rand(0, 1)) {\n        return true;\n    }\n    return rand(0, 1) ? [] : 0;\n};\n$reversed = function ($item): string|int {\n    if ($item) {\n        return 'one';\n    }\n    return 1;\n};",
         );
     }
 
@@ -2773,17 +2760,18 @@ class Tree
     fn folds_false_beside_null_into_bool_before_php_82() {
         let body = "return $item ? false : null;";
         check_on(Some(Version::new(8, 1)), &closure("", body), &closure(": ?bool", body));
-        check_on(
-            Some(Version::new(8, 2)),
-            &closure("", body),
-            &closure(": false|null", body),
-        );
+        check_on(Some(Version::new(8, 2)), &closure("", body), &closure(": ?false", body));
     }
 
     #[test]
     fn folds_true_and_false_beside_bool_into_bool() {
         let body = "if ($item) {\n        return true;\n    }\n    return 'one';";
-        check(&closure("", body), &closure(": bool|string", body));
+        check(&closure("", body), &closure(": true|string", body));
+        check_on(
+            Some(Version::new(8, 1)),
+            &closure("", body),
+            &closure(": bool|string", body),
+        );
         let body = "if ($item) {\n        return is_string($item);\n    }\n    return $item ? false : 'one';";
         check(&closure("", body), &closure(": bool|string", body));
     }
