@@ -7,7 +7,7 @@ use php_parser::ast::{Node, StmtClassConstList, StmtForeach, StmtSwitch, StmtTry
 use php_parser::visitor::nsresolver::resolved_name;
 
 use super::facts::Facts;
-use super::{Atom, ClassScope, Env, Flow, Jump, Place, Type, join};
+use super::{Atom, ClassScope, Env, Flow, Items, Jump, Place, Type, join};
 use crate::boolexpr;
 use crate::classsignature::type_of;
 use crate::nativefunction;
@@ -602,6 +602,14 @@ impl<'a> Flow<'a, '_> {
                 declared = declared.map(|declared| declared.union(&Atom::Null.into()));
             }
             if parameter.variadic_tkn.is_some() {
+                // PHPStan reads the items as declared, keyed by the names of named arguments too
+                if let Some(item) = declared.take() {
+                    let items = Items {
+                        key: Type::parse("int|string"),
+                        value: Some(item),
+                    };
+                    env.documented.insert(name, Atom::Array(Some(Rc::new(items))).into());
+                }
                 declared = Some(Atom::ARRAY.into());
             }
             env.maybe_undefined.remove(name);

@@ -3014,4 +3014,53 @@ class Pass
             source.replace("function ($result)", "function (array $result)")
         );
     }
+
+    /// symfony/symfony: ImportMapRenderer::createLoaderUrl() and BuiltinType::isIdentifiedBy() map the items of a typed
+    /// variadic parameter, which PHPStan reads as declared, also by reference; an untyped one tells nothing.
+    #[test]
+    fn types_the_items_of_a_variadic_parameter() {
+        let source = r#"<?php
+namespace App;
+
+final class Loader
+{
+    public function url(string $loader, string ...$values)
+    {
+        return array_map(static fn ($value) => addcslashes($value, 'a'), $values);
+    }
+
+    public function identified(Identifier|string ...$identifiers): bool
+    {
+        return array_any($identifiers, fn ($identifier): bool => $identifier === 'a');
+    }
+
+    public function untyped(...$values)
+    {
+        return array_map(static fn ($value) => $value, $values);
+    }
+
+    public function referenced(string &...$values)
+    {
+        return array_map(static fn ($value) => $value, $values);
+    }
+}"#;
+        let expected = source
+            .replacen(
+                "static fn ($value) => addcslashes",
+                "static fn (string $value) => addcslashes",
+                1,
+            )
+            .replace(
+                "fn ($value) => $value, $values);\n    }\n}",
+                "fn (string $value) => $value, $values);\n    }\n}",
+            )
+            .replace("fn ($identifier)", "fn (\\App\\Identifier|string $identifier)");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
 }
