@@ -1503,9 +1503,8 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             array_to_first_class_callable::ArrayToFirstClassCallable::with_collector(data.php_version, signatures()),
         ),
         Box::new(
-            arrow_function_to_first_class_callable::ArrowFunctionToFirstClassCallable::with_registry(
+            arrow_function_to_first_class_callable::ArrowFunctionToFirstClassCallable::with_collector(
                 data.php_version,
-                Some(registry()),
                 Some(signatures()),
             ),
         ),
@@ -1541,9 +1540,8 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         ),
         Box::new(closure_to_arrow_function::ClosureToArrowFunction::new(data.php_version)),
         Box::new(
-            closure_to_first_class_callable::ClosureToFirstClassCallable::with_registry(
+            closure_to_first_class_callable::ClosureToFirstClassCallable::with_collector(
                 data.php_version,
-                Some(registry()),
                 Some(signatures()),
             ),
         ),
