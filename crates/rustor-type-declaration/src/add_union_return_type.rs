@@ -840,6 +840,12 @@ mod tests {
             // an array operand adds an array or fails
             ("return [] + $a;", ""),
             ("return ($a ?? []) + $b;", ": float|int|array"),
+            // max() and min() join the numbers of their arguments, the int first
+            ("return max(0, $a - $b);", ": int|float"),
+            ("return min($a * 2, 10);", ": int|float"),
+            ("return max($f, $i);", ": int|float"),
+            ("return max(0, $a);", ""),
+            ("return max([$a, $b]);", ""),
         ];
         for (body, return_type) in cases {
             check(
@@ -850,6 +856,17 @@ mod tests {
                 ),
             );
         }
+    }
+
+    #[test]
+    fn leaves_max_of_a_method_documented_as_a_number_untouched() {
+        let source = |run: &str, ticks: &str| {
+            format!(
+                "<?php\nfinal class SomeClass\n{{\n    public function run(int $i){run}\n    {{\n        return max(0, $i - $this->now());\n    }}\n\n    public function ticks(int $i){ticks}\n    {{\n        return max(0, $i - $this->free());\n    }}\n\n    /** @return int */\n    private function now()\n    {{\n        return $GLOBALS['now'];\n    }}\n\n    private function free()\n    {{\n        return $GLOBALS['free'];\n    }}\n}}"
+            )
+        };
+        // PHPStan reads `max(0, int - int)` with the docblock, `int|float` only without it
+        check(&source("", ""), &source("", ": int|float"));
     }
 
     fn check_php82(source: &str, expected: &str) {
