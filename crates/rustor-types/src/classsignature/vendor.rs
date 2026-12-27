@@ -62,14 +62,17 @@ impl Autoload {
     }
 }
 
+/// The methods of a trait by lowercased name, and the traits it uses.
+pub(super) type VendorTrait = (HashMap<String, Method>, Vec<String>);
+
 /// The autoload maps, with the classes read so far.
 #[derive(Debug)]
 pub(super) struct Vendor {
     autoload: Autoload,
     /// Lowercased class name -> its declaration, none when no autoloaded file declares it
     classes: FrozenMap<String, Box<Option<Class>>>,
-    /// Lowercased trait name -> its methods, none when no autoloaded file declares it
-    trait_methods: FrozenMap<String, Box<Option<HashMap<String, Method>>>>,
+    /// Lowercased trait name -> its methods and the traits it uses, none when no autoloaded file declares it
+    trait_methods: FrozenMap<String, Box<Option<VendorTrait>>>,
 }
 
 impl Vendor {
@@ -99,15 +102,26 @@ impl Vendor {
 
     /// The methods of the trait by lowercased name, reading the file that autoloads it on the first lookup.
     pub(super) fn trait_methods(&self, key: &str) -> Option<&HashMap<String, Method>> {
+        self.trait_declaration(key).map(|(methods, _)| methods)
+    }
+
+    /// The methods of the trait by lowercased name, with the traits it uses, lowercased.
+    pub(super) fn trait_declaration(&self, key: &str) -> Option<&VendorTrait> {
         if let Some(known) = self.trait_methods.get(key) {
             return known.as_ref();
         }
-        let methods = self
+        let declaration = self
             .autoload
             .file(key)
             .and_then(|file| collect(&file))
-            .and_then(|mut collector| collector.trait_methods.remove(key)?);
-        self.trait_methods.insert(key.to_string(), Box::new(methods)).as_ref()
+            .and_then(|mut collector| {
+                let methods = collector.trait_methods.remove(key)??;
+                let (_, used) = collector.trait_constants.remove(key)??;
+                Some((methods, used))
+            });
+        self.trait_methods
+            .insert(key.to_string(), Box::new(declaration))
+            .as_ref()
     }
 }
 
@@ -404,6 +418,48 @@ mod tests {
         assert!(!collector.has_parent_method("ChildBag", "__get"));
         // a concrete method of its own trait is overridden freely
         assert!(!collector.has_parent_method("UsesTrait", "__call"));
+    }
+
+    #[test]
+    fn finds_a_parent_method_past_traits_that_do_not_declare_it() {
+        let project = Project::new(
+            "past-trait",
+            &[
+                ("vendor/composer/autoload_classmap.php", CLASSMAP),
+                ("vendor/composer/autoload_psr4.php", PSR4),
+                (
+                    "vendor/yiisoft/yii2/File.php",
+                    "<?php namespace yii; class File { public function content(): string { return ''; } }",
+                ),
+                (
+                    "vendor/yiisoft/yii2/Macroable.php",
+                    "<?php namespace yii; trait Macroable { use Nested; public function __call($method, $parameters) {} }",
+                ),
+                (
+                    "vendor/yiisoft/yii2/Nested.php",
+                    "<?php namespace yii; trait Nested { public function name(): int { return 1; } }",
+                ),
+            ],
+        );
+        let mut collector = Collector::new();
+        with_root(
+            "<?php trait Own {}
+            class Upload extends \\yii\\File { use \\yii\\Macroable; }
+            class Child extends Upload { use Own; }
+            class Renamed extends \\yii\\File { use \\yii\\Macroable { __call as content; } }",
+            |_, root| collector.collect(root),
+        );
+        collector.autoload_vendor(&project.0);
+        let returned = |class: &str, method: &str| {
+            collector
+                .declared_method(class, method)
+                .map(|method| method.return_type.source.clone())
+        };
+        assert_eq!(returned("Upload", "content").as_deref(), Some("string"));
+        assert_eq!(returned("Child", "content").as_deref(), Some("string"));
+        // a nested trait may declare it, and an alias renames a trait method
+        assert_eq!(returned("Upload", "name"), None);
+        assert_eq!(returned("Renamed", "content"), None);
     }
 
     #[test]
