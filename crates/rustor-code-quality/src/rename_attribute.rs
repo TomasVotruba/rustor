@@ -9,6 +9,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use serde_json::Value;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::doctrineannotation;
 use rustor_base::rule::internal::nodeutil::fully_qualified_name;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token};
 
@@ -63,6 +64,10 @@ impl RenameAttribute {
                 let Some(name) = attribute.name.as_ref() else {
                     continue;
                 };
+                // a short name another rule added, e.g. AnnotationToAttributeRector, has no namespaced name in Rector
+                if name.attributes().get(doctrineannotation::ADDED_SHORT_NAME).is_some() {
+                    continue;
+                }
                 let Some(resolved) = resolved_name(name) else {
                     continue;
                 };
