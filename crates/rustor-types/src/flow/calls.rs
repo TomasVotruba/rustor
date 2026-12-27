@@ -228,7 +228,15 @@ impl<'a> Flow<'a, '_> {
             self.die();
             return Some(Type::never());
         }
+        // `self` is the class declaring the method, known where no ancestor declares it
+        let declaring = format!("\\{}", receiver.class_name.trim_start_matches('\\'));
+        let returns_own = declared.is_some_and(|declared| declared.returns_self)
+            && self
+                .signatures
+                .and_then(|signatures| signatures.ancestor_declares_method(&receiver.class_name, name))
+                == Some(false);
         let source = match declared_type {
+            Some(_) if returns_own => declaring.as_str(),
             Some(declared) => declared.source.as_str(),
             None => {
                 let owner = self.signatures?.builtin_method_owner(&receiver.class_name, name)?;
@@ -346,7 +354,7 @@ impl<'a> Flow<'a, '_> {
 
     fn object(&self, env: &Env<'a>, name: &str) -> Option<Type> {
         if name == "$this" {
-            return self.class.has_this.then(|| Atom::Static.into());
+            return self.this();
         }
         env.variable(name)
     }

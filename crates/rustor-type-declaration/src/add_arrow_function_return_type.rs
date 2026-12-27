@@ -2784,4 +2784,22 @@ class NodeBuilder implements NodeParentInterface
             "<?php\n$f = static fn (string|int|float|bool|null $value): string|false => is_string($value) ? $value : json_encode($value);",
         );
     }
+
+    #[test]
+    fn types_this_by_the_object_a_call_binds_the_arrow_function_to() {
+        // symfony/symfony src/Symfony/Component/Console/Command/TraceableCommand.php
+        let source = |types: [&str; 4]| {
+            format!(
+                "<?php\nclass Invokable\n{{\n    private readonly \\ReflectionFunction $invokable;\n}}\nclass Traceable\n{{\n    public function run(callable $code, Invokable $known): void\n    {{\n        if ($code instanceof Invokable) {{\n            $a = \\Closure::bind(fn (){} => $this->invokable, $code, Invokable::class)();\n        }}\n        $b = (fn (){} => $this->invokable)->call($known);\n        $c = (fn (){} => $this->invokable)->bindTo($known, Invokable::class);\n        $d = \\Closure::bind(fn (){} => $this->invokable, null, Invokable::class);\n    }}\n}}",
+                types[0], types[1], types[2], types[3]
+            )
+        };
+        let mut collector = Collector::new();
+        with_root(&source([""; 4]), |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrowFunctionReturnType::with_collector(None, Some(Arc::new(collector))),
+            &source([""; 4]),
+            &source([": \\ReflectionFunction", ": \\ReflectionFunction", "", ""]),
+        );
+    }
 }

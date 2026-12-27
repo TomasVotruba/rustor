@@ -65,6 +65,8 @@ impl TypeMap {
             jumps: Vec::new(),
             tries: Vec::new(),
             matches_parameter: None,
+            this: None,
+            binding: None,
         };
         flow.statement(root);
         flow.attributes(root);
@@ -223,6 +225,10 @@ struct Flow<'a, 's> {
     tries: Vec<Env<'a>>,
     /// The parameter, by address, a call passes its matches to, as `preg_replace_callback()` does
     matches_parameter: Option<usize>,
+    /// The object `$this` is bound to in the closure walked, where `Closure::bind()` or `call()` binds it.
+    this: Option<Type>,
+    /// The closure, by address, a call binds next, with the object.
+    binding: Option<(usize, Type)>,
 }
 
 impl<'a> Flow<'a, '_> {

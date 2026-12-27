@@ -98,7 +98,7 @@ impl<'a> Flow<'a, '_> {
             Node::ExprBrackets(brackets) => self.optional(brackets.expr.as_ref()),
             Node::ExprErrorSuppress(suppress) => self.optional(suppress.expr.as_ref()),
             Node::ExprVariable(variable) => match identifier_name(variable.name.as_ref())? {
-                "$this" => self.class.has_this.then(|| Atom::Static.into()),
+                "$this" => self.this(),
                 // an array of known items tells its item reads only: PHPStan may know more of the array itself
                 name => {
                     let documented = self.env.as_ref().and_then(|env| env.documented.get(name)).cloned();
@@ -402,10 +402,15 @@ impl<'a> Flow<'a, '_> {
                 .optional(clone.expr.as_ref())
                 .filter(|known| known.atoms().iter().all(Atom::is_object)),
             Node::ExprClosure(closure) => {
+                let bound = self.enter_bound(expr);
                 self.closure(closure);
+                if let Some(outer) = bound {
+                    self.this = outer;
+                }
                 Some(Atom::class("Closure").into())
             }
             Node::ExprArrowFunction(function) => {
+                let bound = self.enter_bound(expr);
                 let mut env = self.env.clone().unwrap_or_default();
                 let parameters = function.params.as_deref().unwrap_or_default();
                 self.declare_parameters(parameters, &mut env);
@@ -413,6 +418,9 @@ impl<'a> Flow<'a, '_> {
                 self.function(facts, env, |flow| {
                     flow.optional(function.expr.as_ref());
                 });
+                if let Some(outer) = bound {
+                    self.this = outer;
+                }
                 Some(Atom::class("Closure").into())
             }
             Node::ExprNew(new) => {
@@ -464,6 +472,12 @@ impl<'a> Flow<'a, '_> {
             }
             Node::ExprFunctionCall(call) => self.function_call(expr, call),
             Node::ExprMethodCall(call) => {
+                if identifier_name(call.method.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("call")) {
+                    self.bind(
+                        call.var.as_ref(),
+                        call.args.as_deref().and_then(|arguments| arguments.first()),
+                    );
+                }
                 // PHPStan reads a call on a nullable object by the object's class
                 let object = self.optional(call.var.as_ref()).map(|object| object.without_null());
                 let variable = variable_name(call.var.as_ref());
@@ -487,6 +501,15 @@ impl<'a> Flow<'a, '_> {
                 })
             }
             Node::ExprStaticCall(call) => {
+                let is_bind = call
+                    .class
+                    .as_ref()
+                    .and_then(resolved_name)
+                    .is_some_and(|name| name.trim_start_matches('\\').eq_ignore_ascii_case("Closure"))
+                    && identifier_name(call.call.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("bind"));
+                if is_bind && let Some([Node::Argument(callable), new_this, ..]) = call.args.as_deref() {
+                    self.bind(callable.expr.as_ref(), Some(new_this));
+                }
                 let returned = self.static_call(call);
                 let class = call
                     .class
@@ -793,6 +816,52 @@ impl<'a> Flow<'a, '_> {
                 }
             }
         }
+    }
+
+    /// The type of `$this`: the object a call binds the closure walked to, else the class's own.
+    pub(super) fn this(&self) -> Option<Type> {
+        self.this
+            .clone()
+            .or_else(|| self.class.has_this.then(|| Atom::Static.into()))
+    }
+
+    /// Notes the object a call binds a closure or arrow function to, when the argument is a variable of one class,
+    /// as PHPStan types `$this` inside by it.
+    fn bind(&mut self, callable: Option<&Node<'a>>, new_this: Option<&Node<'a>>) {
+        let mut callable = callable;
+        while let Some(Node::ExprBrackets(brackets)) = callable {
+            callable = brackets.expr.as_ref();
+        }
+        let is_bindable = match callable {
+            Some(Node::ExprClosure(closure)) => closure.static_tkn.is_none(),
+            Some(Node::ExprArrowFunction(function)) => function.static_tkn.is_none(),
+            _ => false,
+        };
+        let Some(Node::Argument(argument)) = new_this else {
+            return;
+        };
+        if !is_bindable || argument.name.is_some() || argument.variadic_tkn.is_some() {
+            return;
+        }
+        // a check of a callable leaves no exact type, the bound is the checked class
+        let object = match variable_name(argument.expr.as_ref()) {
+            Some("$this") => self.this(),
+            Some(name) => self.read(name).or_else(|| self.env.as_ref()?.bounds.get(name).cloned()),
+            None => None,
+        };
+        if let (Some(callable), Some(object)) = (callable, object)
+            && let [Atom::Class(_)] = object.atoms()
+        {
+            self.binding = Some((node_id(callable), object));
+        }
+    }
+
+    /// Enters the closure a call binds, if this is the one: `$this` is the object inside. Gives the outer `$this`
+    /// back to restore after the walk, None where nothing was bound.
+    fn enter_bound(&mut self, expr: &Node<'a>) -> Option<Option<Type>> {
+        let id = node_id(expr);
+        let (_, object) = self.binding.take_if(|(closure, _)| *closure == id)?;
+        Some(self.this.replace(object))
     }
 
     fn closure(&mut self, closure: &ExprClosure<'a>) {
