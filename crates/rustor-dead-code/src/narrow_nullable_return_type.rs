@@ -157,6 +157,10 @@ impl Narrower<'_, '_> {
         {
             return None;
         }
+        // PHPStan reads joining an array as an error, of no type it can rule out
+        if returns.iter().flatten().any(|expr| self.joins_an_array(expr)) {
+            return None;
+        }
         let falls_through = body.is_some_and(|body| !body.always_terminates());
         match return_type {
             Node::Nullable(nullable) => {
@@ -183,19 +187,41 @@ impl Narrower<'_, '_> {
         }
     }
 
+    /// Whether a concatenation joins an operand whose native type may be an array, as `str_replace()` returns.
+    fn joins_an_array(&self, expr: &Node<'_>) -> bool {
+        let Node::ExprBinaryConcat(concat) = expr else {
+            return false;
+        };
+        [&concat.left, &concat.right].into_iter().flatten().any(|operand| {
+            let operand = match operand {
+                Node::ExprBrackets(brackets) => match &brackets.expr {
+                    Some(inner) => inner,
+                    None => return false,
+                },
+                _ => operand,
+            };
+            let known = match self.flow {
+                Some(flow) => flow.get(operand),
+                None => self.resolver.get(operand),
+            };
+            self.joins_an_array(operand) || known.is_some_and(|known| known.atoms().iter().any(Atom::is_array))
+        })
+    }
+
     /// Whether the pass proves an expression's native type and it holds no null. An array item is left out: the pass
     /// reads one of a native function's list as PHPStan's `getType` does, its native type is mixed.
     fn is_proven_not_null(&self, expr: &Node<'_>) -> bool {
-        let mut reads_item = false;
-        inspect(expr, &mut |node| {
-            reads_item |= matches!(node, Node::ExprArrayDimFetch(_));
-            !reads_item
-        });
+        let item_read = match expr {
+            // a method returns what it declares, whatever items its arguments read
+            Node::ExprMethodCall(call) => call.var.as_ref().is_some_and(reads_item),
+            Node::ExprStaticCall(_) => false,
+            _ => reads_item(expr),
+        };
         let known = match self.flow {
             Some(flow) => flow.get(expr),
             None => self.resolver.get(expr),
         };
-        !reads_item && known.is_some_and(|known| !known.is_never() && !known.atoms().contains(&Atom::Null))
+        !item_read && known.is_some_and(|known| !known.is_never() && !known.atoms().contains(&Atom::Null))
     }
 
     /// Drops the union members no return produces. Every return must have a
@@ -351,6 +377,16 @@ fn member_name(member: &Node<'_>) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// Whether an expression reads an array item anywhere.
+fn reads_item(expr: &Node<'_>) -> bool {
+    let mut reads = false;
+    inspect(expr, &mut |node| {
+        reads |= matches!(node, Node::ExprArrayDimFetch(_));
+        !reads
+    });
+    reads
 }
 
 /// Whether an expression always evaluates to a non-null value: a literal, an
@@ -686,6 +722,36 @@ mod tests {
             "public function part(string $version): ?string",
             "return explode('.', $version)[1] ?? $version;",
         );
+    }
+
+    #[test]
+    fn keeps_null_for_a_concatenation_joining_what_may_be_an_array() {
+        check_unchanged(
+            "final class",
+            "private function host(?string $host): ?string",
+            "$host = $host ?: str_replace('a', 'b', 'c');\n\n        return $host.':80';",
+        );
+        check_unchanged(
+            "final class",
+            "private function host(): ?string",
+            "return str_replace('a', 'b', 'c').'x';",
+        );
+        check_method(
+            "final class",
+            "private function host(): ?string",
+            "private function host(): string",
+            "return str_replace('a', 'b', 'c');",
+        );
+    }
+
+    #[test]
+    fn narrows_a_method_call_reading_an_item_in_its_arguments() {
+        let source = |return_type: &str| {
+            format!(
+                "<?php\nfinal class Coll {{}}\nfinal class Authenticator\n{{\n    public function load(array $p){return_type}\n    {{\n        return $this->make($p['x']);\n    }}\n\n    public function item(array $p): ?Coll\n    {{\n        return $p['x']->make();\n    }}\n\n    private function make($x): Coll\n    {{\n        return new Coll();\n    }}\n}}"
+            )
+        };
+        check(&source(": ?Coll"), &source(": \\Coll"));
     }
 
     #[test]
