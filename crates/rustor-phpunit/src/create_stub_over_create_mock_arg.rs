@@ -2,16 +2,22 @@
 //! createStub() (PHPUnit 12): one passed straight as an argument, listed in an
 //! array, or assigned to a variable nothing mocks with.
 
+use std::cell::OnceCell;
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use php_parser::ast::{ExprMethodCall, Node, StmtClass, StmtClassMethod};
+use php_parser::ast::{ExprFunctionCall, ExprMethodCall, Node, StmtClass, StmtClassMethod};
+use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classmember::methods;
+use rustor_base::rule::internal::docblock::{doc_comment, method_leading_token};
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::localcallee;
+use rustor_base::rule::internal::localvalue::Values;
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::phpunit::{
@@ -64,10 +70,17 @@ impl Rule for CreateStubOverCreateMockArg {
     /// expects(); and a test method's `$mock = $this->createMock(...)` when the
     /// variable is never called on, passed on to a MockObject or unknown
     /// parameter, nor aliased while mocks are configured, nor handed to the
-    /// test's own method that calls on it.
+    /// test's own method that calls on it. An argument of a called expression,
+    /// e.g. `$callable(...)`, when that is a callable asking for no MockObject.
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut renames = Renames::new();
         let tree: &Node<'a> = root;
+        let callables = Callables {
+            root: tree,
+            context,
+            signatures: self.signatures.as_deref(),
+            types: OnceCell::new(),
+        };
         let test_classes = TestClasses::with_class_registry(tree, self.class_registry.as_deref());
         test_classes.each(tree, &mut |class| {
             let usage = MockUsage::new(class, tree)
@@ -93,6 +106,7 @@ impl Rule for CreateStubOverCreateMockArg {
                                 rename_arguments(&usage, node, call.args.as_deref(), &mut renames);
                             }
                         }
+                        Node::ExprFunctionCall(call) => callables.rename_arguments(class, method, call, &mut renames),
                         Node::ExprNew(new) => rename_arguments(&usage, node, new.args.as_deref(), &mut renames),
                         Node::ExprArrayItem(item) => {
                             if is_test
@@ -164,6 +178,102 @@ fn rename_arguments(usage: &MockUsage<'_, '_>, call: &Node<'_>, arguments: Optio
         }
         renames.insert(address(create_mock));
     }
+}
+
+/// Reads what a call of an expression calls, e.g. `$callable(...)`.
+struct Callables<'t, 'a> {
+    root: &'t Node<'a>,
+    context: &'t FileContext<'a>,
+    signatures: Option<&'t Collector>,
+    /// The flow pass, asked on the first createMock() passed to a callable
+    types: OnceCell<Rc<TypeMap>>,
+}
+
+impl<'t, 'a> Callables<'t, 'a> {
+    fn rename_arguments(
+        &self,
+        class: &StmtClass<'a>,
+        method: &StmtClassMethod<'a>,
+        call: &ExprFunctionCall<'a>,
+        renames: &mut Renames,
+    ) {
+        // a named function can store or return the mock, e.g. array_push()
+        let Some(callee) = call.function.as_ref().filter(|name| !matches!(name, Node::Name(_))) else {
+            return;
+        };
+        let create_mocks: Vec<_> = call
+            .args
+            .iter()
+            .flatten()
+            .filter_map(|argument| match argument {
+                Node::Argument(argument) => argument.expr.as_ref().and_then(create_mock_call),
+                _ => None,
+            })
+            .collect();
+        if !create_mocks.is_empty() && self.takes_stub(class, method, callee) {
+            renames.extend(create_mocks.into_iter().map(address));
+        }
+    }
+
+    /// Whether the callee is proven a callable that documents no MockObject. A closure of the test itself may
+    /// configure the mock, so only one a call returned counts.
+    fn takes_stub(&self, class: &StmtClass<'a>, method: &StmtClassMethod<'a>, callee: &Node<'a>) -> bool {
+        let types = self.types.get_or_init(|| match self.signatures {
+            Some(_) => self.context.types(self.root, self.signatures),
+            None => self.context.file_types_alone(self.root),
+        });
+        let Some(callee_type) = types.get(callee).filter(|callee_type| !callee_type.is_never()) else {
+            return false;
+        };
+        let values = Values::of(self.root, Rc::clone(types));
+        let value = values.get(callee).unwrap_or(callee);
+        let is_returned = matches!(value, Node::ExprMethodCall(_) | Node::ExprStaticCall(_));
+        let is_callable = callee_type.atoms().iter().all(|atom| match atom {
+            Atom::Callable => true,
+            Atom::Class(name) => is_returned && name.eq_ignore_ascii_case("Closure"),
+            _ => false,
+        });
+        if !is_callable {
+            return false;
+        }
+        if !is_returned {
+            // e.g. a parameter of the test method
+            return !documents_mock(doc_of(method));
+        }
+        let Some(name) = call_name(value) else {
+            return false;
+        };
+        let receiver = match value {
+            Node::ExprMethodCall(call) => call.var.as_ref(),
+            Node::ExprStaticCall(call) => call.class.as_ref(),
+            _ => None,
+        };
+        if is_own_call(receiver)
+            && let Some(own_method) = localcallee::method(class, name)
+        {
+            return !documents_mock(doc_of(own_method));
+        }
+        let class_name = match value {
+            Node::ExprStaticCall(_) => receiver.and_then(resolved_name).map(str::to_string),
+            _ => receiver
+                .and_then(|receiver| types.get(receiver))
+                .and_then(|receiver| match receiver.atoms() {
+                    [Atom::Class(name)] => Some(name.to_string()),
+                    _ => None,
+                }),
+        };
+        class_name
+            .and_then(|class_name| self.signatures?.method(class_name.trim_start_matches('\\'), name))
+            .is_none_or(|declared| !documents_mock(&declared.callable_doc))
+    }
+}
+
+fn doc_of<'t>(method: &'t StmtClassMethod<'_>) -> &'t str {
+    doc_comment(method_leading_token(method)).map_or("", |(_, comment)| comment)
+}
+
+fn documents_mock(doc: &str) -> bool {
+    doc.to_lowercase().contains("mockobject")
 }
 
 fn rename_assigned(
@@ -808,5 +918,143 @@ final class ValidatorTest extends \PHPUnit\Framework\TestCase
             source,
             expected,
         );
+    }
+
+    #[test]
+    fn renames_a_mock_passed_to_a_callable() {
+        let source = r#"<?php
+use PHPUnit\Framework\TestCase;
+
+final class SomeTest extends TestCase
+{
+    public function test()
+    {
+        $callable = $this->createCallable();
+
+        $this->assertTrue($callable($this->createMock(\stdClass::class)));
+    }
+
+    public function testClosure()
+    {
+        $closure = self::createClosure();
+        $closure($this->createMock(\stdClass::class));
+    }
+
+    private function createCallable(): callable
+    {
+        return static fn (object $object): bool => $object instanceof \stdClass;
+    }
+
+    private static function createClosure(): \Closure
+    {
+        return static fn (object $object): bool => $object instanceof \stdClass;
+    }
+}"#;
+        assert_rule(
+            &CreateStubOverCreateMockArg::new(),
+            source,
+            &source.replace("createMock", "createStub"),
+        );
+    }
+
+    #[test]
+    fn skips_a_mock_passed_to_a_callable_that_can_configure_it() {
+        let source = r#"<?php
+use PHPUnit\Framework\TestCase;
+
+final class SomeTest extends TestCase
+{
+    public function testClosure()
+    {
+        $configure = function ($mock) {
+            $mock->expects($this->once())->method('format');
+        };
+
+        $configure($this->createMock(\DateTime::class));
+    }
+
+    public function testMockObjectParameter()
+    {
+        $configure = $this->createConfigurator();
+        $configure($this->createMock(\DateTime::class));
+    }
+
+    public function testNamedFunction()
+    {
+        $mocks = [];
+        array_push($mocks, $this->createMock(\DateTime::class));
+
+        $mocks[0]->expects($this->once())->method('format');
+    }
+
+    /**
+     * @return callable(\PHPUnit\Framework\MockObject\MockObject): void
+     */
+    private function createConfigurator(): callable
+    {
+        return static function (\PHPUnit\Framework\MockObject\MockObject $mock): void {
+            $mock->expects(self::once())->method('format');
+        };
+    }
+}"#;
+        assert_rule(&CreateStubOverCreateMockArg::new(), source, source);
+    }
+
+    #[test]
+    fn renames_a_mock_passed_to_a_callable_of_another_class() {
+        let callees = r#"<?php
+namespace App;
+final class Query
+{
+    public static function type(string $class): callable {}
+    /** @return callable(\PHPUnit\Framework\MockObject\MockObject): void */
+    public static function mocked(): callable {}
+}"#;
+        let source = r#"<?php
+use App\Query;
+final class QueryTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $test = Query::type(\stdClass::class);
+        $test($this->createMock(\stdClass::class));
+        $mocked = Query::mocked();
+        $mocked($this->createMock(\DateTime::class));
+    }
+}"#;
+        let expected = source.replace("createMock(\\stdClass", "createStub(\\stdClass");
+        let mut signatures = Collector::new();
+        for code in [callees, source] {
+            rustor_base::testing::with_root(code, |_, root| signatures.collect(root));
+        }
+        assert_rule(
+            &CreateStubOverCreateMockArg::with_collector(Arc::new(signatures)),
+            source,
+            &expected,
+        );
+    }
+
+    #[test]
+    fn keeps_a_mock_variable_with_a_return_value_only() {
+        // can be turned into a mock with expects() instead
+        let source = r#"<?php
+use PHPUnit\Framework\TestCase;
+
+final class SkipReturnValueOnly extends TestCase
+{
+    public function test()
+    {
+        $mock = $this->createMock(\DateTime::class);
+        $mock->method('format')->willReturn('now');
+
+        $this->formatDate($mock);
+    }
+
+    private function formatDate(\DateTime $dateTime): string
+    {
+        return $dateTime->format('Y');
+    }
+}"#;
+        assert_rule(&CreateStubOverCreateMockArg::new(), source, source);
     }
 }
