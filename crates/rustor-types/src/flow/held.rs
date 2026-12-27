@@ -23,11 +23,15 @@ impl<'a> Flow<'a, '_> {
             return;
         };
         let names = literal_names(value);
+        let closure = self.closure_returns.get(&node_id(value)).cloned();
         let documented = self
             .documented_value(value)
             .filter(|documented| self.types.get(&node_id(value)) != Some(documented));
         if let Some(env) = &mut self.env {
             env.values.insert(name, node_id(value));
+            if let Some(closure) = closure {
+                env.closures.insert(name, closure);
+            }
             if let Some(names) = names {
                 env.names.insert(name, names);
             }
@@ -37,12 +41,17 @@ impl<'a> Flow<'a, '_> {
         }
     }
 
-    /// What a call of a variable returns when every function name it may hold is a native one returning that.
+    /// What a call of a variable returns: what the closure it holds returns, or when every function name it may hold
+    /// is a native one returning the same, that.
     pub(super) fn held_name_call(&self, function: Option<&Node<'a>>) -> Option<Type> {
         let Some(Node::ExprVariable(variable)) = function else {
             return None;
         };
-        let names = self.env.as_ref()?.names.get(identifier_name(variable.name.as_ref())?)?;
+        let name = identifier_name(variable.name.as_ref())?;
+        if let Some(returned) = self.env.as_ref()?.closures.get(name) {
+            return Some(returned.clone());
+        }
+        let names = self.env.as_ref()?.names.get(name)?;
         let mut returned = names.iter().map(|name| {
             if self.before_php80 && nativefunction::return_changed_in_php80(name) {
                 return None;

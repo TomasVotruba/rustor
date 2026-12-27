@@ -426,7 +426,8 @@ impl<'a> Flow<'a, '_> {
                 .filter(|known| known.atoms().iter().all(Atom::is_object)),
             Node::ExprClosure(closure) => {
                 let bound = self.enter_bound(expr);
-                self.closure(closure);
+                let returned = self.closure(closure);
+                self.note_closure_return(expr, returned);
                 if let Some(outer) = bound {
                     self.this = outer;
                 }
@@ -438,9 +439,15 @@ impl<'a> Flow<'a, '_> {
                 let parameters = function.params.as_deref().unwrap_or_default();
                 self.declare_parameters(parameters, &mut env);
                 let facts = Facts::collect(parameters.iter().chain(&function.expr));
+                let mut returned = None;
                 self.function(facts, env, |flow| {
-                    flow.optional(function.expr.as_ref());
+                    returned = flow.optional(function.expr.as_ref());
+                    // a `yield` makes a generator
+                    if flow.returns.iter().any(Option::is_none) {
+                        returned = None;
+                    }
                 });
+                self.note_closure_return(expr, returned);
                 if let Some(outer) = bound {
                     self.this = outer;
                 }
@@ -579,6 +586,7 @@ impl<'a> Flow<'a, '_> {
                 None
             }
             Node::ExprYield(_) | Node::ExprYieldFrom(_) => {
+                self.returns.push(None);
                 self.children(expr, Type::never());
                 None
             }
@@ -936,7 +944,15 @@ impl<'a> Flow<'a, '_> {
         Some(self.this.replace(object))
     }
 
-    fn closure(&mut self, closure: &ExprClosure<'a>) {
+    /// Notes what a walked closure or arrow function returns, as PHPStan infers it from the body.
+    fn note_closure_return(&mut self, expr: &Node<'a>, returned: Option<Type>) {
+        match returned.filter(|_| !self.aside) {
+            Some(returned) => self.closure_returns.insert(node_id(expr), returned),
+            None => self.closure_returns.remove(&node_id(expr)),
+        };
+    }
+
+    fn closure(&mut self, closure: &ExprClosure<'a>) -> Option<Type> {
         let mut env = Env::default();
         if let Some(outer) = &self.env {
             // the closure may run once they changed
@@ -951,6 +967,11 @@ impl<'a> Flow<'a, '_> {
             {
                 env.set(name, outer.variable(name));
                 env.set_bound(name, outer.bounds.get(name).cloned());
+                if used.ampersand_tkn.is_none()
+                    && let Some(returned) = outer.closures.get(name)
+                {
+                    env.closures.insert(name, returned.clone());
+                }
                 if self.env.as_ref().is_some_and(|env| env.maybe_undefined.contains(name)) {
                     env.maybe_undefined.insert(name);
                 }
@@ -964,7 +985,7 @@ impl<'a> Flow<'a, '_> {
             closure.stmts.as_deref().unwrap_or_default(),
             env,
             Vec::new(),
-        );
+        )
     }
 }
 

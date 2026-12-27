@@ -3560,6 +3560,17 @@ trait NestedElementQueryTrait
     }
 
     #[test]
+    fn types_a_call_of_a_captured_closure_by_what_it_returns() {
+        // symfony/symfony src/Symfony/Component/Security/Csrf/CsrfTokenManager.php
+        let source = |return_type: &str| {
+            format!(
+                "<?php\n$fallback = static fn () => !empty($_SERVER['HTTPS']) ? 'https-' : '';\n$namespace = static function () use ($request, $fallback){return_type} {{\n    if ($request) {{\n        return $request->isSecure() ? 'https-' : '';\n    }}\n\n    return $fallback();\n}};"
+            )
+        };
+        check(&source(""), &source(": string"));
+    }
+
+    #[test]
     fn leaves_a_captured_variable_of_unsure_type_untouched() {
         let source = r#"<?php
 namespace App;

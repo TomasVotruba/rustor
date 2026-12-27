@@ -72,7 +72,11 @@ impl<'a> Flow<'a, '_> {
                 }
             }
             Node::StmtReturn(statement) => {
-                self.optional(statement.expr.as_ref());
+                let reachable = self.env.is_some() && !self.aside;
+                let returned = self.optional(statement.expr.as_ref());
+                if reachable {
+                    self.returns.push(returned);
+                }
                 self.die();
             }
             Node::StmtThrow(statement) => {
@@ -543,14 +547,14 @@ impl<'a> Flow<'a, '_> {
         body: &[Node<'a>],
         mut env: Env<'a>,
         documented: Vec<(&'a str, Type)>,
-    ) {
+    ) -> Option<Type> {
         self.declare_parameters(parameters, &mut env);
         env.documented.extend(documented);
         let facts = Facts::collect(parameters.iter().chain(body));
         let bound = Facts::collect(parameters.iter().chain(uses));
         env.variables
             .extend(facts.undefined(&bound).map(|name| (name, Type::never())));
-        self.function(facts, env, |flow| flow.statements(body));
+        self.function(facts, env, |flow| flow.statements(body))
     }
 
     /// The types PHPStan reads the parameters of a method of the class as by its `@param`, where they fit the
