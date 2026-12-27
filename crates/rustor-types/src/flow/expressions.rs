@@ -1,5 +1,7 @@
 //! Types the expressions and applies what they write.
 
+use std::rc::Rc;
+
 use php_parser::ast::{ExprClosure, ExprConstFetch, ExprInstanceOf, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::for_each_child;
@@ -83,6 +85,18 @@ impl<'a> Flow<'a, '_> {
             Some(documented) => self.documented.insert(node_id(expr), documented),
             None => self.documented.remove(&node_id(expr)),
         };
+    }
+
+    /// The class of a walked expression PHPStan reads as one `class-string<Foo>`, as the `$type` of `$type::cases()`.
+    pub(super) fn class_string_class(&self, expr: &Node<'_>) -> Option<Atom> {
+        let known = self
+            .documented
+            .get(&node_id(expr))
+            .or_else(|| self.types.get(&node_id(expr)))?;
+        match known.atoms() {
+            [Atom::ClassString(Some(class))] => Some(Atom::Class(Rc::clone(class))),
+            _ => None,
+        }
     }
 
     /// Records the bound of an expression, or of a target as it is once written.
@@ -514,7 +528,7 @@ impl<'a> Flow<'a, '_> {
                 let class = call
                     .class
                     .as_ref()
-                    .and_then(|class| self.class_atom(class))
+                    .and_then(|class| self.class_atom(class).or_else(|| self.class_string_class(class)))
                     .map(Type::from);
                 let documented = self.documented_return(class.as_ref(), call.call.as_ref());
                 self.document(expr, documented);

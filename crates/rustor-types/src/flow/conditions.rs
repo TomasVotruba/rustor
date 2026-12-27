@@ -1,5 +1,7 @@
 //! Splits a path at a condition and narrows the variables it checks on either side.
 
+use std::rc::Rc;
+
 use php_parser::ast::{ExprFunctionCall, ExprInstanceOf, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::walk;
@@ -8,7 +10,7 @@ use super::statements::{bool_literal, is_null};
 use super::{Atom, Env, Flow, Place, Type, join};
 use crate::classsignature::literal_of;
 use crate::funccall::single_name_part;
-use crate::nodeutil::text;
+use crate::nodeutil::{identifier_name, text};
 
 /// The path where a condition holds and the path where it does not; None when it cannot be taken.
 type Split<'a> = (Option<Env<'a>>, Option<Env<'a>>);
@@ -330,6 +332,16 @@ impl<'a> Flow<'a, '_> {
         {
             return self.split(env, place, |_| (Some(Atom::ARRAY.into()), Some(Atom::ARRAY.into())));
         }
+        if let Some((place @ Place::Variable(name), class)) = self.subclass_check(call, &env) {
+            let narrowed = Type::from(Atom::ClassString(Some(class)));
+            let (mut holds, fails) = self.split(env, place, |known| (Some(narrowed.clone()), known.cloned()));
+            if let Some(holds) = &mut holds
+                && holds.documented.contains_key(name)
+            {
+                holds.documented.insert(name, narrowed);
+            }
+            return (holds, fails);
+        }
         let checked = single_name_part(call.function.as_ref()).and_then(|part| {
             Some(match text(part.value).to_ascii_lowercase().as_str() {
                 "is_string" => Type::from(Atom::String),
@@ -359,6 +371,49 @@ impl<'a> Flow<'a, '_> {
             name == "array_is_list" || name.ends_with("_exists")
         });
         self.narrow_to(env, place, &checked, &checked, holds_only)
+    }
+
+    /// The string variable and the class of `is_subclass_of($name, Foo::class)`, which PHPStan narrows to a
+    /// `class-string<Foo>` where it holds.
+    fn subclass_check(&self, call: &ExprFunctionCall<'a>, env: &Env<'a>) -> Option<(Place<'a>, Rc<str>)> {
+        let part = single_name_part(call.function.as_ref())?;
+        if !text(part.value).eq_ignore_ascii_case("is_subclass_of") {
+            return None;
+        }
+        let arguments = call.args.as_deref()?;
+        fn plain<'t, 'a>(argument: &'t Node<'a>) -> Option<&'t Node<'a>> {
+            match argument {
+                Node::Argument(argument) if argument.name.is_none() && argument.variadic_tkn.is_none() => {
+                    argument.expr.as_ref()
+                }
+                _ => None,
+            }
+        }
+        let (checked, class) = match arguments {
+            [checked, class] => (plain(checked)?, plain(class)?),
+            [checked, class, allow_string] if plain(allow_string).and_then(bool_literal) == Some(true) => {
+                (plain(checked)?, plain(class)?)
+            }
+            _ => return None,
+        };
+        let place = subject(checked).filter(|place| matches!(place, Place::Variable(_)))?;
+        // a string, maybe documented as a `class-string`
+        if self
+            .known(env, place)
+            .is_none_or(|known| known.is_never() || !known.atoms().iter().all(|atom| atom.base() == Atom::String))
+        {
+            return None;
+        }
+        let Node::ExprClassConstFetch(fetch) = class else {
+            return None;
+        };
+        if !identifier_name(fetch.r#const.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("class")) {
+            return None;
+        }
+        match fetch.class.as_ref().and_then(|class| self.class_atom(class))? {
+            Atom::Class(class) => Some((place, class)),
+            _ => None,
+        }
     }
 
     /// The path a failed `is_numeric()` of a variable takes: it holds no int and no float, a string may still

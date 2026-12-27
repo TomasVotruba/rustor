@@ -261,6 +261,16 @@ impl<'a> Flow<'a, '_> {
         let receiver = self.receiver(object?)?;
         let name = identifier_name(method)?;
         let signatures = self.signatures?;
+        // the cases of an enum, `list<static>` to PHPStan
+        if name.eq_ignore_ascii_case("cases") && signatures.enum_declaration(&receiver.class_name).is_some() {
+            return Some(
+                Atom::Array(Some(Rc::new(Items {
+                    key: Some(Atom::Int.into()),
+                    value: Some(Atom::class(&receiver.class_name).into()),
+                })))
+                .into(),
+            );
+        }
         let (key, items) = match signatures.declared_method(&receiver.class_name, name) {
             Some(declared) => (
                 Type::parse(&declared.doc_return_array_keys),
@@ -495,6 +505,27 @@ impl<'a> Flow<'a, '_> {
             .and_then(|class| self.class_name(class))
             .zip(self.signatures)
             .and_then(|(class_name, signatures)| signatures.declared_method(&class_name, "__construct"));
+        // a native class takes by reference what its own constructor does
+        let native = class
+            .filter(|_| declared.is_none())
+            .and_then(|class| self.class_name(class))
+            .zip(self.signatures)
+            .and_then(|(class_name, signatures)| signatures.builtin_method_owner(&class_name, "__construct"))
+            .filter(|owner| nativeclass::has_known_methods(owner));
+        if let Some(owner) = native {
+            let constructor = nativeclass::lookup_method(&owner, "__construct");
+            self.unknown_arguments(arguments, |position, named| {
+                constructor.is_some_and(|constructor| {
+                    let parameters = constructor.params.iter();
+                    by_reference(
+                        parameters.map(|param| (param.name, param.by_reference, param.variadic)),
+                        position,
+                        named,
+                    )
+                })
+            });
+            return;
+        }
         self.method_arguments(declared, "__construct", arguments);
     }
 
