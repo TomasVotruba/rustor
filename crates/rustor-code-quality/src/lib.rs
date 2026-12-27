@@ -36,6 +36,7 @@ pub mod inline_property_fetch_variable;
 pub mod is_a_with_string_with_third_argument;
 pub mod isset_on_property_object_to_property_exists;
 pub mod logical_to_boolean;
+pub mod merge_assign_and_coalesce_assign;
 pub mod native_bool_arg_to_bool;
 pub mod negated_ands_to_positive_ors;
 pub mod new_array_item_concat_assign_to_assign;

@@ -1754,6 +1754,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             merge_identical_catch_blocks::MergeIdenticalCatchBlocks::new,
             merge_identical_catch_blocks::MergeIdenticalCatchBlocks::with_version,
         )),
+        Box::new(merge_assign_and_coalesce_assign::MergeAssignAndCoalesceAssign),
         Box::new(merge_phpstan_doc_tag_into_native::MergePhpstanDocTagIntoNative),
         Box::new(min_max_to_clamp::MinMaxToClamp::new(data.php_version)),
         Box::new(mktime_without_args_to_time::MktimeWithoutArgsToTime::new(
