@@ -60,6 +60,7 @@ impl TypeMap {
             documented: HashMap::new(),
             values: HashMap::new(),
             non_numeric: HashSet::new(),
+            iterated: HashMap::new(),
             aside: false,
             last: None,
             class: ClassScope::default(),
@@ -273,6 +274,8 @@ struct Flow<'a, 's> {
     documented: HashMap<usize, Type>,
     values: HashMap<usize, usize>,
     non_numeric: HashSet<usize>,
+    /// The key and item types of the arrays assigned to a variable, by the id of the assigned expression.
+    iterated: HashMap<usize, Items>,
     /// Whether the walk is in code no path reaches, which only gets bounds.
     aside: bool,
     /// Where the last path ended.

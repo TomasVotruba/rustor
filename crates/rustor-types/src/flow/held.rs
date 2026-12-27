@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use php_parser::ast::Node;
+use php_parser::ast::{ExprArray, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 
 use super::expressions::keep_math;
@@ -36,6 +36,10 @@ impl<'a> Flow<'a, '_> {
             .filter(|documented| self.types.get(&node_id(value)) != Some(documented))
             .or_else(|| is_empty.then(|| Atom::Array(Some(Rc::new(empty))).into()));
         let built = self.built_array(value);
+        match self.iterated_items(value) {
+            Some(items) => self.iterated.insert(node_id(value), items),
+            None => self.iterated.remove(&node_id(value)),
+        };
         if let Some(env) = &mut self.env {
             env.values.insert(name, node_id(value));
             if let Some(closure) = closure {
@@ -103,6 +107,34 @@ impl<'a> Flow<'a, '_> {
         }
     }
 
+    /// The key and item types a `foreach` over a walked expression reads: of an array literal, a native function
+    /// returning a list, or a variable last assigned one.
+    pub(super) fn iterated_items(&self, expr: &Node<'a>) -> Option<Items> {
+        match expr {
+            Node::ExprBrackets(brackets) => self.iterated_items(brackets.expr.as_ref()?),
+            Node::ExprVariable(variable) => {
+                let name = identifier_name(variable.name.as_ref())?;
+                self.iterated.get(self.env.as_ref()?.values.get(name)?).cloned()
+            }
+            Node::ExprArray(array) => self.iterated_literal_items(array),
+            Node::ExprFunctionCall(call) => {
+                let name = text(single_name_part(call.function.as_ref())?.value).to_ascii_lowercase();
+                let value: Option<Type> = match name.as_str() {
+                    _ if is_first_class_callable(call.args.as_deref().unwrap_or_default()) => return None,
+                    "scandir" => Some(Atom::String.into()),
+                    "debug_backtrace" => Some(Atom::ARRAY.into()),
+                    "preg_split" => Some([Atom::String, Atom::ARRAY].into_iter().collect()),
+                    _ => nativefunction::returns_string_list(expr).then(|| Atom::String.into()),
+                };
+                value.map(|value| Items {
+                    key: Some(Atom::Int.into()),
+                    value: Some(value),
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// The type of an item a non-literal key reads of a local built from literals, none of an empty one.
     pub(super) fn built_item(&self, array: Option<&Node<'a>>, key: Option<&Node<'a>>) -> Option<Type> {
         let (Some(Node::ExprVariable(variable)), Some(key)) = (array, key) else {
@@ -130,6 +162,40 @@ impl<'a> Flow<'a, '_> {
         if env.variables.get(name).is_some_and(|known| known.is(&Atom::ARRAY)) {
             env.built.insert(name, before.union(&built(array_key(key), value)));
         }
+    }
+
+    /// The types of the keys and the items of a walked array literal, None for the ones not known.
+    fn iterated_literal_items(&self, array: &ExprArray<'a>) -> Option<Items> {
+        let mut key: Option<Type> = Some(Type::never());
+        let mut value: Option<Type> = Some(Type::never());
+        let mut is_empty = true;
+        for item in array.items.iter().flatten() {
+            let Node::ExprArrayItem(item) = item else {
+                return None;
+            };
+            // the slot after a trailing comma
+            let Some(item_value) = &item.val else {
+                continue;
+            };
+            if item.ellipsis_tkn.is_some() || item.ampersand_tkn.is_some() {
+                return None;
+            }
+            is_empty = false;
+            let item_key: Option<Type> = match &item.key {
+                None | Some(Node::ScalarLnumber(_)) => Some(Atom::Int.into()),
+                // PHP turns '1' into the int 1
+                Some(Node::ScalarString(literal))
+                    if phpstring::is_non_numeric_literal(literal.value.unwrap_or_default()) =>
+                {
+                    Some(Atom::String.into())
+                }
+                Some(_) => None,
+            };
+            let item_value = self.types.get(&node_id(item_value)).map(Type::base);
+            key = key.zip(item_key).map(|(known, item)| known.union(&item));
+            value = value.zip(item_value).map(|(known, item)| known.union(&item));
+        }
+        (!is_empty && (key.is_some() || value.is_some())).then_some(Items { key, value })
     }
 
     /// What a call of a variable returns: what the closure it holds returns, or when every function name it may hold
