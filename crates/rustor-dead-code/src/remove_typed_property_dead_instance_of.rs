@@ -4,18 +4,20 @@
 //! constructor, a static method or a closure (which may be rebound) are left
 //! alone, as are traits and classes with property hooks or a Doctrine-style
 //! mapping. Like Rector, an untyped property counts as the class its
-//! constructor assigns it - a `new Foo` or a parameter typed `Foo`.
+//! constructor assigns it - a `new Foo` or a parameter typed `Foo`. Rector
+//! reads `parent` as mixed, so a check against it on any typed or promoted
+//! property goes too.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use php_parser::ast::{Node, StmtIf};
+use php_parser::ast::{Node, StmtClass, StmtIf};
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::deadinstanceof::{class_name, implies, initialized_property_types, match_condition};
 use rustor_base::rule::internal::ifunwrap::{self, Branch};
-use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::inspect;
 use rustor_base::rule::internal::propertyinit;
 
@@ -42,7 +44,8 @@ impl RemoveTypedPropertyDeadInstanceOf {
             return;
         };
         let types = initialized_property_types(class_node, self.class_registry.as_deref());
-        if types.is_empty() {
+        let typed = typed_or_promoted_properties(class);
+        if types.is_empty() && typed.is_empty() {
             return;
         }
         for statement in class.stmts.iter().flatten() {
@@ -62,7 +65,7 @@ impl RemoveTypedPropertyDeadInstanceOf {
             inspect(body, &mut |node| match node {
                 Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => false,
                 Node::StmtIf(if_node) => {
-                    let branch = self.branch(if_node, &types);
+                    let branch = self.branch(if_node, &types, &typed);
                     if branch != Branch::Keep {
                         dead.insert(address(if_node), branch);
                     }
@@ -74,22 +77,27 @@ impl RemoveTypedPropertyDeadInstanceOf {
     }
 
     /// Which part of an `if` without elseif or else survives.
-    fn branch(&self, if_node: &StmtIf<'_>, types: &HashMap<String, String>) -> Branch {
+    fn branch(&self, if_node: &StmtIf<'_>, types: &HashMap<String, String>, typed: &HashSet<&str>) -> Branch {
         if if_node.else_if.as_ref().is_some_and(|else_if| !else_if.is_empty()) || if_node.r#else.is_some() {
             return Branch::Keep;
         }
         let Some((instance_of, negated)) = match_condition(if_node.cond.as_ref()) else {
             return Branch::Keep;
         };
-        let Some(declared) =
-            propertyinit::this_property_name(instance_of.expr.as_ref()).and_then(|name| types.get(name))
-        else {
+        let Some(name) = propertyinit::this_property_name(instance_of.expr.as_ref()) else {
             return Branch::Keep;
         };
-        let Some(checked) = class_name(instance_of.class.as_ref()) else {
-            return Branch::Keep;
+        // Rector types the name `parent` as mixed, a supertype of anything
+        let dead = if is_parent_name(instance_of.class.as_ref()) {
+            typed.contains(name)
+        } else {
+            class_name(instance_of.class.as_ref()).is_some_and(|checked| {
+                types
+                    .get(name)
+                    .is_some_and(|declared| implies(declared, &checked, self.class_registry.as_deref()))
+            })
         };
-        if !implies(declared, &checked, self.class_registry.as_deref()) {
+        if !dead {
             return Branch::Keep;
         }
         if negated { Branch::Else } else { Branch::Body }
@@ -121,6 +129,49 @@ impl Rule for RemoveTypedPropertyDeadInstanceOf {
         });
         true
     }
+}
+
+/// Whether the class of an instanceof is the plain name `parent`.
+fn is_parent_name(name: Option<&Node<'_>>) -> bool {
+    let Some(Node::Name(name)) = name else {
+        return false;
+    };
+    matches!(name.parts.as_deref(), Some([Node::NamePart(part)]) if text(part.value).eq_ignore_ascii_case("parent"))
+}
+
+/// The names of the non-static properties the class declares with a type, and of its promoted ones.
+fn typed_or_promoted_properties<'a>(class: &StmtClass<'a>) -> HashSet<&'a str> {
+    let mut names = HashSet::new();
+    for statement in class.stmts.iter().flatten() {
+        match statement {
+            Node::StmtPropertyList(list)
+                if list.r#type.is_some() && !propertyinit::has_modifier(list.modifiers.as_deref(), "static") =>
+            {
+                for property in list.props.iter().flatten() {
+                    if let Node::StmtProperty(property) = property
+                        && let Some(name) = propertyinit::variable_name(property.var.as_ref())
+                    {
+                        names.insert(name);
+                    }
+                }
+            }
+            Node::StmtClassMethod(method) => {
+                for parameter in method.params.iter().flatten() {
+                    if let Node::Parameter(parameter) = parameter
+                        && parameter
+                            .modifiers
+                            .as_ref()
+                            .is_some_and(|modifiers| !modifiers.is_empty())
+                        && let Some(name) = propertyinit::variable_name(parameter.var.as_ref())
+                    {
+                        names.insert(name);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    names
 }
 
 fn address(if_node: &StmtIf<'_>) -> usize {
@@ -285,6 +336,63 @@ final class SomeClass
         check(
             "<?php\nfinal class SomeClass\n{\n    public function __construct(private stdClass $var)\n    {\n    }\n    public function go()\n    {\n        return function () {\n            if (! $this->var instanceof stdClass) {\n                return;\n            }\n        };\n    }\n}",
             "<?php\nfinal class SomeClass\n{\n    public function __construct(private stdClass $var)\n    {\n    }\n    public function go()\n    {\n        return function () {\n            if (! $this->var instanceof stdClass) {\n                return;\n            }\n        };\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn drops_a_check_against_parent_on_any_typed_property() {
+        check(
+            r#"<?php
+namespace App;
+class Command
+{
+}
+final class LazyCommand extends Command
+{
+    private \Closure|\stdClass $command;
+    private int $count;
+    private $untyped;
+    public function __construct(\Closure $commandFactory)
+    {
+        $this->command = $commandFactory;
+        $this->count = 1;
+    }
+    public function run(): void
+    {
+        if ($this->command instanceof parent) {
+            echo 1;
+        }
+        if ($this->untyped instanceof parent) {
+            echo 2;
+        }
+        if (!$this->count instanceof parent) {
+            echo 3;
+        }
+    }
+}"#,
+            r#"<?php
+namespace App;
+class Command
+{
+}
+final class LazyCommand extends Command
+{
+    private \Closure|\stdClass $command;
+    private int $count;
+    private $untyped;
+    public function __construct(\Closure $commandFactory)
+    {
+        $this->command = $commandFactory;
+        $this->count = 1;
+    }
+    public function run(): void
+    {
+        echo 1;
+        if ($this->untyped instanceof parent) {
+            echo 2;
+        }
+    }
+}"#,
         );
     }
 }
