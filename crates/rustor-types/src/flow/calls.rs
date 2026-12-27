@@ -69,7 +69,8 @@ impl<'a> Flow<'a, '_> {
             .min_max(name, arguments)
             .or_else(|| self.array_keys(name, arguments))
             .or_else(|| self.subset(name, arguments))
-            .or_else(|| mapped(expr));
+            .or_else(|| mapped(expr))
+            .or_else(|| nativefunction::documented_return_type(name).and_then(Type::parse));
         self.document(expr, documented);
         if let Some(kept) = kept {
             self.write(kept, Some(Atom::ARRAY.into()));

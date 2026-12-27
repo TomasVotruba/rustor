@@ -2252,6 +2252,55 @@ final class Loader
         );
     }
 
+    /// symfony/symfony: SignalRegistry maps the frames of debug_backtrace(), CollectionDenormalizer the parameters of
+    /// `$reflection->getConstructor()?->getParameters() ?? []`; laravel/framework: Cloud Events the keys of
+    /// stream_get_meta_data(), which PHPStan reads as documented.
+    #[test]
+    fn types_the_documented_items_of_a_native_call_through_nullsafe_and_coalesce() {
+        let source = r#"<?php
+final class Probe
+{
+    public function frames(): bool
+    {
+        return array_any(debug_backtrace(\DEBUG_BACKTRACE_IGNORE_ARGS), fn ($frame) => 'dd' === $frame['function']);
+    }
+
+    public function optional(\ReflectionClass $reflection): bool
+    {
+        return array_all($reflection->getConstructor()?->getParameters() ?? [], fn ($parameter) => $parameter->isOptional());
+    }
+
+    public function local(\ReflectionClass $reflection): array
+    {
+        $parameters = $reflection->getConstructor()?->getParameters();
+        return array_map(fn ($local) => $local, $parameters ?? []);
+    }
+
+    public function nullable(\ReflectionClass $reflection): array
+    {
+        return array_map(fn ($maybe) => $maybe, $reflection->getConstructor()?->getParameters());
+    }
+
+    public function meta($socket): array
+    {
+        $meta = stream_get_meta_data($socket);
+        return array_map(fn ($value) => $value, $meta) + array_map(fn ($name) => $name, array_keys($meta));
+    }
+}"#;
+        let expected = source
+            .replace("fn ($frame)", "fn (array $frame)")
+            .replace("fn ($parameter)", "fn (\\ReflectionParameter $parameter)")
+            .replace("fn ($local)", "fn (\\ReflectionParameter $local)")
+            .replace("fn ($name)", "fn (string $name)");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
+
     #[test]
     fn types_items_declared_by_the_class() {
         let source = r#"<?php

@@ -539,6 +539,19 @@ pub fn method_return_type(class_name: &str, method_name: &str) -> Option<&'stati
     })
 }
 
+/// The array a native function returns as PHPStan's function map documents it beyond the native `array`, items read
+/// by their native type: debug_backtrace() gives a list of frames, stream_get_meta_data() a shape of string keys.
+pub fn documented_return_type(name: &str) -> Option<&'static str> {
+    let name = name.trim_start_matches('\\');
+    if name.eq_ignore_ascii_case("debug_backtrace") {
+        Some("list<array>")
+    } else if name.eq_ignore_ascii_case("stream_get_meta_data") {
+        Some("array<string, mixed>")
+    } else {
+        None
+    }
+}
+
 /// The declared type of the items of the array a native class's method returns, as Rector reads them.
 pub fn method_array_items(class_name: &str, method_name: &str) -> Option<&'static str> {
     let class_name = class_name.strip_prefix('\\').unwrap_or(class_name).to_lowercase();

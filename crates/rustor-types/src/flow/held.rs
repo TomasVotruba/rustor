@@ -63,7 +63,7 @@ impl<'a> Flow<'a, '_> {
     }
 
     /// The type of a walked expression, or what PHPStan reads it as beyond the native type.
-    fn documented_value(&self, expr: &Node<'a>) -> Option<Type> {
+    pub(super) fn documented_value(&self, expr: &Node<'a>) -> Option<Type> {
         let held = match expr {
             Node::ExprBrackets(brackets) => return self.documented_value(brackets.expr.as_ref()?),
             Node::ExprVariable(variable) => {
