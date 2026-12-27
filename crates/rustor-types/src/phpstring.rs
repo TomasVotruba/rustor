@@ -304,6 +304,11 @@ pub fn parses_as_float(text: &str) -> bool {
     trimmed.parse::<f64>().is_ok_and(f64::is_finite)
 }
 
+/// Whether a quoted literal holds a string PHP never reads as a number.
+pub fn is_non_numeric_literal(raw: &[u8]) -> bool {
+    decode(raw).is_some_and(|(value, _)| !parses_as_float(&String::from_utf8_lossy(&value)))
+}
+
 /// Whether text after `0x` is a hexadecimal float, which requires a `p` exponent.
 fn parses_as_hex_float(hex: &str) -> bool {
     let hex = hex.replace('_', "");

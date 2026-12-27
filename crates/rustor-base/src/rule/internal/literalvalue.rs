@@ -288,12 +288,7 @@ pub fn is_non_numeric_string(expr: &Node<'_>) -> bool {
         // it returns one of a few words
         Node::ExprFunctionCall(call) => single_name_part(call.function.as_ref())
             .is_some_and(|part| text(part.value).eq_ignore_ascii_case("gettype")),
-        Node::ScalarString(literal) => {
-            let Some((value, _)) = phpstring::decode(literal.value.unwrap_or_default()) else {
-                return false;
-            };
-            !phpstring::parses_as_float(&String::from_utf8_lossy(&value))
-        }
+        Node::ScalarString(literal) => phpstring::is_non_numeric_literal(literal.value.unwrap_or_default()),
         _ => false,
     }
 }

@@ -17,6 +17,7 @@ use crate::funccall::single_name_part;
 use crate::nativeclass;
 use crate::nodeutil::{has_modifier_in, identifier_name, name_text, text};
 use crate::nodewalk::inspect;
+use crate::phpstring;
 
 mod doctypes;
 mod hierarchy;
@@ -212,6 +213,9 @@ struct Class {
     method_tags: Vec<String>,
 }
 
+/// Constants fetching one another followed before giving up.
+const MAX_FETCHED_CONSTANTS: usize = 8;
+
 /// What a class constant declares, for a rule that writes its value out
 /// elsewhere.
 #[derive(Debug, Clone, Default)]
@@ -236,6 +240,10 @@ pub struct ClassConstant {
     pub type_name: String,
     /// The type PHPStan reads the value as, `true`, `false` and `null` apart; empty when it cannot be told.
     pub value_type: &'static str,
+    /// Whether the value is a string PHP never reads as a number, as `'text'` or `Foo::class`.
+    pub is_non_numeric_string: bool,
+    /// The class and the name of the constant the value fetches, as in `const A = Foo::B`.
+    fetched: Option<(String, String)>,
 }
 
 /// What an enum declares.
@@ -254,6 +262,8 @@ pub struct ConstantScalar {
     pub type_name: &'static str,
     /// Whether it is the int 0
     pub is_zero: bool,
+    /// Whether it is a string PHP never reads as a number
+    pub is_non_numeric_string: bool,
 }
 
 /// The declarations of every collected file.
@@ -1198,7 +1208,10 @@ impl Collector {
                     }
                 }
                 Node::StmtPropertyList(member) => record_properties(&mut declared, member),
-                Node::StmtClassConstList(member) => record_constants(&mut declared, member),
+                Node::StmtClassConstList(member) => {
+                    record_constants(&mut declared, member);
+                    record_class_constants(&mut declared, member, name);
+                }
                 _ => {}
             }
         }
@@ -1854,6 +1867,7 @@ fn constant_scalar(expr: Option<&Node<'_>>) -> Option<ConstantScalar> {
     let scalar = |type_name| ConstantScalar {
         type_name,
         is_zero: false,
+        is_non_numeric_string: is_non_numeric_string(expr),
     };
     match expr {
         Node::ScalarLnumber(_) => {
@@ -1861,6 +1875,7 @@ fn constant_scalar(expr: Option<&Node<'_>>) -> Option<ConstantScalar> {
             (literal.kind == LiteralKind::Int).then(|| ConstantScalar {
                 type_name: "int",
                 is_zero: literal.value == "0",
+                is_non_numeric_string: false,
             })
         }
         Node::ScalarDnumber(_) => Some(scalar("float")),
@@ -2926,6 +2941,11 @@ fn record_class_constants(declared: &mut Class, list: &php_parser::ast::StmtClas
                 }
                 value => value_type(value),
             },
+            is_non_numeric_string: constant.expr.as_ref().is_some_and(is_non_numeric_string),
+            fetched: constant
+                .expr
+                .as_ref()
+                .and_then(|expr| fetched_constant(expr, class_fqn)),
             ..ClassConstant::default()
         };
         if let Some(Node::ExprArray(array)) = &constant.expr {
@@ -2954,6 +2974,31 @@ fn value_type(value: Option<&Node<'_>>) -> &'static str {
         }
         Some(expr @ Node::ExprConstFetch(_)) if literal_of(expr).kind == LiteralKind::Bool => "bool",
         _ => "",
+    }
+}
+
+/// Whether an expression is a string literal PHP never reads as a number, or a class name.
+pub(crate) fn is_non_numeric_string(expr: &Node<'_>) -> bool {
+    match expr {
+        Node::ScalarString(literal) => phpstring::is_non_numeric_literal(literal.value.unwrap_or_default()),
+        Node::ExprClassConstFetch(fetch) => {
+            identifier_name(fetch.r#const.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("class"))
+        }
+        _ => false,
+    }
+}
+
+/// The class and the name of the constant a constant value fetches; None for any other value.
+fn fetched_constant(value: &Node<'_>, class_fqn: &str) -> Option<(String, String)> {
+    let Node::ExprClassConstFetch(fetch) = value else {
+        return None;
+    };
+    let name = identifier_name(fetch.r#const.as_ref())?;
+    let class = resolved_name(fetch.class.as_ref()?)?;
+    match class.to_ascii_lowercase().as_str() {
+        "self" => Some((class_fqn.to_string(), name.to_string())),
+        "class" | "parent" | "static" => None,
+        _ => Some((class.to_string(), name.to_string())),
     }
 }
 
@@ -3025,8 +3070,22 @@ fn portable_value(recorded: &mut ClassConstant, value: &Node<'_>, namespace: &st
 type TraitConstants = (HashSet<String>, Vec<String>);
 
 impl Collector {
+    /// The constant that holds the value of a class constant: itself, or the one it fetches in the end.
+    pub fn valued_constant(&self, class_fqn: &str, constant_name: &str) -> Option<&ClassConstant> {
+        let mut constant = self.class_constant(class_fqn, constant_name)?;
+        // a constant fetching itself never ends
+        for _ in 0..MAX_FETCHED_CONSTANTS {
+            let Some((class, name)) = &constant.fetched else {
+                return Some(constant);
+            };
+            constant = self.class_constant(class, name)?;
+        }
+        None
+    }
+
     /// The constant an object of the class reads by the name: its own
-    /// declaration, else the first one walking up its parents. None when a
+    /// declaration, else the first one walking up its parents. One of an interface
+    /// is only read from its own declaration. None when a
     /// class on the way is unknown or declared twice, uses a trait that may declare it, or when
     /// nothing declares the constant.
     pub fn class_constant(&self, class_fqn: &str, constant_name: &str) -> Option<&ClassConstant> {
@@ -3037,11 +3096,14 @@ impl Collector {
                 return None;
             }
             let declaration = self.class(&name)?;
-            if declaration.ambiguous || declaration.is_interface {
+            if declaration.ambiguous {
                 return None;
             }
             if let Some(constant) = declaration.class_constants.get(constant_name) {
                 return Some(constant);
+            }
+            if declaration.is_interface {
+                return None;
             }
             if declaration.uses_traits && !self.traits_lack_constant(declaration, constant_name) {
                 return None;

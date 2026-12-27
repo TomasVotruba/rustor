@@ -39,6 +39,8 @@ pub struct TypeMap {
     documented: HashMap<usize, Type>,
     /// The expression each variable read was assigned, by id.
     values: HashMap<usize, usize>,
+    /// The constant fetches that read a string PHP never reads as a number.
+    non_numeric: HashSet<usize>,
 }
 
 impl TypeMap {
@@ -57,6 +59,7 @@ impl TypeMap {
             bounds: HashMap::new(),
             documented: HashMap::new(),
             values: HashMap::new(),
+            non_numeric: HashSet::new(),
             aside: false,
             last: None,
             class: ClassScope::default(),
@@ -81,6 +84,7 @@ impl TypeMap {
             bounds: flow.bounds,
             documented: flow.documented,
             values: flow.values,
+            non_numeric: flow.non_numeric,
         }
     }
 
@@ -90,6 +94,14 @@ impl TypeMap {
             Node::ExprBrackets(brackets) => self.value_id(brackets.expr.as_ref()?),
             _ => self.values.get(&node_id(expr)).copied(),
         }
+    }
+
+    /// Whether an expression is a constant holding a string PHP never reads as a number, or a variable assigned one.
+    pub fn is_non_numeric_constant(&self, expr: &Node<'_>) -> bool {
+        self.non_numeric.contains(&node_id(expr))
+            || self
+                .value_id(expr)
+                .is_some_and(|value| self.non_numeric.contains(&value))
     }
 
     /// The type of an expression of the walked tree; None when the pass did not prove it.
@@ -211,6 +223,8 @@ struct ClassScope {
     readonly_properties: Rc<HashSet<String>>,
     /// The types of the constants declared here, by name.
     constants: HashMap<String, Type>,
+    /// The ones holding a string PHP never reads as a number.
+    non_numeric_constants: HashSet<String>,
 }
 
 /// What reaches the end and the next round of a loop or `switch` by `break` and `continue`.
@@ -229,6 +243,7 @@ struct Flow<'a, 's> {
     bounds: HashMap<usize, Type>,
     documented: HashMap<usize, Type>,
     values: HashMap<usize, usize>,
+    non_numeric: HashSet<usize>,
     /// Whether the walk is in code no path reaches, which only gets bounds.
     aside: bool,
     /// Where the last path ended.

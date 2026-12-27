@@ -9,7 +9,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use super::facts::Facts;
 use super::{Atom, ClassScope, Env, Flow, Items, Jump, Place, Type, join};
 use crate::boolexpr;
-use crate::classsignature::type_of;
+use crate::classsignature::{is_non_numeric_string, type_of};
 use crate::nativefunction;
 use crate::nodeutil::{has_modifier_in, identifier_name, name_text, node_id, text};
 
@@ -534,6 +534,10 @@ impl<'a> Flow<'a, '_> {
                 && let Some(name) = identifier_name(constant.name.as_ref())
             {
                 self.class.constants.insert(name.to_string(), value);
+                let holds_text = |expr| is_non_numeric_string(expr) || self.non_numeric.contains(&node_id(expr));
+                if constant.expr.as_ref().is_some_and(holds_text) {
+                    self.class.non_numeric_constants.insert(name.to_string());
+                }
             }
         }
     }
