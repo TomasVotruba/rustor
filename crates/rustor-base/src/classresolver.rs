@@ -16,7 +16,6 @@ use crate::classsignature::{self, Collector, Method};
 use crate::rule::internal::docblock::{doc_comment, method_leading_token, parse};
 use crate::rule::internal::docclass::ClassHierarchy;
 use crate::rule::internal::methodreturn::{always_returns, collect_returns, is_written, type_text};
-use crate::rule::internal::methodvoid::takes_void;
 use crate::rule::internal::nodeutil::{has_modifier, identifier_name, text};
 use crate::rule::internal::nodewalk::inspect;
 use crate::rule::internal::propertywrite;
@@ -30,8 +29,6 @@ pub struct Override {
     pub method: Method,
     /// Whether the body returns a value or yields in its own scope.
     pub returns_value: bool,
-    /// Whether the void rules type it, visibility aside, see [`takes_void`].
-    pub takes_void: bool,
     /// The native return type with class names fully qualified, or the one every return gives it plainly: a
     /// string, an array, an int, a float or a class created with `new`.
     pub return_type: Option<String>,
@@ -847,10 +844,8 @@ fn class_data(class_fqn: &str, parent: String, node: &StmtClass<'_>) -> ClassDat
             method_name.to_string(),
             modifiers_visibility(method.modifiers.as_deref()),
         );
-        data.overrides.insert(
-            method_name.to_string(),
-            override_of(class_fqn, method_name, node, method),
-        );
+        data.overrides
+            .insert(method_name.to_string(), override_of(class_fqn, method_name, method));
 
         // a variadic swallows any argument count, so it is left unrecorded
         if is_variadic(method.params.as_deref()) {
@@ -866,7 +861,7 @@ fn class_data(class_fqn: &str, parent: String, node: &StmtClass<'_>) -> ClassDat
     data
 }
 
-fn override_of(class_fqn: &str, method_name: &str, class: &StmtClass<'_>, node: &StmtClassMethod<'_>) -> Override {
+fn override_of(class_fqn: &str, method_name: &str, node: &StmtClassMethod<'_>) -> Override {
     let method = classsignature::method(node).unwrap_or_else(|| Method {
         name: method_name.to_string(),
         visibility: modifiers_visibility(node.modifiers.as_deref()).to_string(),
@@ -875,7 +870,6 @@ fn override_of(class_fqn: &str, method_name: &str, class: &StmtClass<'_>, node: 
     Override {
         class_fqn: class_fqn.to_string(),
         returns_value: returns_value(node),
-        takes_void: takes_void(class, node),
         return_type: if method.return_type.text.is_empty() {
             plain_return_type(node)
         } else {

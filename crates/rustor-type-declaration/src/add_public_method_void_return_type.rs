@@ -1,9 +1,8 @@
 //! Adds a `void` return type to a public method that never returns a value and
 //! is not a generator. Requires PHP 7.1+.
 //!
-//! A method is held back when a subclass overrides it returning a value, when
-//! its subclasses cannot be proven, and when it is an empty hook of an
-//! extendable class or a trait.
+//! A method is held back when it is an empty hook of an extendable class or a
+//! trait. As in Rector, a subclass overriding it returning a value does not.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -16,7 +15,7 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::methodreturn::file_registry;
 use rustor_base::rule::internal::methodvoid::{
-    is_overridable_hook, is_public, override_keeps_void, type_methods, unresolved_trait_may_declare,
+    is_overridable_hook, is_public, type_methods, unresolved_trait_may_declare,
 };
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect, token_comments};
@@ -36,8 +35,7 @@ impl AddPublicMethodVoidReturnType {
         }
     }
 
-    /// Resolves subclasses against project-wide data, so an override declared
-    /// in another file blocks the change.
+    /// Resolves the traits of a class against project-wide data.
     pub fn with_registry(php_version: Option<Version>, class_registry: Arc<Registry>) -> Self {
         AddPublicMethodVoidReturnType {
             php_version,
@@ -89,9 +87,8 @@ fn typed_method_count(root: &Node<'_>) -> usize {
     count
 }
 
-/// The public methods a subclass overrides returning a value, those whose
-/// subclasses cannot be proven, and the empty ones of a trait, a hook the
-/// using class may override returning a value.
+/// The public methods held back: the empty ones of a trait or an extendable class, a hook a subclass may override
+/// returning a value, and those an unscanned trait may declare.
 fn overridden_methods<'a>(root: &Node<'a>, class_registry: &Registry) -> HashSet<*const StmtClassMethod<'a>> {
     let mut overridden = HashSet::new();
     inspect(root, &mut |node| {
@@ -135,8 +132,7 @@ fn collect_class<'a>(
     }
 }
 
-/// Whether no subclass, scanned or not, can clash with a `void` on the method.
-/// An override that is `void` already, or gets it in the same run, is safe.
+/// Whether the method may take `void`. Like Rector, an override returning a value does not hold it back.
 fn override_safe(
     class: &StmtClass<'_>,
     method: &StmtClassMethod<'_>,
@@ -150,16 +146,7 @@ fn override_safe(
     let (Some(class_fqn), Some(method_name)) = (class_fqn, identifier_name(method.name.as_ref())) else {
         return false;
     };
-    if unresolved_trait_may_declare(class_registry, class_fqn, method_name) {
-        return false;
-    }
-    class_registry
-        .descendant_overrides(class_fqn, method_name)
-        .is_some_and(|overrides| {
-            overrides
-                .iter()
-                .all(|r#override| override_keeps_void(r#override, class_registry, |visibility| visibility == "public"))
-        })
+    !unresolved_trait_may_declare(class_registry, class_fqn, method_name)
 }
 
 /// A body holding a comment is not empty, as Rector reads it.
@@ -712,7 +699,7 @@ abstract class Logger
     abstract public function record($message);
 }"#,
             ),
-            // keeps a method a subclass overrides returning a value, where void would be a fatal error
+            // types a method a subclass overrides returning a value, as Rector does
             (
                 r#"<?php
 class CommonController
@@ -733,7 +720,7 @@ class StandardController extends CommonController
                 r#"<?php
 class CommonController
 {
-    public function setListFilters($name = null)
+    public function setListFilters($name = null): void
     {
         $this->session->set($name);
     }

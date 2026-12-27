@@ -16,7 +16,7 @@ use super::methodnever::{body_statements, extends_short_name, never_returns, yie
 use super::methodreturn::{add_type, collect_returns, is_magic_besides_invoke};
 use super::nodeutil::{has_modifier, identifier_name, is_return_type_forbidden};
 use super::nodewalk::{inspect, inspect_mut, token_comments};
-use crate::classresolver::{Override, Registry};
+use crate::classresolver::Registry;
 
 /// Framework base classes by short name, with the methods whose non-void
 /// return type they fix: Symfony's `Command::execute(): int`.
@@ -49,26 +49,6 @@ fn is_typeable<'a>(method: &StmtClassMethod<'a>, accept: &dyn Fn(&StmtClassMetho
         return false;
     }
     !is_return_type_forbidden(method) && !returns_value_or_yields(body_statements(body))
-}
-
-/// Whether the void rules type the method declared in the class, visibility
-/// and subclasses aside: what a parent relies on when a subclass overrides it.
-pub fn takes_void(class: &StmtClass<'_>, method: &StmtClassMethod<'_>) -> bool {
-    if !is_typeable(method, &|_| true) || is_overridable_hook(class, method) || is_contract_method(class, method) {
-        return false;
-    }
-    !is_held(method, Some(class))
-}
-
-/// Whether a subclass override keeps `void` on its parent legal: it declares
-/// `void`, or the same rule types it, which needs a visibility accept allows.
-pub fn override_keeps_void(r#override: &Override, class_registry: &Registry, accept: impl Fn(&str) -> bool) -> bool {
-    if r#override.method.return_type.text.eq_ignore_ascii_case("void") {
-        return true;
-    }
-    r#override.takes_void
-        && accept(&r#override.method.visibility)
-        && !unresolved_trait_may_declare(class_registry, &r#override.class_fqn, &r#override.method.name)
 }
 
 /// Whether an unscanned trait may declare the method abstract. An override of
