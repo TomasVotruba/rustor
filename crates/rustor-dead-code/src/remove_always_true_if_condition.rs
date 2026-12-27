@@ -331,6 +331,86 @@ mod tests {
     }
 
     #[test]
+    fn unwraps_a_check_of_a_variable_passed_to_a_callable_taking_nothing_by_reference() {
+        check(
+            r"<?php
+final class Cache
+{
+    public function get(callable $callback, $item, $untyped)
+    {
+        $save = true;
+        $item->set($callback($item, $save));
+        if ($save) {
+            $this->save($item);
+        }
+        $keep = true;
+        $untyped($keep);
+        if ($keep) {
+            $this->save($item);
+        }
+    }
+
+    public function closures($item)
+    {
+        $byReference = function (&$value) {
+            $value = false;
+        };
+        $byValue = fn ($value) => $value;
+        $save = true;
+        $byReference($save);
+        if ($save) {
+            $this->save($item);
+        }
+        $keep = true;
+        $byValue($keep);
+        if ($keep) {
+            $this->save($item);
+        }
+    }
+
+    private function save($item): bool
+    {
+        return (bool) $item;
+    }
+}",
+            r"<?php
+final class Cache
+{
+    public function get(callable $callback, $item, $untyped)
+    {
+        $save = true;
+        $item->set($callback($item, $save));
+        $this->save($item);
+        $keep = true;
+        $untyped($keep);
+        $this->save($item);
+    }
+
+    public function closures($item)
+    {
+        $byReference = function (&$value) {
+            $value = false;
+        };
+        $byValue = fn ($value) => $value;
+        $save = true;
+        $byReference($save);
+        if ($save) {
+            $this->save($item);
+        }
+        $keep = true;
+        $byValue($keep);
+        $this->save($item);
+    }
+
+    private function save($item): bool
+    {
+        return (bool) $item;
+    }
+}",
+        );
+    }
+
+    #[test]
     fn unwraps_an_if_comparing_two_literals() {
         check(
             "<?php\nclass SomeClass\n{\n    public function go()\n    {\n        if (true === true) {\n            echo 'test';\n            echo 'test 2';\n        }\n\n        return 'hello';\n    }\n}",

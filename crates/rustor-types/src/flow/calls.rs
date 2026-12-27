@@ -26,7 +26,7 @@ impl<'a> Flow<'a, '_> {
                 callee = self.optional(call.function.as_ref());
             }
             // an object called is its `__invoke()`
-            if let Some(callee) = callee
+            if let Some(callee) = &callee
                 && let [atom @ Atom::Class(class)] = callee.atoms()
                 && !class.eq_ignore_ascii_case("Closure")
                 && let Some(receiver) = self.receiver(&atom.clone().into())
@@ -36,7 +36,15 @@ impl<'a> Flow<'a, '_> {
             let returned = self
                 .held_name_call(call.function.as_ref())
                 .filter(|_| !is_first_class_callable(arguments.unwrap_or_default()));
-            self.unknown_arguments(arguments, |_, _| true);
+            match self.called_closure(call.function.as_ref()) {
+                Some(parameters) => self.unknown_arguments(arguments, |position, named| {
+                    by_reference(parameters.iter().copied(), position, named)
+                }),
+                None => {
+                    let may_be_closure = self.may_hold_closure(call.function.as_ref(), callee.as_ref());
+                    self.unknown_arguments(arguments, |_, _| may_be_closure);
+                }
+            }
             return returned;
         };
         let name = text(part.value);
@@ -112,6 +120,39 @@ impl<'a> Flow<'a, '_> {
             return self.project_function_call(name, call);
         };
         self.called(name, Type::parse(known)?)
+    }
+
+    /// The parameters of the closure or arrow function a call calls, written there or assigned to the variable called.
+    fn called_closure(&self, callee: Option<&Node<'a>>) -> Option<Vec<(&'a str, bool, bool)>> {
+        let id = match callee? {
+            Node::ExprBrackets(brackets) => return self.called_closure(brackets.expr.as_ref()),
+            Node::ExprVariable(variable) => *self
+                .env
+                .as_ref()?
+                .values
+                .get(identifier_name(variable.name.as_ref())?)?,
+            callee => node_id(callee),
+        };
+        self.closure_parameters.get(&id).cloned()
+    }
+
+    /// Whether a callee may be a function whose parameters PHPStan knows, and so takes some arguments by reference: a
+    /// `Closure`, a function name assigned, or a variable the pass does not follow. PHPStan takes none of a `callable`,
+    /// another string or a mixed.
+    fn may_hold_closure(&self, callee: Option<&Node<'a>>, known: Option<&Type>) -> bool {
+        let unknown_function = match callee {
+            Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()).is_none_or(|name| {
+                !self.facts.tracks(name) || self.env.as_ref().is_some_and(|env| env.names.contains_key(name))
+            }),
+            _ => false,
+        };
+        unknown_function
+            || known.is_some_and(|known| {
+                known
+                    .atoms()
+                    .iter()
+                    .any(|atom| matches!(atom, Atom::Class(class) if class.eq_ignore_ascii_case("Closure")))
+            })
     }
 
     /// What a value piped into a native function gives, `$value |> strlen(...)`.
