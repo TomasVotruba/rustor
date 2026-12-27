@@ -2041,7 +2041,8 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(
             this_call_on_static_method_to_static_call::ThisCallOnStaticMethodToStaticCall::with_version(
                 data.php_version,
-            ),
+            )
+            .with_class_registry(data.registry()),
         ),
         Box::new(this_class_to_static_class::ThisClassToStaticClass::new(
             data.php_version,
