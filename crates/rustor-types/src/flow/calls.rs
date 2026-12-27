@@ -6,9 +6,10 @@ use php_parser::ast::{ExprFunctionCall, ExprStaticCall, ExprStaticPropertyFetch,
 use php_parser::visitor::nsresolver::resolved_name;
 
 use super::held::mapped;
+use super::statements::is_null;
 use super::{Atom, Env, Flow, Items, Place, Type};
-use crate::callarg::{is_first_class_callable, string_value};
-use crate::classsignature::Method;
+use crate::callarg::{is_first_class_callable, positional_arguments, string_value};
+use crate::classsignature::{Method, TemplatedReturn};
 use crate::funccall::single_name_part;
 use crate::nativeclass;
 use crate::nativefunction;
@@ -266,7 +267,12 @@ impl<'a> Flow<'a, '_> {
 
     /// The type PHPStan reads a method call as by the method's `@return`: the classes it names where the method
     /// declares no type, or the array by its items where it declares `array` or nothing, or those of a built-in method.
-    pub(super) fn documented_return(&self, object: Option<&Type>, method: Option<&Node<'_>>) -> Option<Type> {
+    pub(super) fn documented_return(
+        &self,
+        object: Option<&Type>,
+        method: Option<&Node<'_>>,
+        arguments: Option<&[Node<'a>]>,
+    ) -> Option<Type> {
         let receiver = self.receiver(object?)?;
         let name = identifier_name(method)?;
         let signatures = self.signatures?;
@@ -285,6 +291,9 @@ impl<'a> Flow<'a, '_> {
             return Some(classes);
         }
         let (key, items) = match declared {
+            Some(declared) if declared.doc_return_array_items.is_empty() => {
+                return self.templated_return(declared.doc_return_templated.as_ref()?, arguments);
+            }
             Some(declared) => (
                 Type::parse(&declared.doc_return_array_keys),
                 Type::parse(&declared.doc_return_array_items)?,
@@ -301,6 +310,54 @@ impl<'a> Flow<'a, '_> {
             })))
             .into(),
         )
+    }
+
+    /// The array a method documents in terms of its templates, each read as the class a `Foo::class` argument names
+    /// for a `class-string<T>` parameter, else as its bound; a conditional on a parameter by whether it is null.
+    fn templated_return(&self, templated: &TemplatedReturn, arguments: Option<&[Node<'a>]>) -> Option<Type> {
+        let arguments = positional_arguments(arguments.unwrap_or_default())?;
+        let argument = |position: usize| arguments.get(position).and_then(|argument| argument.expr.as_ref());
+        let returned = match &templated.when_null {
+            Some((position, when_null)) => match argument(*position) {
+                None => when_null,
+                Some(expr) if is_null(expr) => when_null,
+                Some(expr)
+                    if self
+                        .types
+                        .get(&node_id(expr))
+                        .is_some_and(|known| !known.atoms().contains(&Atom::Null)) =>
+                {
+                    &templated.returned
+                }
+                Some(_) => return None,
+            },
+            None => &templated.returned,
+        };
+        let replace = |name: &str| {
+            let (_, position, bound) = templated.templates.iter().find(|(template, ..)| template == name)?;
+            let passed = position.and_then(argument).and_then(|expr| self.passed_class(expr));
+            Some(match passed {
+                Some(class) => class,
+                None => Type::parse(bound),
+            })
+        };
+        let array = Type::parse(returned)?.replace_classes(&replace)?;
+        matches!(array.atoms(), [Atom::Array(Some(_))]).then_some(array)
+    }
+
+    /// The class a `class-string<T>` argument names: `Foo::class` or a value known to be one, None inside for a class
+    /// not known here, as `static::class`; None where PHPStan reads the bound.
+    fn passed_class(&self, expr: &Node<'a>) -> Option<Option<Type>> {
+        if let Node::ExprClassConstFetch(fetch) = expr
+            && identifier_name(fetch.r#const.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("class"))
+        {
+            let class = match fetch.class.as_ref()? {
+                class @ (Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_)) => self.class_atom(class),
+                _ => None,
+            };
+            return Some(class.filter(|class| matches!(class, Atom::Class(_))).map(Type::from));
+        }
+        self.class_string_class(expr).map(|class| Some(class.into()))
     }
 
     /// Takes back what is known of the properties a method call may change: those of its object and of the objects

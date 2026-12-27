@@ -281,6 +281,38 @@ impl Type {
         self.0.sort_by_key(position);
     }
 
+    /// The type with each class `replace` names swapped for the type it gives, items included; None where it gives
+    /// none.
+    pub fn replace_classes(&self, replace: &dyn Fn(&str) -> Option<Option<Type>>) -> Option<Type> {
+        let mut replaced = Type::never();
+        for atom in &self.0 {
+            let swap = |known: &Option<Type>| match known {
+                Some(known) => known.replace_classes(replace).map(Some),
+                None => Some(None),
+            };
+            let next: Type = match atom {
+                Atom::Class(name) => match replace(name) {
+                    Some(swapped) => swapped?,
+                    None => atom.clone().into(),
+                },
+                Atom::ClassString(Some(name)) if replace(name).is_some() => Atom::ClassString(None).into(),
+                Atom::Array(Some(items)) => Atom::Array(Some(Rc::new(Items {
+                    key: swap(&items.key)?,
+                    value: swap(&items.value)?,
+                })))
+                .into(),
+                Atom::Iterable(Some(items)) => Atom::Iterable(Some(Rc::new(Items {
+                    key: swap(&items.key)?,
+                    value: swap(&items.value)?,
+                })))
+                .into(),
+                atom => atom.clone().into(),
+            };
+            replaced = replaced.union(&next);
+        }
+        Some(replaced)
+    }
+
     pub fn keep(&self, keep: impl Fn(&Atom) -> bool) -> Type {
         Type(self.0.iter().filter(|atom| keep(atom)).cloned().collect())
     }

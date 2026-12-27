@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use php_parser::ast::{Node, StmtClassMethod, StmtFunction, StmtPropertyList, StmtTrait};
 use php_parser::token::{Token, TokenId};
 
-use super::{Class, Collector, Method, method, normalize};
+use super::{Class, Collector, Method, TemplatedReturn, method, normalize};
 use crate::docclass::Imports;
 use crate::flow;
 use crate::nodeutil::{has_modifier_in, identifier_name, text};
@@ -42,12 +42,118 @@ pub(super) fn record_doc_return(method: &mut Method, node: &StmtClassMethod<'_>,
     let Some(type_text) = returned else {
         return;
     };
+    if method.doc_return_array_items.is_empty() {
+        method.doc_return_templated = templated_return(node, doc, class_doc, imports);
+    }
     method.doc_return_type = resolve_doc_type(type_text, imports).unwrap_or_default();
     method.doc_return_item_type = item_doc_type(type_text, imports).unwrap_or_default();
     method.returns_template = type_text
         .trim_start_matches('?')
         .split('|')
         .any(|member| declares_template(doc, member) || declares_template(class_doc, member));
+}
+
+/// The array a method's `@return` documents in terms of its own `@template` tags, alone or in a
+/// `($name is null ? A : B)` conditional; none where it names no template of the method, or one of the class.
+fn templated_return(
+    node: &StmtClassMethod<'_>,
+    doc: &str,
+    class_doc: &str,
+    imports: &Imports,
+) -> Option<TemplatedReturn> {
+    let tags: Vec<_> = doc.split('\n').filter_map(crate::docblock::parse_tag_line).collect();
+    let templates: Vec<(&str, &str)> = tags
+        .iter()
+        .filter(|tag| {
+            let name = tag.name.trim_start_matches("@phpstan-").trim_start_matches("@psalm-");
+            matches!(name.trim_start_matches('@'), "template" | "template-covariant")
+        })
+        .filter_map(|tag| {
+            let (name, rest) = tag.description.split_once(' ').unwrap_or((&tag.description, ""));
+            let bound = rest.trim_start().strip_prefix("of ").map_or("", str::trim);
+            (!name.is_empty()).then_some((name, cut_doc_type(bound).0))
+        })
+        .collect();
+    if templates.is_empty() {
+        return None;
+    }
+    let returned = ["@phpstan-return", "@psalm-return", "@return"]
+        .iter()
+        .find_map(|tag| raw_tag_type(doc, tag))?;
+    let names_template = std::cell::Cell::new(false);
+    let names_class_template = std::cell::Cell::new(false);
+    let resolve = |name: &str| {
+        if templates.iter().any(|(template, _)| *template == name) {
+            names_template.set(true);
+            return name.to_string();
+        }
+        if declares_template(class_doc, name) {
+            names_class_template.set(true);
+        }
+        match name.strip_prefix('\\') {
+            Some(rest) => rest.to_string(),
+            None => imports.resolve(name).unwrap_or_else(|| name.to_string()),
+        }
+    };
+    let read =
+        |type_text: &str| flow::Type::parse_doc(type_text.trim(), &resolve).map(|known| known.members().join("|"));
+    let position = |variable: &str| {
+        node.params.iter().flatten().position(|parameter| {
+            matches!(parameter, Node::Parameter(parameter)
+                if parameter.variadic_tkn.is_none()
+                    && matches!(&parameter.var, Some(Node::ExprVariable(variable_node))
+                        if identifier_name(variable_node.name.as_ref()) == Some(variable)))
+        })
+    };
+    let (returned, when_null) = match returned.strip_prefix('(').and_then(|inner| inner.strip_suffix(')')) {
+        Some(conditional) => {
+            let (variable, rest) = conditional.split_once(' ')?;
+            let (is_null, rest) = match rest.trim_start().strip_prefix("is null ?") {
+                Some(rest) => (true, rest),
+                None => (false, rest.trim_start().strip_prefix("is not null ?")?),
+            };
+            let [when_true, when_false] = split_top_level(rest, ':')[..] else {
+                return None;
+            };
+            let (when_null, otherwise) = if is_null {
+                (when_true, when_false)
+            } else {
+                (when_false, when_true)
+            };
+            (read(otherwise)?, Some((position(variable)?, read(when_null)?)))
+        }
+        None => (read(returned)?, None),
+    };
+    if !names_template.get() || names_class_template.get() {
+        return None;
+    }
+    let parsed = crate::docblock::parse(doc);
+    let templates = templates
+        .iter()
+        .map(|(name, bound)| {
+            let class_string = format!("class-string<{name}>");
+            let parameter = parsed
+                .params
+                .iter()
+                .find(|parameter| {
+                    split_top_level(&parameter.r#type, '|')
+                        .iter()
+                        .any(|member| member.trim() == class_string)
+                })
+                .and_then(|parameter| position(parameter.name.trim_start_matches(['&', '.'])));
+            let bound = if bound.is_empty() {
+                String::new()
+            } else {
+                read(bound).unwrap_or_default()
+            };
+            (name.to_string(), parameter, bound)
+        })
+        .collect();
+    Some(TemplatedReturn {
+        returned,
+        when_null,
+        templates,
+    })
 }
 
 /// Whether a class docblock declares or imports a type alias of the name, `@phpstan-type Name ...` or alike.

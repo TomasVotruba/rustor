@@ -154,6 +154,21 @@ pub struct Method {
     pub documents_side_effects: bool,
     /// Set when the `@return` type names a `@template` of the method or its class-like.
     pub returns_template: bool,
+    /// The array the `@return` type gives in terms of the method's own templates, where it names one.
+    pub doc_return_templated: Option<TemplatedReturn>,
+}
+
+/// An array a method's `@return` documents in terms of its own templates, as the flow pass reads it: each template
+/// a class `\Name`.
+#[derive(Debug, Clone, Default)]
+pub struct TemplatedReturn {
+    /// The type returned, or the one returned when the parameter a `($name is null ? A : B)` checks is not null.
+    pub returned: String,
+    /// The position of the parameter that conditional checks, with the type returned when it is null.
+    pub when_null: Option<(usize, String)>,
+    /// Each template: its name, the position of the parameter documented `class-string<T>`, and its bound, empty for
+    /// mixed.
+    pub templates: Vec<(String, Option<usize>, String)>,
 }
 
 /// A method as an ancestor declares it, with the lowercased fully qualified

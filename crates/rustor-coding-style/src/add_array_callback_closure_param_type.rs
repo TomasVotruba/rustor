@@ -2762,6 +2762,68 @@ class Command
         );
     }
 
+    /// symfony/symfony: HandleMessageMiddleware maps `$envelope->all(HandledStamp::class)`, which Envelope documents
+    /// `($stampFqcn is null ? array<...> : list<TStamp>)` for a `class-string<TStamp>` parameter.
+    #[test]
+    fn types_the_items_a_method_documents_by_its_class_string_template() {
+        let source = r#"<?php
+namespace App;
+interface StampInterface {}
+final class HandledStamp implements StampInterface { public function name(): string { return ''; } }
+final class Envelope
+{
+    /** @var array<class-string<StampInterface>, list<StampInterface>> */
+    private array $stamps = [];
+    /**
+     * @template TStamp of StampInterface
+     *
+     * @param class-string<TStamp>|null $stampFqcn
+     *
+     * @return ($stampFqcn is null ? array<class-string<StampInterface>, list<StampInterface>> : list<TStamp>)
+     */
+    public function all(?string $stampFqcn = null): array { return []; }
+    /**
+     * @template T of StampInterface
+     * @param class-string<T> $class
+     * @return list<T>
+     */
+    public function plain(string $class): array { return []; }
+    /**
+     * @template T of StampInterface
+     * @param class-string<T> $class
+     * @return T[]
+     */
+    public function brackets(string $class): array { return []; }
+}
+final class User
+{
+    public function run(Envelope $envelope): array
+    {
+        return [
+            array_any($envelope->all(HandledStamp::class), fn ($a) => $a->name() === ''),
+            array_map(fn ($b) => $b, $envelope->all()),
+            array_map(fn ($c) => $c, $envelope->plain(HandledStamp::class)),
+            array_map(fn ($d) => $d, $envelope->brackets(HandledStamp::class)),
+            array_map(fn ($e) => $e, $envelope->plain($this->klass())),
+        ];
+    }
+    private function klass(): string { return HandledStamp::class; }
+}"#;
+        let expected = source
+            .replace("fn ($a)", "fn (\\App\\HandledStamp $a)")
+            .replace("fn ($b)", "fn (array $b)")
+            .replace("fn ($c)", "fn (\\App\\HandledStamp $c)")
+            .replace("fn ($d)", "fn (\\App\\HandledStamp $d)")
+            .replace("fn ($e)", "fn (\\App\\StampInterface $e)");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
+
     /// symfony/symfony: MessengerPass maps the keys of BeforeAfterSorter::sortWithPriorities(), documented
     /// `array<string, int>`.
     #[test]

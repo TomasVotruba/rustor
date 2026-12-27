@@ -568,7 +568,8 @@ impl<'a> Flow<'a, '_> {
                     .and_then(|var| self.documented.get(&node_id(var)))
                     .map(Type::without_null)
                     .or(object);
-                let documented = self.documented_return(documented_object.as_ref(), call.method.as_ref());
+                let documented =
+                    self.documented_return(documented_object.as_ref(), call.method.as_ref(), call.args.as_deref());
                 self.document(expr, documented);
                 returned
             }
@@ -582,7 +583,7 @@ impl<'a> Flow<'a, '_> {
                 let object = object?;
                 let is_nullable = object.atoms().contains(&Atom::Null);
                 let documented = self
-                    .documented_return(called.as_ref(), call.method.as_ref())
+                    .documented_return(called.as_ref(), call.method.as_ref(), call.args.as_deref())
                     .map(|documented| {
                         if is_nullable {
                             documented.union(&Atom::Null.into())
@@ -615,7 +616,7 @@ impl<'a> Flow<'a, '_> {
                     .as_ref()
                     .and_then(|class| self.class_atom(class).or_else(|| self.class_string_class(class)))
                     .map(Type::from);
-                let documented = self.documented_return(class.as_ref(), call.call.as_ref());
+                let documented = self.documented_return(class.as_ref(), call.call.as_ref(), call.args.as_deref());
                 self.document(expr, documented);
                 returned
             }
