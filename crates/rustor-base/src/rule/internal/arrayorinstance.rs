@@ -1,10 +1,11 @@
 //! The fold shared by is-iterable and is-countable: `is_array($x) || $x instanceof Traversable`
 //! and its Countable twin each became a single built-in check.
 
-use php_parser::ast::{Arena, ExprFunctionCall, ExprInstanceOf, Node};
+use php_parser::ast::{Arena, ExprFunctionCall, ExprInstanceOf, IntoNode, Name, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 
 use super::funccall;
+use super::nodeutil::name_part;
 use super::nodewalk::{self, for_each_token, leading_token, token_comments, token_text};
 use super::sideeffect;
 
@@ -64,7 +65,16 @@ pub fn fold<'a>(arena: &'a Arena, node: &mut Node<'a>, class_name: &str, functio
         boolean_or.right.take()?
     };
     if let Node::ExprFunctionCall(function_call) = &mut call {
-        funccall::rename(arena, function_call, function);
+        // Rector builds a new unqualified name, dropping a leading backslash
+        let mut parts = php_parser::ast::Vec::new_in(arena);
+        parts.push(name_part(arena, function, None));
+        function_call.function = Some(
+            Name {
+                parts: Some(parts),
+                ..Default::default()
+            }
+            .node(arena),
+        );
     }
     nodewalk::set_leading_trivia(arena, &mut call, leading_trivia);
     Some(call)
