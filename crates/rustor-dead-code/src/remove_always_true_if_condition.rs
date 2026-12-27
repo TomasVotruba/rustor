@@ -475,6 +475,12 @@ mod tests {
     }
 
     #[test]
+    fn keeps_an_object_condition_whose_value_is_the_object_not_true() {
+        let source = "<?php\nfunction run(\\stdClass $object, bool $flag)\n{\n    if ($object) {\n        echo 1;\n    }\n    if ($object && $flag) {\n        echo 2;\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
     fn keeps_a_runtime_state_check() {
         check(
             "<?php\nif (class_exists('Foo')) {\n    echo 1;\n}",

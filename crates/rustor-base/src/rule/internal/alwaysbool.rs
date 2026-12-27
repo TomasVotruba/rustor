@@ -1,8 +1,9 @@
 //! Decides whether a condition always holds or never holds, from its syntax
 //! and the native types the flow pass proves: a true/false literal, `===`/`!==`
 //! between two such literals, null or two int literals, a type check such as
-//! is_int() on a variable of proven kind, an expression proven to hold an
-//! object, and `!` over any of these. It judges the value only; whether the
+//! is_int() on a variable of proven kind, and `!` over any of these or over an
+//! expression proven to hold an object. As in PHPStan, an object condition is
+//! the object, not true, though `!$object` is false. It judges the value only; whether the
 //! condition may be dropped is the caller's call.
 
 use php_parser::ast::{ExprFunctionCall, Node};
@@ -47,7 +48,7 @@ pub fn evaluate(resolver: &Types<'_>, condition: &Node<'_>) -> Value {
             return node
                 .expr
                 .as_ref()
-                .map_or(Value::Unknown, |expr| evaluate(resolver, expr).negate());
+                .map_or(Value::Unknown, |expr| truthiness(resolver, expr).negate());
         }
         Node::ExprConstFetch(_) => {
             if is_constant(condition, "true") {
@@ -64,11 +65,15 @@ pub fn evaluate(resolver: &Types<'_>, condition: &Node<'_>) -> Value {
         Node::ExprFunctionCall(call) => return type_check(resolver, call),
         _ => {}
     }
-    // an object is always truthy
-    if resolver.kind(condition) == Kind::Object {
-        return Value::True;
-    }
     Value::Unknown
+}
+
+/// What an expression always converts to as a bool: an object is always truthy, yet its value is the object, not true.
+fn truthiness(resolver: &Types<'_>, expr: &Node<'_>) -> Value {
+    match evaluate(resolver, expr) {
+        Value::Unknown if resolver.kind(expr) == Kind::Object => Value::True,
+        value => value,
+    }
 }
 
 /// Compares two literals, or null with a variable of proven kind, which is never null.
@@ -168,8 +173,11 @@ mod tests {
         let cases = [
             ("true", Value::True),
             ("!false", Value::True),
-            ("new Foo()", Value::True),
+            ("new Foo()", Value::Unknown),
+            ("$object", Value::Unknown),
             ("!new Foo()", Value::False),
+            ("!$object", Value::False),
+            ("!!$object", Value::True),
             ("true === true", Value::True),
             ("1 === 2", Value::False),
             ("null !== null", Value::False),
