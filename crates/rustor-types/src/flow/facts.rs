@@ -28,6 +28,8 @@ pub struct Facts<'a> {
     calls: HashMap<String, usize>,
     /// How often it calls one only to assign the result in a statement, where nothing checks the call.
     assigned_calls: HashMap<String, usize>,
+    /// The calls inside a condition, which may narrow a later one.
+    checked_calls: HashSet<String>,
 }
 
 impl<'a> Facts<'a> {
@@ -72,7 +74,9 @@ impl<'a> Facts<'a> {
     pub fn repeats_call(&self, name: &str) -> bool {
         let name = name.to_ascii_lowercase();
         let count = self.calls.get(&name).copied().unwrap_or_default();
-        count > 1 && count > self.assigned_calls.get(&name).copied().unwrap_or_default()
+        count > 1
+            && count > self.assigned_calls.get(&name).copied().unwrap_or_default()
+            && self.checked_calls.contains(&name)
     }
 
     fn read(&mut self, node: &Node<'a>) {
@@ -124,6 +128,13 @@ impl<'a> Facts<'a> {
             }
             _ => {}
         }
+        for condition in conditions(node) {
+            walk(condition, &mut |node| {
+                if let Some(name) = call_name(node) {
+                    self.checked_calls.insert(name.to_ascii_lowercase());
+                }
+            });
+        }
     }
 
     /// Stops tracking the variable an expression writes to, `$items` for `$items['key']`.
@@ -149,6 +160,34 @@ impl<'a> Facts<'a> {
             Some(Node::ExprBrackets(brackets)) => self.write_property(brackets.expr.as_ref()),
             _ => {}
         }
+    }
+}
+
+/// The expressions a node checks, whose calls PHPStan may narrow: the condition of a branch or loop, the operands
+/// of a boolean operator, the conditions of a `match` and what `assert()` takes.
+fn conditions<'t, 'a>(node: &'t Node<'a>) -> Vec<&'t Node<'a>> {
+    match node {
+        Node::StmtIf(node) => node.cond.iter().collect(),
+        Node::StmtElseIf(node) => node.cond.iter().collect(),
+        Node::StmtWhile(node) => node.cond.iter().collect(),
+        Node::StmtDo(node) => node.cond.iter().collect(),
+        Node::StmtFor(node) => node.cond.iter().flatten().collect(),
+        Node::ExprTernary(node) => node.cond.iter().collect(),
+        Node::ExprBooleanNot(node) => node.expr.iter().collect(),
+        Node::ExprBinaryBooleanAnd(node) => node.left.iter().chain(&node.right).collect(),
+        Node::ExprBinaryBooleanOr(node) => node.left.iter().chain(&node.right).collect(),
+        Node::ExprBinaryLogicalAnd(node) => node.left.iter().chain(&node.right).collect(),
+        Node::ExprBinaryLogicalOr(node) => node.left.iter().chain(&node.right).collect(),
+        Node::ExprBinaryLogicalXor(node) => node.left.iter().chain(&node.right).collect(),
+        Node::ExprMatch(node) => node.expr.iter().collect(),
+        Node::MatchArm(arm) => arm.exprs.iter().flatten().collect(),
+        Node::ExprFunctionCall(call)
+            if single_name_part(call.function.as_ref())
+                .is_some_and(|part| text(part.value).eq_ignore_ascii_case("assert")) =>
+        {
+            call.args.iter().flatten().collect()
+        }
+        _ => Vec::new(),
     }
 }
 
