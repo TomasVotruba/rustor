@@ -446,6 +446,7 @@ impl<'s> Parser<'s, '_> {
             "true" => Atom::True,
             "false" => Atom::False,
             "bool" | "boolean" => return Some(Some(Type::bool())),
+            "array-key" => return Some(Some(Type::from(Atom::Int).union(&Atom::String.into()))),
             "int" | "integer" if self.eat("<") => self.int_range()?,
             "int" | "integer" => Atom::Int,
             "float" | "double" => Atom::Float,

@@ -445,6 +445,16 @@ impl<'a> Env<'a> {
         match place {
             Place::Variable(name) => {
                 let bound = self.bound(name).cloned();
+                // what PHPStan reads the variable as loses the members the check rules out, as null by `is_null()`
+                if let (Some(value), Some(documented)) = (&value, self.documented.get(name)) {
+                    let narrowed = documented
+                        .keep(|atom| atom.is_object() || value.atoms().iter().any(|known| known.base() == atom.base()));
+                    if narrowed.is_never() {
+                        self.documented.remove(name);
+                    } else {
+                        self.documented.insert(name, narrowed);
+                    }
+                }
                 self.set(name, value);
                 self.set_bound(name, bound);
             }
