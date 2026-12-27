@@ -605,6 +605,9 @@ impl TypeResolver<'_> {
                 return Some(Members::from([parameter_type.to_string()]));
             }
             Node::ExprConstFetch(node) if is_null(node) => return Some(Members::from(["null".to_string()])),
+            Node::ExprConstFetch(_) if boolean_literal(expr).is_some() => {
+                return boolean_literal(expr).map(|literal| Members::from([literal.to_string()]));
+            }
             Node::ExprArrayDimFetch(node) => {
                 if node.dim.is_some() && node.var.as_ref().is_some_and(nativefunction::returns_string_list) {
                     return Some(Members::from(["string".to_string()]));
@@ -1170,6 +1173,7 @@ impl<const N: usize> From<[String; N]> for Members {
 /// `false` or `true` (8.2+) stand only on their own. `mixed` tells nothing new,
 /// so it gives no declaration, as in Rector.
 pub(crate) fn render(members: &Members, php: Php) -> Option<String> {
+    let members = &bool_literals(members, php);
     if members.contains("mixed") || members.contains("never") || members.contains("void") {
         let [member] = members.iter().collect::<Vec<_>>()[..] else {
             return None;
@@ -1206,7 +1210,6 @@ pub(crate) fn render(members: &Members, php: Php) -> Option<String> {
     match names.len() {
         0 => return None,
         1 if !nullable => return names.pop(),
-        1 if names[0] == "false" || names[0] == "true" => {}
         1 => return Some(format!("?{}", names[0])),
         _ if !union_allowed || has_relative || (has_object && has_class) => return None,
         _ => {}
@@ -1218,6 +1221,25 @@ pub(crate) fn render(members: &Members, php: Php) -> Option<String> {
         names.push("null".to_string());
     }
     Some(names.join("|"))
+}
+
+/// The members with `true` and `false` as PHP declares them: beside each other or `bool` they are `bool`. Before PHP
+/// 8.2 `true` is `bool`, and so is `false` with nothing but null beside it.
+fn bool_literals(members: &Members, php: Php) -> Members {
+    let members = members.clone().join_bool();
+    if php.php82 {
+        return members;
+    }
+    let false_alone = members.iter().all(|member| member == "false" || member == "null");
+    let mut folded = Members::default();
+    for member in members.iter() {
+        folded.insert(match member.as_str() {
+            "true" => "bool".to_string(),
+            "false" if false_alone => "bool".to_string(),
+            _ => member.clone(),
+        });
+    }
+    folded
 }
 
 /// Splits a declared return type, written with class names fully qualified,
@@ -2452,8 +2474,8 @@ class NodeBuilder implements NodeParentInterface
             ),
             // ternary union sorted by name
             (
-                "fn ($value) => $value ? true : ($value ? [] : 0)",
-                "fn ($value): bool|array|int => $value ? true : ($value ? [] : 0)",
+                "fn ($value, $other) => $value ? true : ($other ? [] : 0)",
+                "fn ($value, $other): true|array|int => $value ? true : ($other ? [] : 0)",
             ),
             // ternary union with null last
             (
@@ -2465,7 +2487,7 @@ class NodeBuilder implements NodeParentInterface
             // ternary branches in their order
             (
                 "fn ($value) => $value ? new class {} : true",
-                "fn ($value): object|bool => $value ? new class {} : true",
+                "fn ($value): object|true => $value ? new class {} : true",
             ),
             // new of a fully qualified class
             ("fn () => new \\stdClass()", "fn (): \\stdClass => new \\stdClass()"),
