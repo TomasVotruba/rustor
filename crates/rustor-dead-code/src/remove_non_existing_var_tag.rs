@@ -3,7 +3,8 @@
 //! runtime name. A nameless `@var` goes only above a `return;` or a
 //! `return new Foo()` it cannot describe, and a `@var` right before a block's
 //! closing brace goes too. A docblock sharing the statement with another
-//! comment, or a tag with a description, is kept.
+//! comment, or a tag with a description, is kept. A tag whose type matches the
+//! variable assigned from a call below is renamed to it instead.
 
 use std::collections::{HashMap, HashSet};
 
@@ -14,7 +15,7 @@ use php_parser::visitor::leading::leading_token_mut;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{self, doc_comment, remove_tag_lines};
 use rustor_base::rule::internal::funccall::single_name_part;
-use rustor_base::rule::internal::nodeutil::{node_id, text};
+use rustor_base::rule::internal::nodeutil::{identifier_name, node_id, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, token_text};
 use rustor_base::rule::internal::tokens;
 use rustor_base::rule::internal::variablescope::count_variable;
@@ -198,6 +199,10 @@ fn prune_statement(scope: &Node<'_>, statement: &Node<'_>, edits: &mut Edits) {
     let Some((doc_index, comment)) = doc_comment(Some(carrier)) else {
         return;
     };
+    if let Some(new_value) = rename_tag(scope, statement, comment) {
+        edits.docblocks.insert(node_id(statement), (doc_index, new_value));
+        return;
+    }
     let (new_value, changed) = remove_tag_lines(comment, |tag| {
         if tag.name != "@var" || tag.r#type.is_empty() || !tag.description.is_empty() {
             return false;
@@ -210,6 +215,77 @@ fn prune_statement(scope: &Node<'_>, statement: &Node<'_>, edits: &mut Edits) {
     if changed {
         edits.docblocks.insert(node_id(statement), (doc_index, new_value));
     }
+}
+
+/// Renames the only `@var` tag to the variable assigned below it, when the
+/// scope never mentions the old name and the type fits the new one.
+fn rename_tag(scope: &Node<'_>, statement: &Node<'_>, comment: &str) -> Option<String> {
+    let assigned = variable_assigned_from_call(statement)?;
+    if docblock::count_tags(comment, "@var") != 1 {
+        return None;
+    }
+
+    let mut lines: Vec<String> = comment.split('\n').map(str::to_owned).collect();
+    let (index, tag) = lines.iter().enumerate().find_map(|(index, line)| {
+        docblock::parse_tag_line(line)
+            .filter(|tag| tag.name == "@var")
+            .map(|tag| (index, tag))
+    })?;
+    if tag.variable.is_empty()
+        || !tag.description.is_empty()
+        || !is_type_named_as(&tag.r#type, assigned)
+        || count_variable(scope, tag.variable_name()) != 0
+    {
+        return None;
+    }
+
+    lines[index] = lines[index].replacen(tag.variable_name(), assigned, 1);
+    Some(lines.join("\n"))
+}
+
+/// The variable of a `$variable = call();` statement, `$` included. Any other
+/// value shows its type already.
+fn variable_assigned_from_call<'a>(statement: &Node<'a>) -> Option<&'a str> {
+    let Node::StmtExpression(expression) = statement else {
+        return None;
+    };
+    let Some(Node::ExprAssign(assign)) = &expression.expr else {
+        return None;
+    };
+    if !matches!(
+        assign.expr,
+        Some(
+            Node::ExprFunctionCall(_)
+                | Node::ExprMethodCall(_)
+                | Node::ExprNullsafeMethodCall(_)
+                | Node::ExprStaticCall(_)
+        )
+    ) {
+        return None;
+    }
+    let Some(Node::ExprVariable(variable)) = &assign.var else {
+        return None;
+    };
+    identifier_name(variable.name.as_ref())
+}
+
+/// Whether the variable carries the short name of a single, maybe nullable,
+/// type: `ProductInterface` fits `$product` and `$firstProduct`.
+fn is_type_named_as(tag_type: &str, variable: &str) -> bool {
+    let mut members = tag_type
+        .trim_start_matches('?')
+        .split('|')
+        .filter(|member| !member.eq_ignore_ascii_case("null"));
+    let (Some(member), None) = (members.next(), members.next()) else {
+        return false;
+    };
+    let short_name = member.rsplit('\\').next().unwrap_or(member);
+    let short_name = short_name.strip_suffix("Interface").unwrap_or(short_name);
+    let variable = variable.trim_start_matches('$');
+
+    !short_name.is_empty()
+        && (variable.eq_ignore_ascii_case(short_name)
+            || (short_name.starts_with(|letter: char| letter.is_ascii_uppercase()) && variable.ends_with(short_name)))
 }
 
 /// Whether a nameless `@var` sits above a return it cannot narrow: one with no
@@ -270,6 +346,66 @@ class SomeClass
     {
         return $this->getData();
     }
+}",
+        );
+    }
+
+    #[test]
+    fn renames_a_tag_whose_type_matches_the_variable_assigned_from_a_call() {
+        check(
+            "<?php
+function first($storage)
+{
+    /** @var ProductVariantInterface $product */
+    $productVariant = $storage->get('variant');
+
+    /**
+     * @var \\App\\Entity\\Order|null $entity
+     */
+    $firstOrder = find();
+}",
+            "<?php
+function first($storage)
+{
+    /** @var ProductVariantInterface $productVariant */
+    $productVariant = $storage->get('variant');
+
+    /**
+     * @var \\App\\Entity\\Order|null $firstOrder
+     */
+    $firstOrder = find();
+}",
+        );
+    }
+
+    #[test]
+    fn removes_a_tag_whose_type_does_not_match_the_assigned_variable() {
+        check(
+            "<?php
+function first($user, $page)
+{
+    /** @var CustomerInterface $customer */
+    $email = $user->getCustomer()->getEmail();
+
+    /** @var NodeElement $variantRow */
+    $variantRows = $page->findAll();
+
+    /** @var Order $entity */
+    $border = $page->getBorder();
+
+    /** @var Product $entity */
+    $product = null;
+}",
+            "<?php
+function first($user, $page)
+{
+    $email = $user->getCustomer()->getEmail();
+
+    $variantRows = $page->findAll();
+
+    $border = $page->getBorder();
+
+    $product = null;
 }",
         );
     }
