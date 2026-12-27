@@ -641,6 +641,16 @@ class Timer
     }
 
     #[test]
+    fn types_self_from_a_lazily_created_instance_of_the_class() {
+        let source = |return_type: &str| {
+            format!(
+                "<?php\nclass Once\n{{\n    protected static ?self $instance = null;\n\n    public static function instance(){return_type}\n    {{\n        return static::$instance ??= new static();\n    }}\n}}"
+            )
+        };
+        assert_rule(&AddMethodFluentReturnType::new(None), &source(""), &source(": self"));
+    }
+
+    #[test]
     fn types_self_below_php80() {
         let source = method("class", "public ", "", "return $this;");
         let expected = method("class", "public ", ": self", "return $this;");

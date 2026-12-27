@@ -227,7 +227,7 @@ impl<'a> Flow<'a, '_> {
             }
             Node::ExprAssignCoalesce(assign) => {
                 let target = assign.var.as_ref()?;
-                let (value, _) = self.coalesce(target, assign.expr.as_ref()?);
+                let (value, _) = self.coalesce(target, assign.expr.as_ref()?, true);
                 let bound = self.bound(expr);
                 self.assign(target, value.clone(), bound);
                 value
@@ -355,7 +355,7 @@ impl<'a> Flow<'a, '_> {
             }
             Node::ExprBinaryCoalesce(coalesce) => {
                 let left = coalesce.left.as_ref()?;
-                let (value, throws) = self.coalesce(left, coalesce.right.as_ref()?);
+                let (value, throws) = self.coalesce(left, coalesce.right.as_ref()?, false);
                 if throws
                     && let Some(place) = Place::of(left)
                     && let Some(mut env) = self.env.take()
@@ -750,9 +750,14 @@ impl<'a> Flow<'a, '_> {
         value
     }
 
-    /// `??`, with whether its right side never completes.
-    fn coalesce(&mut self, left: &Node<'a>, right: &Node<'a>) -> (Option<Type>, bool) {
+    /// `??`, or `??=` when it assigns, with whether its right side never completes.
+    fn coalesce(&mut self, left: &Node<'a>, right: &Node<'a>, assigns: bool) -> (Option<Type>, bool) {
         let known = self.expression(left);
+        let known = if assigns {
+            known.or_else(|| self.only_coalesced(left))
+        } else {
+            known
+        };
         let before = self.env.clone();
         let other = self.value(Some(right));
         let throws = self.env.is_none();
@@ -761,6 +766,22 @@ impl<'a> Flow<'a, '_> {
             .zip(other)
             .map(|(known, other)| known.without_null().union(&other));
         (value, throws)
+    }
+
+    /// The declared type of a static property a `??=` is the one write or check of in the body: nothing narrows what
+    /// it reads.
+    fn only_coalesced(&self, left: &Node<'a>) -> Option<Type> {
+        let Node::ExprStaticPropertyFetch(fetch) = left else {
+            return None;
+        };
+        let Some(Node::ExprVariable(variable)) = &fetch.prop else {
+            return None;
+        };
+        let name = identifier_name(variable.name.as_ref())?.trim_start_matches('$');
+        self.facts
+            .narrows_static_property_once(name)
+            .then(|| self.bound(left))
+            .flatten()
     }
 
     /// Keeps the type the call just walked declares.

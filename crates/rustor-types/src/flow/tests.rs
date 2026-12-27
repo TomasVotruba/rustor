@@ -1231,3 +1231,13 @@ fn narrows_a_number_by_is_numeric_and_greater_than() {
         ["float", "-", "int"]
     );
 }
+
+#[test]
+fn reads_a_static_property_a_coalescing_write_alone_narrows_by_its_declared_type() {
+    assert_eq!(
+        returned(
+            "class Once { protected static ?self $instance = null; protected static $plain; public static function instance() { return static::$instance ??= new static(); } public static function a() { return static::$plain ??= new static(); } public static function b() { static::$instance = null; return static::$instance ??= new static(); } public static function c() { return self::$instance ?? new self(); } }"
+        ),
+        ["\\Once|static", "-", "-", "-"]
+    );
+}
