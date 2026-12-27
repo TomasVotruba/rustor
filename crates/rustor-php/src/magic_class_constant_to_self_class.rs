@@ -1,7 +1,7 @@
 //! Rewrites the `__CLASS__` magic constant into `self::class`. Both name the
-//! class whose body the code sits in, the using class inside a trait. A
-//! closure or arrow function is left alone, since its scope can be rebound at
-//! runtime, and so is code outside any class body.
+//! class whose body the code sits in, the using class inside a trait. Rector
+//! also rewrites it in a closure or arrow function, whose scope may be rebound,
+//! but code outside any class body is left alone, where `self` does not compile.
 
 use php_parser::ast::Node;
 use php_parser::version::Version;
@@ -40,7 +40,7 @@ impl Rule for MagicClassConstantToSelfClass {
             let Node::ScalarMagicConstant(constant) = node else {
                 return true;
             };
-            if scope.kind != Kind::None && !scope.in_closure && text(constant.value).eq_ignore_ascii_case("__CLASS__") {
+            if scope.kind != Kind::None && text(constant.value).eq_ignore_ascii_case("__CLASS__") {
                 *node = classscope::class_const_fetch(arena, "self", node);
                 changed = true;
             }
@@ -96,15 +96,19 @@ mod tests {
     }
 
     #[test]
-    fn keeps_class_in_a_closure() {
-        let source = "<?php class Foo { public function run() { return function () { return __CLASS__; }; } }";
-        check(source, source);
+    fn rewrites_class_in_a_closure() {
+        check(
+            "<?php class Foo { public function run() { return function () { return __CLASS__; }; } }",
+            "<?php class Foo { public function run() { return function () { return self::class; }; } }",
+        );
     }
 
     #[test]
-    fn keeps_class_in_an_arrow_function() {
-        let source = "<?php class Foo { public function run() { return fn () => __CLASS__; } }";
-        check(source, source);
+    fn rewrites_class_in_an_arrow_function() {
+        check(
+            "<?php class Foo { public function run() { return fn () => __CLASS__; } }",
+            "<?php class Foo { public function run() { return fn () => self::class; } }",
+        );
     }
 
     #[test]
