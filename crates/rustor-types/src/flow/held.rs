@@ -90,7 +90,7 @@ impl<'a> Flow<'a, '_> {
         keep_math(&self.documented_value(left?)?, &self.documented_value(right?)?)
     }
 
-    /// What PHPStan reads `array_keys()` of an array of known keys as: a list of them, `int|string` for any key.
+    /// What PHPStan reads `array_keys()` of an array as: a list of its keys, `int|string` for any key.
     pub(super) fn array_keys(&self, name: &str, arguments: Option<&[Node<'a>]>) -> Option<Type> {
         if !name.eq_ignore_ascii_case("array_keys") {
             return None;
@@ -100,13 +100,12 @@ impl<'a> Flow<'a, '_> {
             return None;
         };
         let array = self.documented_value(array.expr.as_ref()?)?;
-        let [Atom::Array(Some(items))] = array.atoms() else {
-            return None;
+        let key = match array.atoms() {
+            [Atom::Array(None)] => None,
+            [Atom::Array(Some(items))] => items.key.clone(),
+            _ => return None,
         };
-        let keys = items
-            .key
-            .clone()
-            .unwrap_or_else(|| Type::from(Atom::Int).union(&Atom::String.into()));
+        let keys = key.unwrap_or_else(|| Type::from(Atom::Int).union(&Atom::String.into()));
         Some(
             Atom::Array(Some(Rc::new(Items {
                 key: Some(Atom::Int.into()),
@@ -114,6 +113,36 @@ impl<'a> Flow<'a, '_> {
             })))
             .into(),
         )
+    }
+
+    /// What PHPStan reads `array_flip()` of an array as: its keys as the items, its int or string items as the keys.
+    pub(super) fn flipped(&self, name: &str, arguments: Option<&[Node<'a>]>) -> Option<Type> {
+        if !name.trim_start_matches('\\').eq_ignore_ascii_case("array_flip") {
+            return None;
+        }
+        let arguments = positional_arguments(arguments?)?;
+        let [array] = arguments.as_slice() else {
+            return None;
+        };
+        let array = self.documented_value(array.expr.as_ref()?)?;
+        let (key, value) = match array.atoms() {
+            [Atom::Array(None)] => (None, None),
+            [Atom::Array(Some(items))] => (items.key.clone(), items.value.clone()),
+            _ => return None,
+        };
+        let is_key = |known: &Type| {
+            known
+                .atoms()
+                .iter()
+                .all(|atom| matches!(atom.base(), Atom::Int | Atom::String))
+        };
+        let items = Items {
+            key: value
+                .filter(|value| !value.is_never() && is_key(value))
+                .map(|value| value.base()),
+            value: Some(key.unwrap_or_else(|| Type::from(Atom::Int).union(&Atom::String.into()))),
+        };
+        Some(Atom::Array(Some(Rc::new(items))).into())
     }
 
     /// What PHPStan reads `array_diff()` and alike as with the items of the first array known: those items, under
