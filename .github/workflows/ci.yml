@@ -32,7 +32,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: rectorphp/php-parser-in-rust
-          ref: 71efbe12f8179cae1b812dc4ea5a5e7ada4c0964
+          ref: 2cbbb185c9e9618cbe9ce84d97a75fffd149b17b
           path: php-parser-in-rust-wt-walk-mut
 
       # separate repository, so it must not inherit our lints, cargo warns without this
