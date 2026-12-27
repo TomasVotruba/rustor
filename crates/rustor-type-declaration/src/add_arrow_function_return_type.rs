@@ -203,23 +203,44 @@ fn proven_members(expr: &Node<'_>, flow: &TypeMap, php: Php) -> Option<Members> 
     }
     // a call's own union may be a template PHPStan resolves by the generics, a union of single-typed calls, as of
     // the branches of a ternary, is not
-    if members.len() > 1 {
-        let mut union_call = false;
-        inspect(expr, &mut |node| {
-            union_call |= matches!(
-                node,
-                Node::ExprFunctionCall(_)
-                    | Node::ExprMethodCall(_)
-                    | Node::ExprNullsafeMethodCall(_)
-                    | Node::ExprStaticCall(_)
-            ) && flow.get(node).is_none_or(|known| known.base().members().len() != 1);
-            !union_call
-        });
-        if union_call {
-            return None;
-        }
+    if members.len() > 1 && has_union_call(expr, flow) {
+        return None;
     }
     Some(members)
+}
+
+/// Whether a call the value may come from is not typed as one type. The condition of a ternary only selects a
+/// branch.
+fn has_union_call(expr: &Node<'_>, flow: &TypeMap) -> bool {
+    let mut union_call = false;
+    inspect(expr, &mut |node| {
+        if let Node::ExprTernary(ternary) = node
+            && ternary.if_true.is_some()
+        {
+            union_call |= [&ternary.if_true, &ternary.if_false]
+                .into_iter()
+                .flatten()
+                .any(|branch| has_union_call(branch, flow));
+            return false;
+        }
+        union_call |= matches!(
+            node,
+            Node::ExprFunctionCall(_)
+                | Node::ExprMethodCall(_)
+                | Node::ExprNullsafeMethodCall(_)
+                | Node::ExprStaticCall(_)
+        ) && flow.get(node).is_none_or(|known| known.base().members().len() != 1)
+            && !is_exact_native_union(node);
+        !union_call
+    });
+    union_call
+}
+
+/// Whether the call is to a native function declaring a union PHPStan does not narrow by the arguments.
+fn is_exact_native_union(call: &Node<'_>) -> bool {
+    nativefunction::union_return_type(call).is_some()
+        && !nativefunction::is_json_encode_throwing(call)
+        && funccall::named(call, "abs", 1).is_none()
 }
 
 /// The declared type of a static property, as the flow pass reads it.
@@ -2748,5 +2769,19 @@ class NodeBuilder implements NodeParentInterface
         ] {
             assert_rule(&AddArrowFunctionReturnType::new(None), source, source);
         }
+    }
+
+    #[test]
+    fn types_a_union_parameter_a_ternary_narrows() {
+        assert_rule(
+            &AddArrowFunctionReturnType::new(None),
+            "<?php\n$f = static fn (int|string $key) => \\is_string($key) ? $key : null;",
+            "<?php\n$f = static fn (int|string $key): ?string => \\is_string($key) ? $key : null;",
+        );
+        assert_rule(
+            &AddArrowFunctionReturnType::new(None),
+            "<?php\n$f = static fn (string|int|float|bool|null $value) => is_string($value) ? $value : json_encode($value);",
+            "<?php\n$f = static fn (string|int|float|bool|null $value): string|false => is_string($value) ? $value : json_encode($value);",
+        );
     }
 }

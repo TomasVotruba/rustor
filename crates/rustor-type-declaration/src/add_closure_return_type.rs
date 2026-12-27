@@ -1612,12 +1612,29 @@ fn proven_type(
     var_tagged: &HashSet<String>,
     php: Php,
 ) -> Option<String> {
-    joined_type(returns, php, &|expr| {
-        return_members(expr, resolver).or_else(|| {
-            let member = proven_scalar(expr, flow, var_tagged)?;
-            Some(Members::from([member.to_string()]))
-        })
-    })
+    joined_type(returns, php, &|expr| proven_members(expr, resolver, flow, var_tagged))
+}
+
+/// The members of a returned expression, else the scalar the flow pass proves for it, or for each branch of a
+/// ternary.
+fn proven_members(
+    expr: &Node<'_>,
+    resolver: &TypeResolver<'_>,
+    flow: &TypeMap,
+    var_tagged: &HashSet<String>,
+) -> Option<Members> {
+    if let Some(members) = return_members(expr, resolver) {
+        return Some(members);
+    }
+    match expr {
+        Node::ExprBrackets(node) => proven_members(node.expr.as_ref()?, resolver, flow, var_tagged),
+        Node::ExprTernary(node) if !is_json_encode_throwing_branch(node) => {
+            let mut members = proven_members(node.if_true.as_ref()?, resolver, flow, var_tagged)?;
+            members.extend(proven_members(node.if_false.as_ref()?, resolver, flow, var_tagged)?);
+            Some(members)
+        }
+        _ => Some(Members::from([proven_scalar(expr, flow, var_tagged)?.to_string()])),
+    }
 }
 
 /// The one scalar or array type the flow pass proves for an expression reading no variable of var_tagged.
@@ -3980,5 +3997,13 @@ final class QueryMixin
             "function (string $table): \\ArrayObject {",
         );
         check(without_this, &expected);
+    }
+
+    #[test]
+    fn types_each_branch_of_a_returned_ternary_by_the_flow_pass() {
+        check(
+            "<?php\n$f = function ($item) {\n    $item = implode('.', ['a']);\n    return ! empty($item) ? $item : null;\n};\n$g = function (string $item) {\n    return $item ? $item : null;\n};",
+            "<?php\n$f = function ($item): ?string {\n    $item = implode('.', ['a']);\n    return ! empty($item) ? $item : null;\n};\n$g = function (string $item): ?string {\n    return $item ? $item : null;\n};",
+        );
     }
 }
