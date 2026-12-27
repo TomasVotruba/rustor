@@ -1,5 +1,5 @@
-//! Drops comments that add nothing over the code: IDE-generated headers, a
-//! docblock or summary that only repeats the symbol's name, and a
+//! Drops comments that add nothing over the code: IDE-generated headers and
+//! TODOs, a docblock or summary that only repeats the symbol's name, and a
 //! `@var Type $this`. A docblock that says something real is kept.
 
 use php_parser::ast::{Arena, Node, StmtPropertyList};
@@ -8,6 +8,7 @@ use php_parser::token::{Token, TokenId};
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::commentwalk::{self, Edit};
 use rustor_base::rule::internal::docblock;
+use rustor_base::rule::internal::methodvoid;
 use rustor_base::rule::internal::nodeutil;
 use rustor_base::rule::internal::nodewalk;
 use rustor_base::rule::internal::tokens;
@@ -34,16 +35,25 @@ impl Rule for RemoveUselessComments {
                 Node::StmtClass(class) => {
                     if let Some(name) = nodeutil::identifier_name(class.name.as_ref()) {
                         changed |= remove_name_repeat(arena, docblock::class_leading_token_mut(class), name);
+                        changed |= remove_summary(arena, docblock::class_leading_token_mut(class), |comment| {
+                            drop_class_summary_lines(comment, name)
+                        });
                     }
                 }
                 Node::StmtInterface(interface) => {
                     if let Some(name) = nodeutil::identifier_name(interface.name.as_ref()) {
                         changed |= remove_name_repeat(arena, docblock::interface_leading_token_mut(interface), name);
+                        changed |= remove_summary(arena, docblock::interface_leading_token_mut(interface), |comment| {
+                            drop_class_summary_lines(comment, name)
+                        });
                     }
                 }
                 Node::StmtTrait(r#trait) => {
                     if let Some(name) = nodeutil::identifier_name(r#trait.name.as_ref()) {
                         changed |= remove_name_repeat(arena, docblock::trait_leading_token_mut(r#trait), name);
+                        changed |= remove_summary(arena, docblock::trait_leading_token_mut(r#trait), |comment| {
+                            drop_class_summary_lines(comment, name)
+                        });
                     }
                 }
                 Node::StmtClassMethod(method) => {
@@ -54,8 +64,9 @@ impl Rule for RemoveUselessComments {
                                 drop_constructor_summary_lines(comment)
                             });
                         } else {
+                            let is_public = methodvoid::is_public(method);
                             changed |= remove_summary(arena, docblock::leading_token_mut(method), |comment| {
-                                drop_name_summary_lines(comment, name)
+                                drop_name_summary_lines(comment, name, is_public)
                             });
                         }
                     }
@@ -81,7 +92,7 @@ impl Rule for RemoveUselessComments {
     }
 }
 
-/// Removes IDE headers and dead `@var $this` comments, rewriting a docblock
+/// Removes IDE headers and TODOs, the Doctrine note and dead `@var $this` comments, rewriting a docblock
 /// when only some of its lines are headers.
 fn edit_comment(id: TokenId, comment: &str) -> Edit {
     let mut rewritten = None;
@@ -96,6 +107,9 @@ fn edit_comment(id: TokenId, comment: &str) -> Edit {
         }
     } else {
         let lines = content_lines(comment);
+        if lines.len() == 1 && comment.starts_with("//") && is_ide_todo(&lines[0]) {
+            return Edit::RemoveTrailing;
+        }
         // the walker drops a `//` comment without pulling the next line up
         if !lines.is_empty() && lines.iter().all(|line| is_ide_header_line(line)) {
             return Edit::Remove;
@@ -132,17 +146,35 @@ fn is_dead_var_this_line(line: &str) -> bool {
             .is_none_or(|&character| !is_word(character))
 }
 
-/// Removes every IDE-header line from a docblock. A `User:`/`Date:`/`Time:`
+/// Removes every IDE-header and Doctrine note line from a docblock. A `User:`/`Date:`/`Time:`
 /// line counts only next to a PhpStorm/IntelliJ credit line.
 fn drop_header_lines(comment: &str) -> (String, bool) {
     let has_credit = comment
         .split('\n')
         .any(|line| is_ide_credit_line(&strip_scaffolding(line)));
+    let has_doctrine_note = comment.contains(DOCTRINE_NOTE[0]);
 
     drop_lines(comment, |line| {
         let stripped = strip_scaffolding(line);
-        is_ide_credit_line(&stripped) || (has_credit && is_ide_header_field(&stripped))
+        is_ide_credit_line(&stripped)
+            || (has_credit && is_ide_header_field(&stripped))
+            || (has_doctrine_note && DOCTRINE_NOTE.contains(&stripped.as_str()))
     })
+}
+
+/// The note Doctrine writes above each repository it generates.
+const DOCTRINE_NOTE: [&str; 2] = [
+    "This class was generated by the Doctrine ORM. Add your own custom",
+    "repository methods below.",
+];
+
+/// Whether the text is a TODO PhpStorm leaves in a generated method.
+fn is_ide_todo(text: &str) -> bool {
+    text == "TODO: Change the autogenerated stub"
+        || text
+            .strip_prefix("TODO: Implement ")
+            .and_then(|rest| rest.strip_suffix("() method."))
+            .is_some_and(|name| !name.is_empty() && name.bytes().all(is_word))
 }
 
 fn is_ide_header_line(line: &str) -> bool {
@@ -228,11 +260,89 @@ fn is_constructor_summary(text: &str) -> bool {
 }
 
 /// Removes each prose line that only restates the method name; tag lines stay.
-fn drop_name_summary_lines(comment: &str, method_name: &str) -> (String, bool) {
+fn drop_name_summary_lines(comment: &str, method_name: &str, is_public: bool) -> (String, bool) {
     drop_lines(comment, |line| {
         let text = strip_scaffolding(line);
-        !text.is_empty() && !text.contains('@') && is_name_summary_line(&text, method_name)
+        !text.is_empty()
+            && !text.contains('@')
+            && (is_name_summary_line(&text, method_name)
+                || is_accessor_mixup(&text, method_name)
+                || (is_public && is_event_summary(&text, method_name)))
     })
+}
+
+/// Removes each `Class Foo` line above the class `Foo`. A line that is part of
+/// a longer sentence stays.
+fn drop_class_summary_lines(comment: &str, class_name: &str) -> (String, bool) {
+    let lines: Vec<String> = comment.split('\n').map(strip_scaffolding).collect();
+    let mut index = 0usize;
+    drop_lines(comment, |_| {
+        let previous = index.checked_sub(1).map_or("", |previous| lines[previous].as_str());
+        let next = lines.get(index + 1).map_or("", String::as_str);
+        let text = &lines[index];
+        index += 1;
+        previous.is_empty()
+            && (next.is_empty() || next.starts_with(|first: char| first == '@' || first.is_uppercase()))
+            && repeats_symbol_name(text, class_name)
+    })
+}
+
+/// Whether the text describes the getter over a setter of the same noun, or
+/// the other way round, like `Get results` over `setResults()`.
+fn is_accessor_mixup(text: &str, method_name: &str) -> bool {
+    let text = text.strip_suffix('.').unwrap_or(text).to_lowercase();
+    let method_name = method_name.to_lowercase();
+    let mut words = text.split_whitespace();
+    let opposite = match words.next() {
+        Some("get" | "gets") => "set",
+        Some("set" | "sets") => "get",
+        _ => return false,
+    };
+    let noun: String = words.filter(|word| !matches!(*word, "the" | "a" | "an")).collect();
+    !noun.is_empty()
+        && method_name
+            .strip_prefix(opposite)
+            .is_some_and(|method_noun| equal_ignoring_separators(&noun, method_noun))
+}
+
+/// Whether the text holds the words of an `onLeadDelete()` handler in any
+/// order plus `event`, like `Delete lead event`.
+fn is_event_summary(text: &str, method_name: &str) -> bool {
+    let Some(event_name) = method_name.strip_prefix("on") else {
+        return false;
+    };
+    if !event_name.starts_with(|first: char| first.is_ascii_uppercase()) {
+        return false;
+    }
+    let mut words = camel_words(text);
+    let word_count = words.len();
+    words.retain(|word| word != "event");
+    if words.is_empty() || words.len() == word_count {
+        return false;
+    }
+    let mut method_words = camel_words(event_name);
+    words.sort_unstable();
+    method_words.sort_unstable();
+    words == method_words
+}
+
+/// The lowercased words of a text, `camelCase` ones split.
+fn camel_words(text: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut after_lowercase = false;
+    for character in text.chars() {
+        if !character.is_alphanumeric() || (after_lowercase && character.is_uppercase()) {
+            words.push(String::new());
+        }
+        if character.is_alphanumeric()
+            && let Some(word) = words.last_mut()
+        {
+            word.extend(character.to_lowercase());
+        }
+        after_lowercase = character.is_lowercase();
+    }
+    words.retain(|word| !word.is_empty());
+    words
 }
 
 /// Removes the summary of a property when it only spells its name out, like
@@ -295,7 +405,7 @@ fn drop_lines(comment: &str, mut drop: impl FnMut(&str) -> bool) -> (String, boo
 }
 
 /// Whether a prose line glued together restates the method name, with every
-/// word kept or with the filler words dropped.
+/// word kept or with the filler words dropped, the verb maybe in third person.
 fn is_name_summary_line(text: &str, method_name: &str) -> bool {
     let text = text.strip_suffix('.').unwrap_or(text);
     let mut full = String::new();
@@ -311,7 +421,20 @@ fn is_name_summary_line(text: &str, method_name: &str) -> bool {
     if word_count == 0 {
         return false;
     }
-    equal_ignoring_separators(&full, method_name) || equal_ignoring_separators(&filtered, method_name)
+    if equal_ignoring_separators(&full, method_name) || equal_ignoring_separators(&filtered, method_name) {
+        return true;
+    }
+
+    // "Contacts a user" over contactUser()
+    let Some(verb) = text.split_whitespace().next().and_then(|word| word.strip_suffix('s')) else {
+        return false;
+    };
+    [full, filtered].iter().any(|summary| {
+        summary
+            .strip_prefix(verb)
+            .and_then(|rest| rest.strip_prefix('s'))
+            .is_some_and(|rest| equal_ignoring_separators(&format!("{verb}{rest}"), method_name))
+    })
 }
 
 fn is_filler_word(word: &str) -> bool {
@@ -325,12 +448,15 @@ fn is_filler_word(word: &str) -> bool {
 /// `Class `/`Interface `/`Trait ` word and a trailing dot.
 fn is_name_repeat_docblock(comment: &str, symbol_name: &str) -> bool {
     let lines = content_lines(comment);
-    if lines.len() != 1 || lines[0].contains('@') {
-        return false;
-    }
+    lines.len() == 1 && !lines[0].contains('@') && repeats_symbol_name(&lines[0], symbol_name)
+}
 
-    let text = lines[0].strip_suffix('.').unwrap_or(&lines[0]);
+/// Whether the text is the symbol's name, a `Class ` or `Class representing `
+/// ahead of it and a trailing dot aside.
+fn repeats_symbol_name(text: &str, symbol_name: &str) -> bool {
+    let text = text.strip_suffix('.').unwrap_or(text);
     let text = strip_symbol_prefix(text).trim();
+    let text = text.strip_prefix("representing ").unwrap_or(text).trim_start();
     let text = text.strip_prefix('$').unwrap_or(text);
 
     let name = symbol_name.strip_prefix('$').unwrap_or(symbol_name);
@@ -692,6 +818,159 @@ mod tests {
             &RemoveUselessComments,
             "<?php\n\n/** The main entry point. */\nclass Invoice\n{\n}\n",
             "<?php\n\n/** The main entry point. */\nclass Invoice\n{\n}\n",
+        );
+    }
+
+    #[test]
+    fn removes_the_phpstorm_implement_todo() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    public function run()\n    {\n        // TODO: Implement run() method.\n    }\n}\n",
+            "<?php\nclass Invoice\n{\n    public function run()\n    {\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn removes_the_phpstorm_stub_todo_trailing_a_statement() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    public function run()\n    {\n        parent::run(); // TODO: Change the autogenerated stub\n    }\n}\n",
+            "<?php\nclass Invoice\n{\n    public function run()\n    {\n        parent::run();\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_a_todo_a_programmer_wrote() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    public function run()\n    {\n        // TODO: Implement run() method with retries.\n        // TODO: Change the autogenerated stub and test it\n        parent::run();\n    }\n}\n",
+            "<?php\nclass Invoice\n{\n    public function run()\n    {\n        // TODO: Implement run() method with retries.\n        // TODO: Change the autogenerated stub and test it\n        parent::run();\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn drops_a_class_name_line_but_keeps_the_tags() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\n\n/**\n * Class Invoice\n * @property Item $item\n */\nclass Invoice\n{\n}\n",
+            "<?php\n\n/**\n * @property Item $item\n */\nclass Invoice\n{\n}\n",
+        );
+    }
+
+    #[test]
+    fn drops_a_class_name_line_but_keeps_the_description() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\n\n/**\n * Class Invoice\n *\n * Holds the billed items.\n */\nclass Invoice\n{\n}\n",
+            "<?php\n\n/**\n * Holds the billed items.\n */\nclass Invoice\n{\n}\n",
+        );
+    }
+
+    #[test]
+    fn drops_a_trait_name_line_below_a_description() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\n\n/**\n * Useful comment here\n *\n * BillsItems\n */\ntrait BillsItems\n{\n}\n",
+            "<?php\n\n/**\n * Useful comment here\n */\ntrait BillsItems\n{\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_a_class_name_line_within_a_sentence() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\n\n/**\n * Class Invoice\n * is billed monthly, unlike the other\n * Invoice\n */\nclass Invoice\n{\n}\n",
+            "<?php\n\n/**\n * Class Invoice\n * is billed monthly, unlike the other\n * Invoice\n */\nclass Invoice\n{\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_a_line_naming_another_class() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\n\n/**\n * Class Order\n * @property Item $item\n */\nclass Invoice\n{\n}\n",
+            "<?php\n\n/**\n * Class Order\n * @property Item $item\n */\nclass Invoice\n{\n}\n",
+        );
+    }
+
+    #[test]
+    fn removes_a_class_representing_docblock() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\n\n/**\n * Class representing Invoice\n */\nclass Invoice\n{\n}\n",
+            "<?php\n\nclass Invoice\n{\n}\n",
+        );
+    }
+
+    #[test]
+    fn removes_the_doctrine_repository_note() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\n\n/**\n * InvoiceRepository\n *\n * This class was generated by the Doctrine ORM. Add your own custom\n * repository methods below.\n */\nclass InvoiceRepository\n{\n}\n",
+            "<?php\n\nclass InvoiceRepository\n{\n}\n",
+        );
+    }
+
+    #[test]
+    fn drops_a_summary_with_a_third_person_verb() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    /**\n     * Contacts a user.\n     *\n     * @return object\n     */\n    public function contactUser()\n    {\n    }\n}\n",
+            "<?php\nclass Invoice\n{\n    /**\n     * @return object\n     */\n    public function contactUser()\n    {\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn drops_a_getter_summary_above_a_setter() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    /**\n     * Get results.\n     */\n    public function setResults($results)\n    {\n    }\n}\n",
+            "<?php\nclass Invoice\n{\n    public function setResults($results)\n    {\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_a_getter_summary_of_another_noun() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    /**\n     * Get items.\n     */\n    public function setResults($results)\n    {\n    }\n}\n",
+            "<?php\nclass Invoice\n{\n    /**\n     * Get items.\n     */\n    public function setResults($results)\n    {\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn drops_an_event_subscriber_summary() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    /**\n     * Delete lead event\n     *\n     * @param LeadEvent $event\n     */\n    public function onLeadDelete(LeadEvent $event)\n    {\n    }\n}\n",
+            "<?php\nclass Invoice\n{\n    /**\n     * @param LeadEvent $event\n     */\n    public function onLeadDelete(LeadEvent $event)\n    {\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_an_event_summary_of_other_words() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    /**\n     * Send welcome event\n     */\n    public function onLeadDelete(LeadEvent $event)\n    {\n    }\n}\n",
+            "<?php\nclass Invoice\n{\n    /**\n     * Send welcome event\n     */\n    public function onLeadDelete(LeadEvent $event)\n    {\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_an_event_summary_above_a_private_method() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    /**\n     * Delete lead event\n     */\n    private function onLeadDelete(LeadEvent $event)\n    {\n    }\n}\n",
+            "<?php\nclass Invoice\n{\n    /**\n     * Delete lead event\n     */\n    private function onLeadDelete(LeadEvent $event)\n    {\n    }\n}\n",
+        );
+    }
+
+    #[test]
+    fn keeps_an_event_summary_above_a_plain_method() {
+        assert_rule(
+            &RemoveUselessComments,
+            "<?php\nclass Invoice\n{\n    /**\n     * Create event\n     */\n    public function create()\n    {\n    }\n}\n",
+            "<?php\nclass Invoice\n{\n    /**\n     * Create event\n     */\n    public function create()\n    {\n    }\n}\n",
         );
     }
 }
