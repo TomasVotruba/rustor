@@ -1,9 +1,8 @@
-//! Drops an assignment right before an `if`/`else` whose both branches open by
-//! overwriting the same variable. The assigned value and the condition must be
-//! free of side effects, the condition and the overrides must not read the
-//! variable, and the variable must not be global, static or bound by
-//! reference anywhere in the file. Only function bodies are touched. Inside a
-//! function with a try, an override must not be able to throw.
+//! Drops an assignment right before an `if`/`else` where, in both branches, the
+//! first statement mentioning the variable overwrites it. The assigned value
+//! must be free of side effects, the condition and the overrides must not read
+//! the variable, and the variable must not be global, static or bound by
+//! reference anywhere in the file. Only function bodies are touched.
 
 use std::collections::HashSet;
 
@@ -47,10 +46,8 @@ impl Rule for RemoveOverriddenAssignBeforeIfElse {
             ) {
                 return true;
             }
-            // a throwing override could hand the old value to a catch block
-            let catches = has_try(node);
             rewrite_statements(node, &mut |statements| {
-                changed |= remove_overridden(arena, statements, &bound, catches);
+                changed |= remove_overridden(arena, statements, &bound);
             });
             false
         });
@@ -58,15 +55,10 @@ impl Rule for RemoveOverriddenAssignBeforeIfElse {
     }
 }
 
-fn remove_overridden<'a>(
-    arena: &'a Arena,
-    statements: &mut Vec<'a, Node<'a>>,
-    bound: &HashSet<String>,
-    catches: bool,
-) -> bool {
+fn remove_overridden<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, bound: &HashSet<String>) -> bool {
     let dead: HashSet<usize> = statements
         .windows(2)
-        .filter(|pair| matches!(&pair[1], Node::StmtIf(if_node) if is_overridden(&pair[0], if_node, &pair[1], bound, catches)))
+        .filter(|pair| matches!(&pair[1], Node::StmtIf(if_node) if is_overridden(&pair[0], if_node, &pair[1], bound)))
         .map(|pair| node_id(&pair[0]))
         .collect();
     if dead.is_empty() {
@@ -76,26 +68,9 @@ fn remove_overridden<'a>(
     true
 }
 
-fn has_try(node: &Node<'_>) -> bool {
-    let mut found = false;
-    inspect(node, &mut |child| {
-        if matches!(child, Node::StmtTry(_)) {
-            found = true;
-        }
-        !found
-    });
-    found
-}
-
 /// Whether a statement only assigns a value the next if/else overwrites in
 /// both branches before reading it.
-fn is_overridden(
-    statement: &Node<'_>,
-    if_node: &StmtIf<'_>,
-    if_statement: &Node<'_>,
-    bound: &HashSet<String>,
-    catches: bool,
-) -> bool {
+fn is_overridden(statement: &Node<'_>, if_node: &StmtIf<'_>, if_statement: &Node<'_>, bound: &HashSet<String>) -> bool {
     let Some(name) = assigned_name(statement) else {
         return false;
     };
@@ -111,18 +86,17 @@ fn is_overridden(
     if if_node.else_if.as_ref().is_some_and(|else_ifs| !else_ifs.is_empty()) {
         return false;
     }
-    if !sideeffect::pure(if_node.cond.as_ref())
-        || if_node
-            .cond
-            .as_ref()
-            .is_some_and(|cond| count_variable(cond, name) != 0)
+    if if_node
+        .cond
+        .as_ref()
+        .is_some_and(|cond| count_variable(cond, name) != 0)
     {
         return false;
     }
     if has_hidden_access(if_statement) {
         return false;
     }
-    overrides_first(if_node.stmt.as_ref(), name, catches) && overrides_first(else_node.stmt.as_ref(), name, catches)
+    overrides_first(if_node.stmt.as_ref(), name) && overrides_first(else_node.stmt.as_ref(), name)
 }
 
 /// The variable a `$name = <pure expr>;` statement writes.
@@ -142,13 +116,21 @@ fn assigned_name<'a>(statement: &Node<'a>) -> Option<&'a str> {
     identifier_name(variable.name.as_ref())
 }
 
-/// Whether a branch opens with a plain assignment to the variable that does
-/// not read it. Inside a try, the override must not throw.
-fn overrides_first(branch: Option<&Node<'_>>, name: &str, catches: bool) -> bool {
+/// Whether the first statement of a branch that mentions the variable is a plain assignment to it that does not
+/// read it.
+fn overrides_first(branch: Option<&Node<'_>>, name: &str) -> bool {
     let Some(Node::StmtStmtList(body)) = branch else {
         return false;
     };
-    let Some(Node::StmtExpression(expression)) = body.stmts.as_deref().unwrap_or_default().first() else {
+    let Some(first) = body
+        .stmts
+        .iter()
+        .flatten()
+        .find(|statement| count_variable(statement, name) != 0)
+    else {
+        return false;
+    };
+    let Node::StmtExpression(expression) = first else {
         return false;
     };
     let Some(Node::ExprAssign(assign)) = &expression.expr else {
@@ -157,9 +139,6 @@ fn overrides_first(branch: Option<&Node<'_>>, name: &str, catches: bool) -> bool
     let Some(Node::ExprVariable(variable)) = &assign.var else {
         return false;
     };
-    if catches && !sideeffect::pure(assign.expr.as_ref()) {
-        return false;
-    }
     identifier_name(variable.name.as_ref()) == Some(name)
         && assign.expr.as_ref().is_none_or(|expr| count_variable(expr, name) == 0)
 }
@@ -248,6 +227,81 @@ class SomeClass
     }
 
     #[test]
+    fn drops_an_assign_overridden_after_other_statements_behind_any_condition() {
+        check(
+            "<?php
+function run(bool $value)
+{
+    $third = [];
+    if ($value) {
+        echo 'first';
+        $third = [1];
+    } else {
+        $third = [4];
+    }
+    return $third;
+}
+function caught(bool $value)
+{
+    try {
+        $result = [];
+        if ($value) {
+            $result = load();
+        } else {
+            $result = [2];
+        }
+    } catch (Exception $exception) {
+        return $result;
+    }
+    return $result;
+}
+function impure(bool $value)
+{
+    $result = [];
+    if (check($value)) {
+        $result = [1];
+    } else {
+        $result = [2];
+    }
+    return $result;
+}",
+            "<?php
+function run(bool $value)
+{
+    if ($value) {
+        echo 'first';
+        $third = [1];
+    } else {
+        $third = [4];
+    }
+    return $third;
+}
+function caught(bool $value)
+{
+    try {
+        if ($value) {
+            $result = load();
+        } else {
+            $result = [2];
+        }
+    } catch (Exception $exception) {
+        return $result;
+    }
+    return $result;
+}
+function impure(bool $value)
+{
+    if (check($value)) {
+        $result = [1];
+    } else {
+        $result = [2];
+    }
+    return $result;
+}",
+        );
+    }
+
+    #[test]
     fn keeps_the_assign_when_a_branch_reads_or_keeps_the_value() {
         let source = "<?php
 function run(bool $value)
@@ -264,26 +318,19 @@ function run(bool $value)
     } else {
         $other = [4];
     }
-    $third = [];
-    if ($value) {
-        echo 'first';
-        $third = [1];
-    } else {
-        $third = [4];
-    }
     $fourth = [];
     if ($fourth !== []) {
         $fourth = [1];
     } else {
         $fourth = [4];
     }
-    return [$result, $other, $third, $fourth];
+    return [$result, $other, $fourth];
 }";
         check(source, source);
     }
 
     #[test]
-    fn keeps_the_assign_of_a_bound_global_scope_or_caught_variable() {
+    fn keeps_the_assign_of_a_bound_or_global_scope_variable() {
         let source = "<?php
 $result = [];
 if ($value) {
@@ -301,20 +348,6 @@ function run(bool $value)
         $result = [2];
     }
     return $alias;
-}
-function caught(bool $value)
-{
-    try {
-        $result = [];
-        if ($value) {
-            $result = load();
-        } else {
-            $result = [2];
-        }
-    } catch (Exception $exception) {
-        return $result;
-    }
-    return $result;
 }
 function initial(bool $value)
 {
