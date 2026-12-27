@@ -2121,6 +2121,21 @@ mod tests {
                 function("$labels = array_map(fn ($column): string => label($column), $columns);\n    $labels = array_filter($labels, fn ($label): bool => $label !== '');"),
                 function("$labels = array_map(fn ($column): string => label($column), $columns);\n    $labels = array_filter($labels, fn (string $label): bool => $label !== '');"),
             ),
+            (
+                "types the items of the literal an array is reassigned, where reco left it untouched",
+                function("$items = [1, 2];\n    $items = ['a'];\n    return array_filter($items, fn ($item) => $item > 1);"),
+                function("$items = [1, 2];\n    $items = ['a'];\n    return array_filter($items, fn (string $item) => $item > 1);"),
+            ),
+            (
+                "types the items of an array passed to an unknown function by value, where reco left it untouched",
+                function("$items = [1, 2];\n    modify($items);\n    return array_filter($items, fn ($item) => $item > 1);"),
+                function("$items = [1, 2];\n    modify($items);\n    return array_filter($items, fn (int $item) => $item > 1);"),
+            ),
+            (
+                "types the items of a file-scope variable, where reco left it untouched",
+                "<?php\n$items = [1, 2];\narray_filter($items, fn ($item) => $item > 1);".to_string(),
+                "<?php\n$items = [1, 2];\narray_filter($items, fn (int $item) => $item > 1);".to_string(),
+            ),
         ];
         let unchanged = [
             (
@@ -2152,14 +2167,6 @@ mod tests {
                 function("$items = [];\n    $items[] = load();\n    return array_filter($items, fn ($item) => $item > 1);"),
             ),
             (
-                "leaves an array reassigned untouched",
-                function("$items = [1, 2];\n    $items = ['a'];\n    return array_filter($items, fn ($item) => $item > 1);"),
-            ),
-            (
-                "leaves an array passed to an unknown function untouched",
-                function("$items = [1, 2];\n    modify($items);\n    return array_filter($items, fn ($item) => $item > 1);"),
-            ),
-            (
                 "leaves an array captured by reference untouched",
                 function("$items = [1, 2];\n    $change = function () use (&$items) {\n    };\n    return array_filter($items, fn ($item) => $item > 1);"),
             ),
@@ -2182,10 +2189,6 @@ mod tests {
             (
                 "leaves a namespaced function of the same name untouched",
                 "<?php\nnamespace App;\nfunction array_filter($items, $callback) {}\nfunction run()\n{\n    return array_filter([1], fn ($item) => $item);\n}".to_string(),
-            ),
-            (
-                "leaves a file-scope variable untouched",
-                "<?php\n$items = [1, 2];\narray_filter($items, fn ($item) => $item > 1);".to_string(),
             ),
             (
                 "leaves a mixed or template documented array untouched",
@@ -2666,6 +2669,74 @@ class Pass
             .replace("fn ($key)", "fn (string $key)")
             .replace("fn ($index)", "fn (int $index)")
             .replace("fn ($any)", "fn (int|string $any)");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
+
+    /// laravel/framework: MercureBroadcaster filters a literal of documented parameters; symfony/symfony:
+    /// InstagramOptions a local assigned a literal on each branch, then written one more item.
+    #[test]
+    fn types_the_items_of_literals_joined_from_branches_and_written_items() {
+        let source = r#"<?php
+namespace App;
+
+final class Options
+{
+    private ?string $videoUrl = null;
+    private ?string $imageUrl = null;
+    private ?bool $share = null;
+
+    /**
+     * @param string[]|null $channels
+     * @param string|null $socket
+     */
+    public function update($channels, array $payload, $socket): array
+    {
+        return array_filter(['topic' => $channels, 'payload' => $payload, 'socket' => $socket], fn ($value): bool => $value !== null);
+    }
+
+    public function toArray(bool $reels): array
+    {
+        if ($reels) {
+            $options = ['media_type' => 'REELS', 'video_url' => $this->videoUrl];
+        } else {
+            $options = ['image_url' => $this->imageUrl];
+        }
+        if (null !== $this->share) {
+            $options['share_to_feed'] = $this->share ? 'true' : 'false';
+        }
+        return array_filter($options, static fn ($option): bool => null !== $option && '' !== $option);
+    }
+
+    public function built(array $names): array
+    {
+        $lengths = [];
+        foreach ($names as $name) {
+            $lengths[] = strlen($name);
+        }
+        $keyed = [];
+        foreach ($names as $name) {
+            $keyed[(string) $name] = 1.5;
+        }
+        $none = [];
+        return [
+            array_map(fn ($length) => $length, $lengths),
+            array_map(fn ($key) => $key, array_keys($keyed)),
+            array_map(fn ($spread) => $spread, [...$lengths, 2]),
+            array_map(fn ($any) => $any, $none),
+        ];
+    }
+}"#;
+        let expected = source
+            .replace("fn ($value)", "fn (string|array|null $value)")
+            .replace("fn ($option)", "fn (?string $option)")
+            .replace("fn ($length)", "fn (int $length)")
+            .replace("fn ($key)", "fn (string $key)");
         let mut collector = Collector::new();
         rustor_base::testing::with_root(source, |_, root| collector.collect(root));
         assert_rule(

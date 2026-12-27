@@ -24,9 +24,16 @@ impl<'a> Flow<'a, '_> {
         };
         let names = literal_names(value);
         let closure = self.closure_returns.get(&node_id(value)).cloned();
+        // an empty literal holds no items yet, which the item writes add to
+        let is_empty = matches!(value, Node::ExprArray(array) if array.items.as_deref().unwrap_or_default().is_empty());
+        let empty = Items {
+            key: Some(Type::never()),
+            value: Some(Type::never()),
+        };
         let documented = self
             .documented_value(value)
-            .filter(|documented| self.types.get(&node_id(value)) != Some(documented));
+            .filter(|documented| self.types.get(&node_id(value)) != Some(documented))
+            .or_else(|| is_empty.then(|| Atom::Array(Some(Rc::new(empty))).into()));
         if let Some(env) = &mut self.env {
             env.values.insert(name, node_id(value));
             if let Some(closure) = closure {
@@ -63,7 +70,7 @@ impl<'a> Flow<'a, '_> {
     }
 
     /// The type of a walked expression, or what PHPStan reads it as beyond the native type.
-    fn documented_value(&self, expr: &Node<'a>) -> Option<Type> {
+    pub(super) fn documented_value(&self, expr: &Node<'a>) -> Option<Type> {
         let held = match expr {
             Node::ExprBrackets(brackets) => return self.documented_value(brackets.expr.as_ref()?),
             Node::ExprVariable(variable) => {

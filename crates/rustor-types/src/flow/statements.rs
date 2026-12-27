@@ -692,6 +692,8 @@ fn settle<'a>(start: Option<Env<'a>>, next: Option<Env<'a>>, round: usize) -> Op
     next.variables
         .retain(|name, value| start.variables.get(name) == Some(value));
     next.bounds.retain(|name, value| start.bounds.get(name) == Some(value));
+    next.documented
+        .retain(|name, value| start.documented.get(name) == Some(value));
     for (place, value) in &mut next.properties {
         if start.properties.get(place) != Some(value) {
             *value = None;
