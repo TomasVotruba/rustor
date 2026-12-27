@@ -504,6 +504,42 @@ fn reads_the_sign_of_a_callable_call_as_a_number() {
 }
 
 #[test]
+fn narrows_an_item_by_a_literal_key() {
+    assert_eq!(
+        returned(
+            "class A {}
+            function ternary(\\ArrayAccess $options) {
+                return \\is_object($options['data']) ? $options['data'] : null;
+            }
+            function checked($values) { if (\\is_array($values[0])) { return $values[0]; } return $values[1]; }
+            function joined($values) {
+                if (\\is_string($values['a']) || \\is_int($values['a'])) { return $values['a']; }
+                return 1;
+            }
+            function instance(array $values) { if ($values['a'] instanceof A) { return $values['a']; } return null; }
+            function written($values) { if (\\is_array($values[0])) { $values = []; return $values[0]; } return 1; }
+            function called($values) { if (\\is_array($values[0])) { run(); return $values[0]; } return 1; }
+            function other($values, $key) { if (\\is_array($values[0])) { return $values[$key]; } return 1; }"
+        ),
+        [
+            "object|null",
+            "array",
+            "-",
+            "string|int",
+            "int",
+            "\\A",
+            "null",
+            "-",
+            "int",
+            "-",
+            "int",
+            "-",
+            "int",
+        ]
+    );
+}
+
+#[test]
 fn narrows_a_list_check() {
     assert_eq!(
         returned(

@@ -454,6 +454,7 @@ impl<'a> Flow<'a, '_> {
                 Some(known) => known.clone(),
                 None => self.declared_property(env, object, property),
             },
+            Place::Item(variable, key) => env.items.get(&(variable, key)).cloned(),
         }
     }
 
@@ -761,12 +762,12 @@ impl<'a> Flow<'a, '_> {
             };
             let is_known = match place {
                 Place::Variable(name) => self.env.as_ref().is_some_and(|env| env.variables.contains_key(name)),
-                Place::Property(..) => true,
+                Place::Property(..) | Place::Item(..) => true,
             };
             // the lookup of the parameter costs more than the two checks
             let is_held = match place {
                 Place::Variable(name) => self.env.as_ref().is_some_and(|env| env.holds(name)),
-                Place::Property(..) => false,
+                Place::Property(..) | Place::Item(..) => false,
             };
             if !(is_known || is_held) || !takes_reference(position, identifier_name(argument.name.as_ref())) {
                 continue;
@@ -788,6 +789,7 @@ impl<'a> Flow<'a, '_> {
                     }
                 }
                 Place::Property(object, property) => self.forget_property(object, property),
+                Place::Item(..) => {}
             }
         }
     }

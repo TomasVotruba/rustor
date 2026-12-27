@@ -141,6 +141,9 @@ impl<'a> Flow<'a, '_> {
                         }
                     } else {
                         self.expression(var);
+                        if let Some(env) = &mut self.env {
+                            env.items.clear();
+                        }
                         if let Some(Place::Property(object, property)) = Place::of(var) {
                             self.write_property(object, property, None);
                         }

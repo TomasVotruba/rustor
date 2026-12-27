@@ -3611,6 +3611,20 @@ final class Runner
     }
 
     #[test]
+    fn types_an_item_a_check_narrows() {
+        // symfony/symfony src/Symfony/Component/Cache/CacheBundle.php
+        let source = |return_type: &str| {
+            format!(
+                "<?php\n$normalize = static function ($values){return_type} {{\n    if ([0] === array_keys($values) && \\is_array($values[0])) {{\n        return $values[0];\n    }}\n\n    return [];\n}};"
+            )
+        };
+        check(&source(""), &source(": array"));
+        // a write in between makes the item unknown
+        let written = "<?php\n$normalize = static function ($values) {\n    if (\\is_array($values[0])) {\n        $values = load();\n\n        return $values[0];\n    }\n\n    return [];\n};";
+        check(written, written);
+    }
+
+    #[test]
     fn types_a_call_of_a_method_an_extended_interface_declares() {
         let source = |return_type: &str| {
             format!(

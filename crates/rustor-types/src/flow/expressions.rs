@@ -37,6 +37,11 @@ impl<'a> Flow<'a, '_> {
     pub(super) fn expression(&mut self, expr: &Node<'a>) -> Option<Type> {
         self.env.as_ref()?;
         let found = self.infer(expr);
+        if writes_or_calls(expr)
+            && let Some(env) = &mut self.env
+        {
+            env.items.clear();
+        }
         self.record(expr, found)
     }
 
@@ -634,6 +639,10 @@ impl<'a> Flow<'a, '_> {
                 let item = self.built_item(fetch.var.as_ref(), fetch.dim.as_ref())?;
                 self.children(expr, item)
             }
+            Node::ExprArrayDimFetch(_) if self.narrowed_item(expr).is_some() => {
+                let item = self.narrowed_item(expr)?;
+                self.children(expr, item)
+            }
             Node::ExprArrayDimFetch(fetch) if fetch.dim.is_some() && self.item_type(fetch.var.as_ref()).is_some() => {
                 let item = self.item_type(fetch.var.as_ref())?;
                 self.children(expr, item)
@@ -778,6 +787,14 @@ impl<'a> Flow<'a, '_> {
             value: Some(values),
         };
         Some(Atom::Array(Some(Rc::new(items))).into())
+    }
+
+    /// The type a check narrowed an item to, as `is_object($options['data'])` does.
+    fn narrowed_item(&self, expr: &Node<'a>) -> Option<Type> {
+        let Some(Place::Item(variable, key)) = Place::item(expr) else {
+            return None;
+        };
+        self.env.as_ref()?.items.get(&(variable, key)).cloned()
     }
 
     /// The type of every item of the array a variable holds, as `preg_match()` fills one.
@@ -1195,6 +1212,48 @@ impl<'a> Flow<'a, '_> {
             Vec::new(),
         )
     }
+}
+
+/// Whether evaluating the expression may write a variable or change an object, after which a narrowed item is
+/// not known.
+fn writes_or_calls(expr: &Node<'_>) -> bool {
+    matches!(
+        expr,
+        Node::ExprFunctionCall(_)
+            | Node::ExprMethodCall(_)
+            | Node::ExprNullsafeMethodCall(_)
+            | Node::ExprStaticCall(_)
+            | Node::ExprNew(_)
+            | Node::ExprClone(_)
+            | Node::ExprAssign(_)
+            | Node::ExprAssignReference(_)
+            | Node::ExprAssignCoalesce(_)
+            | Node::ExprAssignConcat(_)
+            | Node::ExprAssignPlus(_)
+            | Node::ExprAssignMinus(_)
+            | Node::ExprAssignMul(_)
+            | Node::ExprAssignDiv(_)
+            | Node::ExprAssignPow(_)
+            | Node::ExprAssignMod(_)
+            | Node::ExprAssignShiftLeft(_)
+            | Node::ExprAssignShiftRight(_)
+            | Node::ExprAssignBitwiseAnd(_)
+            | Node::ExprAssignBitwiseOr(_)
+            | Node::ExprAssignBitwiseXor(_)
+            | Node::ExprPreInc(_)
+            | Node::ExprPreDec(_)
+            | Node::ExprPostInc(_)
+            | Node::ExprPostDec(_)
+            | Node::ExprInclude(_)
+            | Node::ExprIncludeOnce(_)
+            | Node::ExprRequire(_)
+            | Node::ExprRequireOnce(_)
+            | Node::ExprEval(_)
+            | Node::ExprShellExec(_)
+            | Node::ExprYield(_)
+            | Node::ExprYieldFrom(_)
+            | Node::ExprBinaryPipe(_)
+    )
 }
 
 fn variable_name<'a>(expr: Option<&Node<'a>>) -> Option<&'a str> {
