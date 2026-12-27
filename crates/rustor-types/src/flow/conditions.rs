@@ -89,6 +89,9 @@ impl<'a> Flow<'a, '_> {
         let Some(env) = env else {
             return (None, None);
         };
+        if let Some(split) = self.narrow_call(condition, &env) {
+            return split;
+        }
         if let Some(place) = subject(condition) {
             return self.split(env, place, |known| (known.map(Type::truthy), known.map(Type::falsy)));
         }
@@ -130,6 +133,20 @@ impl<'a> Flow<'a, '_> {
                     fails.narrow(place, None);
                 }
                 (Some(holds), Some(fails))
+            }
+            Node::ExprBinaryGreater(binary) => {
+                let positive = |node: &Node<'a>| matches!(node, Node::ScalarLnumber(_));
+                let place = binary.left.as_ref().and_then(Place::of);
+                let left_over = place
+                    .filter(|_| binary.right.as_ref().is_some_and(positive))
+                    .and_then(|place| Some((place, self.known(&env, place)?.without_null())))
+                    .filter(|(_, known)| known.is_int() || known.is(&Atom::Float));
+                let (mut holds, fails) = self.unclear(condition, env);
+                // null is greater than no number
+                if let (Some(holds), Some((place, known))) = (&mut holds, left_over) {
+                    holds.narrow(place, Some(known));
+                }
+                (holds, fails)
             }
             Node::ExprFunctionCall(call) => self.narrow_check(condition, call, env),
             _ => self.unclear(condition, env),
@@ -360,7 +377,11 @@ impl<'a> Flow<'a, '_> {
         });
         let (Some(checked), Some([Node::Argument(argument)])) = (checked, call.args.as_deref()) else {
             let fails = self.not_numeric(call, &env);
-            let (holds, unclear) = self.unclear(condition, env);
+            let number = self.number(call, &env);
+            let (mut holds, unclear) = self.unclear(condition, env);
+            if let (Some(holds), Some((place, known))) = (&mut holds, number) {
+                holds.narrow(place, Some(known));
+            }
             return (holds, fails.or(unclear));
         };
         let Some(place) = argument.expr.as_ref().and_then(subject) else {
@@ -430,6 +451,22 @@ impl<'a> Flow<'a, '_> {
         let numbers: Type = [Atom::Int, Atom::Float].into_iter().collect();
         let (_, fails) = self.narrow_to(env.clone(), place, &numbers, &numbers, false);
         fails
+    }
+
+    /// What `is_numeric()` leaves of a variable that holds no string: an int or a float. None for another check.
+    fn number(&self, call: &ExprFunctionCall<'a>, env: &Env<'a>) -> Option<(Place<'a>, Type)> {
+        let part = single_name_part(call.function.as_ref())?;
+        let Some([Node::Argument(argument)]) = call.args.as_deref() else {
+            return None;
+        };
+        let place = argument.expr.as_ref().and_then(Place::of)?;
+        let known = self.known(env, place)?;
+        let may_be_string = |atom: &Atom| matches!(atom.base(), Atom::String | Atom::Callable);
+        if !text(part.value).eq_ignore_ascii_case("is_numeric") || known.atoms().iter().any(may_be_string) {
+            return None;
+        }
+        let number = known.keep(|atom| matches!(atom.base(), Atom::Int | Atom::Float));
+        (!number.is_never()).then_some((place, number))
     }
 
     /// Narrows a place to a type where a check holds, and by the failed type where it does not.

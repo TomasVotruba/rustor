@@ -356,12 +356,12 @@ fn splits_an_iterable_into_an_array_and_a_traversable() {
 }
 
 #[test]
-fn leaves_out_a_repeated_nullable_call() {
+fn narrows_a_repeated_call_a_check_proved_truthy() {
     assert_eq!(
         returned(
             "class A { public ?A $next = null; public function next(): ?A { if ($this->next()) { return $this->next(); } return $this->next; } }"
         ),
-        ["-", "\\A|null"]
+        ["\\A", "\\A|null"]
     );
 }
 
@@ -704,7 +704,7 @@ fn keeps_a_nullable_call_repeated_only_in_assignments() {
             function run(A $a) { $b = $a->next(); $b = $a->next(); return $b; }
             function checked(A $a) { $b = $a->next(); if ($a->next()) { return $b; } return $a->next(); }"
         ),
-        ["null", "\\A|null", "-", "-"]
+        ["null", "\\A|null", "-", "null"]
     );
 }
 
@@ -1165,5 +1165,69 @@ fn narrows_this_by_a_check() {
             "class Foo {} class App { function run() { assert($this instanceof Foo); return $this; } function other() { return $this; } }"
         ),
         ["\\Foo", "static"]
+    );
+}
+
+#[test]
+fn narrows_a_repeated_call_until_something_may_change_it() {
+    let run = |body: &str| {
+        returned(&format!(
+            "class A {{ public function name(): ?string {{ return null; }} public function touch(): static {{ return $this; }} }}
+            function run(A $a, A $b) {{ {body} }}"
+        ))
+        .pop()
+        .unwrap_or_default()
+    };
+    assert_eq!(run("if ($a->name() !== null) { return $a->name(); }"), "string");
+    assert_eq!(
+        run("if (null === $a->name()) { return 1; } return $a->name();"),
+        "string"
+    );
+    assert_eq!(run("if (empty($a->name())) { return 1; } return $a->name();"), "string");
+    assert_eq!(
+        run("if ($a->name() !== null) { $b->touch(); return $a->name(); }"),
+        "string"
+    );
+    for change in ["$a->touch();", "$a = $b;", "touch($a); $a->touch();", "$a->title = '';"] {
+        assert_eq!(
+            run(&format!("if ($a->name() !== null) {{ {change} return $a->name(); }}")),
+            "-"
+        );
+    }
+    assert_eq!(run("if ($a->name() !== null) { return $b->name(); }"), "-");
+}
+
+#[test]
+fn types_a_call_on_an_object_or_false_by_its_class() {
+    assert_eq!(
+        returned(
+            "class A { public static function find(): A|false { return false; } public function name(): string { return ''; } }
+            function run() { return A::find()->name(); }"
+        ),
+        ["false", "string", "string"]
+    );
+}
+
+#[test]
+fn types_the_key_of_an_xml_element_as_a_string() {
+    assert_eq!(
+        returned(
+            "function run(\\SimpleXMLElement $node) { foreach ($node->children() as $name => $child) { return $name; } }
+            function maybe(?\\SimpleXMLElement $node) { foreach ($node ? $node->children() : [] as $name => $child) { return $name; } }
+            function items(array $items) { foreach ($items as $name => $child) { return $name; } }"
+        ),
+        ["string", "string", "-"]
+    );
+}
+
+#[test]
+fn narrows_a_number_by_is_numeric_and_greater_than() {
+    assert_eq!(
+        returned(
+            "function price(float|array|null $price) { if (is_numeric($price)) { return $price; } }
+            function text(float|string $price) { if (is_numeric($price)) { return $price; } }
+            function store(?int $store) { if ($store > 0) { return $store; } }"
+        ),
+        ["float", "-", "int"]
     );
 }
