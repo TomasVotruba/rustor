@@ -401,6 +401,20 @@ impl<'a> Flow<'a, '_> {
         self.class_string_class(expr).map(|class| Some(class.into()))
     }
 
+    /// Whether the method a call reaches declares a native return type and returns no template, which PHPStan would
+    /// resolve by the generics.
+    pub(super) fn declares_return(&self, object: Option<&Type>, method: Option<&Node<'_>>) -> bool {
+        let Some(receiver) = object.and_then(|object| self.receiver(object)) else {
+            return false;
+        };
+        let (Some(name), Some(signatures)) = (identifier_name(method), self.signatures) else {
+            return false;
+        };
+        signatures
+            .declared_method(&receiver.class_name, name)
+            .is_some_and(|declared| !declared.return_type.source.is_empty() && !declared.returns_template)
+    }
+
     /// Takes back what is known of the properties a method call may change: those of its object and of the objects
     /// passed. PHPStan trusts a method that returns something to change nothing.
     fn apply_side_effects(

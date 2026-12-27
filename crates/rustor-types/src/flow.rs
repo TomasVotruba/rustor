@@ -41,6 +41,8 @@ pub struct TypeMap {
     values: HashMap<usize, usize>,
     /// The constant fetches that read a string PHP never reads as a number.
     non_numeric: HashSet<usize>,
+    /// The method calls typed by the native return type of a method that returns no template.
+    natively_declared_calls: HashSet<usize>,
 }
 
 impl TypeMap {
@@ -61,6 +63,7 @@ impl TypeMap {
             values: HashMap::new(),
             non_numeric: HashSet::new(),
             iterated: HashMap::new(),
+            natively_declared_calls: HashSet::new(),
             aside: false,
             last: None,
             class: ClassScope::default(),
@@ -87,6 +90,7 @@ impl TypeMap {
             documented: flow.documented,
             values: flow.values,
             non_numeric: flow.non_numeric,
+            natively_declared_calls: flow.natively_declared_calls,
         }
     }
 
@@ -121,6 +125,12 @@ impl TypeMap {
     /// declared; [`Self::get`] for any other.
     pub fn documented(&self, expr: &Node<'_>) -> Option<&Type> {
         self.documented.get(&node_id(expr)).or_else(|| self.get(expr))
+    }
+
+    /// Whether a method call is typed by the native return type of the method it reaches, which returns no template
+    /// PHPStan would resolve by the generics instead.
+    pub fn is_declared_call(&self, expr: &Node<'_>) -> bool {
+        self.natively_declared_calls.contains(&node_id(expr))
     }
 
     /// The one native type of an expression or of its bound, Unknown where the pass proves none or several.
@@ -276,6 +286,7 @@ struct Flow<'a, 's> {
     non_numeric: HashSet<usize>,
     /// The key and item types of the arrays assigned to a variable, by the id of the assigned expression.
     iterated: HashMap<usize, Items>,
+    natively_declared_calls: HashSet<usize>,
     /// Whether the walk is in code no path reaches, which only gets bounds.
     aside: bool,
     /// Where the last path ended.

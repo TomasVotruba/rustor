@@ -188,7 +188,8 @@ struct KnownVariables<'k> {
 }
 
 /// The native type the flow pass proves for an expression, None for one that never completes. A union is taken
-/// only where nothing is called: what a call documents may make one of its types too wide.
+/// only where nothing is called but methods declaring it natively: a template a call returns may make one of its
+/// types too wide.
 pub(crate) fn proven_members(expr: &Node<'_>, flow: &TypeMap, php: Php) -> Option<Members> {
     let known = flow.get_defined(expr).filter(|known| !known.is_never())?.base();
     let mut members = Members::default();
@@ -243,7 +244,8 @@ fn has_union_call(expr: &Node<'_>, flow: &TypeMap) -> bool {
                 | Node::ExprNullsafeMethodCall(_)
                 | Node::ExprStaticCall(_)
         ) && flow.get(node).is_none_or(|known| known.base().members().len() != 1)
-            && !is_exact_native_union(node);
+            && !is_exact_native_union(node)
+            && !flow.is_declared_call(node);
         !union_call
     });
     union_call
@@ -1898,6 +1900,11 @@ class NodeBuilder implements NodeParentInterface
             (
                 "fn (Item $item) => $item->maybe()",
                 "fn (Item $item): ?\\App\\Item => $item->maybe()",
+            ),
+            // a union a method declares, through a nullsafe call
+            (
+                "fn (Item $item) => $item->maybe()?->maybe()",
+                "fn (Item $item): ?\\App\\Item => $item->maybe()?->maybe()",
             ),
             // static return on another object names its class
             (
