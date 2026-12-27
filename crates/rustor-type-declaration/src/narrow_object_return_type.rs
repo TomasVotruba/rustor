@@ -8,7 +8,7 @@
 //! already naming the created class is kept; any other tag leaves the method
 //! alone.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClassMethod};
@@ -18,11 +18,14 @@ use php_parser::visitor::nsresolver::resolved_name;
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{self, method_leading_token, method_leading_token_mut};
-use rustor_base::rule::internal::docclass::is_class_name;
+use rustor_base::rule::internal::docclass::{ClassHierarchy, is_class_name};
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::methodreturn::{add_type, file_registry};
 use rustor_base::rule::internal::narrowreturn::methods_with_return_docblock;
-use rustor_base::rule::internal::nodeutil::{has_return_docblock, node_id, text};
-use rustor_base::rule::internal::nodewalk::inspect_mut;
+use rustor_base::rule::internal::nativeclass;
+use rustor_base::rule::internal::nodeutil::{has_modifier, has_return_docblock, identifier_name, node_id, text};
+use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
+use rustor_base::rule::internal::scope::is_anonymous_class;
 
 /// Narrows class return types to the created class.
 #[derive(Default)]
@@ -58,7 +61,7 @@ impl Rule for NarrowObjectReturnType {
     }
 
     fn needles(&self) -> &'static [&'static str] {
-        &["new"]
+        &["final"]
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
@@ -78,9 +81,15 @@ impl Rule for NarrowObjectReturnType {
             }
         };
 
+        let types = context.types(root, class_registry.signatures());
         let mut narrowings: HashMap<usize, Narrowing> = HashMap::new();
+        let final_methods = final_class_methods(root);
         methods_with_return_docblock(root, &mut |node, method, returns| {
-            if let Some(narrowing) = narrowing(method, returns, class_registry) {
+            // as Rector, a private method of a class that can be extended stays
+            if !final_methods.contains(&node_id(node)) && !has_modifier(method, "final") {
+                return;
+            }
+            if let Some(narrowing) = narrowing(method, returns, class_registry, &types) {
                 narrowings.insert(node_id(node), narrowing);
             }
         });
@@ -110,25 +119,37 @@ fn narrowing(
     method: &StmtClassMethod<'_>,
     returns: &[Option<&Node<'_>>],
     class_registry: &Registry,
+    types: &TypeMap,
 ) -> Option<Narrowing> {
     let return_type = method.return_type.as_ref()?;
     let declared = class_name(return_type)?;
-    if is_interface(declared, class_registry) {
+    if is_kept(declared, class_registry) {
         return None;
     }
 
     let (mut created, mut written) = (String::new(), String::new());
     for expr in returns {
-        let Some(Node::ExprNew(new_expr)) = expr else {
-            return None;
+        let (resolved, written_as) = match expr.as_ref()? {
+            Node::ExprNew(new_expr) => {
+                let class = new_expr.class.as_ref()?;
+                (class_name(class)?.to_string(), written_name(class))
+            }
+            // as Rector, the one class the native type of any other return names, within the declared one
+            expr => {
+                let [Atom::Class(class)] = types.get_defined(expr)?.atoms() else {
+                    return None;
+                };
+                if !declared.eq_ignore_ascii_case("object") && !class_registry.is_subtype_of(class, declared) {
+                    return None;
+                }
+                (class.to_string(), format!("\\{class}"))
+            }
         };
-        let class = new_expr.class.as_ref()?;
-        let resolved = class_name(class)?;
-        if !created.is_empty() && !created.eq_ignore_ascii_case(resolved) {
+        if is_anonymous_class(&resolved) || (!created.is_empty() && !created.eq_ignore_ascii_case(&resolved)) {
             return None;
         }
-        created = resolved.to_string();
-        written = written_name(class);
+        created = resolved;
+        written = written_as;
     }
 
     if created.eq_ignore_ascii_case(declared) {
@@ -242,11 +263,36 @@ fn written_name(node: &Node<'_>) -> String {
     format!("{prefix}{}", values.join("\\"))
 }
 
-/// Whether a type names an interface: one declared in the scanned files, or
-/// an unscanned one following the `*Interface` naming convention.
-fn is_interface(type_name: &str, class_registry: &Registry) -> bool {
+/// The methods of the final classes, by address.
+fn final_class_methods(root: &Node<'_>) -> HashSet<usize> {
+    let mut methods = HashSet::new();
+    inspect(root, &mut |node| {
+        if let Node::StmtClass(class) = node
+            && class.modifiers.iter().flatten().any(|modifier| {
+                identifier_name(Some(modifier)).is_some_and(|value| value.eq_ignore_ascii_case("final"))
+            })
+        {
+            methods.extend(class.stmts.iter().flatten().map(node_id));
+        }
+        true
+    });
+    methods
+}
+
+/// Whether a declared type stays as it is: an interface or a final class, as the scanned files, the native classes
+/// or the signatures read it, or an unknown one following the `*Interface` naming convention.
+fn is_kept(type_name: &str, class_registry: &Registry) -> bool {
     if class_registry.is_interface(type_name) {
         return true;
+    }
+    // like Rector, only a known class that is not final narrows: a native one or one the signatures read
+    if nativeclass::exists(type_name) {
+        return !nativeclass::has_known_methods(type_name);
+    }
+    if let Some(signatures) = class_registry.signatures()
+        && signatures.declares(type_name)
+    {
+        return !signatures.is_class(type_name) || signatures.is_final_class(type_name);
     }
     let short_name = type_name.rsplit('\\').next().unwrap_or(type_name);
     short_name.ends_with("Interface")
@@ -287,13 +333,44 @@ mod tests {
     fn narrows_a_private_method_with_several_returns_of_one_class() {
         let body = "if ($x) { return new SelfValidatingPassport(1); }\n        return new SelfValidatingPassport(2);";
         check(
-            &method("class", "private function create($x): Passport", body),
+            &method("final class", "private function create($x): Passport", body),
             &method(
-                "class",
+                "final class",
                 "private function create($x): \\Security\\SelfValidatingPassport",
                 body,
             ),
         );
+    }
+
+    /// Rector narrows a private method only in a final class, unlike reco.
+    #[test]
+    fn leaves_a_private_method_of_a_class_that_can_be_extended() {
+        let source = method(
+            "class",
+            "private function create(): Passport",
+            "return new SelfValidatingPassport(1);",
+        );
+        check(&source, &source);
+    }
+
+    #[test]
+    fn narrows_to_the_class_of_a_returned_local() {
+        let source = |declared: &str| {
+            format!(
+                "<?php\nclass Passport {{}}\nclass SelfValidatingPassport extends Passport {{}}\nfinal class Factory\n{{\n    public function create(): {declared}\n    {{\n        $passport = new SelfValidatingPassport();\n        return $passport;\n    }}\n}}"
+            )
+        };
+        check(&source("Passport"), &source("\\SelfValidatingPassport"));
+    }
+
+    #[test]
+    fn leaves_a_native_interface() {
+        let source = method(
+            "final class",
+            "public function getIterator(): \\Traversable",
+            "return new \\ArrayIterator([]);",
+        );
+        check(&source, &source);
     }
 
     #[test]
