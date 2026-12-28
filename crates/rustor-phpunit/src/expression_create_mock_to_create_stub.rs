@@ -2,6 +2,7 @@
 //! when the mock is never configured (PHPUnit 12).
 
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClassMethod};
@@ -58,9 +59,14 @@ impl Rule for ExpressionCreateMockToCreateStub {
         let mut renamed = HashSet::new();
         let tree: &Node<'a> = root;
         let test_classes = TestClasses::with_class_registry(tree, self.class_registry.as_deref());
+        let types = match self.signatures.as_deref() {
+            Some(signatures) => context.types(tree, Some(signatures)),
+            None => context.file_types_alone(tree),
+        };
         test_classes.each(tree, &mut |class| {
             let usage = MockUsage::new(class, tree)
                 .with_signatures(self.signatures.as_deref())
+                .with_types(Rc::clone(&types))
                 .with_test_case(test_classes.is_test_case(class));
             for method in methods(class) {
                 if !is_test_method(method) {

@@ -1,10 +1,13 @@
 //! Tells whether a mock held in a variable or property needs the MockObject
 //! API, for the rules that turn createMock() into createStub().
 
+use std::rc::Rc;
+
 use php_parser::ast::{Argument, ExprMethodCall, Node, Parameter, StmtClass, StmtClassMethod, StmtPropertyList};
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use crate::classsignature::{self, Collector};
+use crate::rule::internal::flow::{Atom, TypeMap};
 use crate::rule::internal::localcallee::{self, is_this};
 use crate::rule::internal::localobject;
 use crate::rule::internal::nodeutil::{name_text, text};
@@ -23,6 +26,7 @@ pub struct MockUsage<'t, 'a> {
     class: &'t StmtClass<'a>,
     root: &'t Node<'a>,
     signatures: Option<&'t Collector>,
+    types: Option<Rc<TypeMap>>,
     /// Whether the class is a test case, inheriting PHPUnit's `assert*()`.
     test_case: bool,
 }
@@ -33,6 +37,7 @@ impl<'t, 'a> MockUsage<'t, 'a> {
             class,
             root,
             signatures: None,
+            types: None,
             test_case: extends_test_case(class),
         }
     }
@@ -51,6 +56,13 @@ impl<'t, 'a> MockUsage<'t, 'a> {
         self
     }
 
+    /// Also resolves the receiver of a method call the flow pass proves the class of, e.g. a local a helper method of
+    /// the test returned.
+    pub fn with_types(mut self, types: Rc<TypeMap>) -> Self {
+        self.types = Some(types);
+        self
+    }
+
     /// Whether the call's argument at the index lands on a parameter typed
     /// MockObject, none when the callee cannot be found. A PHPUnit `assert*()`
     /// method takes mixed values, so it is known not to, as is a method the
@@ -61,6 +73,9 @@ impl<'t, 'a> MockUsage<'t, 'a> {
         };
         if argument.variadic_tkn.is_some() {
             return None;
+        }
+        if is_return_value_call(call) {
+            return Some(false);
         }
         let Some(params) = self.callee_params(call) else {
             return self.signature_needs_mock(call, argument, argument_index);
@@ -212,8 +227,9 @@ impl<'t, 'a> MockUsage<'t, 'a> {
         }
     }
 
-    /// Whether a helper method of the test class configures its parameter with
-    /// expects(), even when the parameter has the mocked type.
+    /// Whether a helper method of the test class configures its parameter with expects(), even when the parameter has
+    /// the mocked type, or keeps or hands it on to code that may: assigned, returned, captured by a closure or passed to
+    /// another method of the test. Only a class with an expects() call has such code.
     fn is_param_expected_in_own_method(&self, call: &Node<'_>, param: &Parameter<'_>) -> bool {
         if matches!(call, Node::ExprNew(_)) {
             return false;
@@ -227,12 +243,31 @@ impl<'t, 'a> MockUsage<'t, 'a> {
         else {
             return false;
         };
+        let class_expects = class_has_expects_call(self.class);
         let mut expected = false;
         inspect(body, &mut |node| {
             expected = expected
-                || matches!(node, Node::ExprMethodCall(typed)
-                    if is_variable(typed.var.as_ref(), name)
-                        && call_name(node).is_some_and(|called| called.eq_ignore_ascii_case("expects")));
+                || match node {
+                    Node::ExprMethodCall(typed) if is_variable(typed.var.as_ref(), name) => {
+                        call_name(node).is_some_and(|called| called.eq_ignore_ascii_case("expects"))
+                    }
+                    _ if !class_expects => false,
+                    Node::ExprMethodCall(typed) if is_this(typed.var.as_ref()) => passes(node, name),
+                    Node::ExprStaticCall(typed) => {
+                        let class = typed.class.as_ref().map(name_text).unwrap_or_default().to_lowercase();
+                        ["self", "static", "parent"].contains(&class.as_str()) && passes(node, name)
+                    }
+                    Node::ExprAssign(assign) => {
+                        may_be_variable(assign.expr.as_ref(), name) || is_variable_in_array(assign.expr.as_ref(), name)
+                    }
+                    Node::StmtReturn(statement) => {
+                        may_be_variable(statement.expr.as_ref(), name)
+                            || is_variable_in_array(statement.expr.as_ref(), name)
+                    }
+                    Node::ExprClosureUse(closure_use) => is_variable(closure_use.var.as_ref(), name),
+                    Node::ExprArrowFunction(arrow) => mentions(arrow.expr.as_ref(), name),
+                    _ => false,
+                };
             !expected
         });
         expected
@@ -320,30 +355,69 @@ impl<'t, 'a> MockUsage<'t, 'a> {
                 Some(trim_backslash(class_name).to_string())
             }
             Node::ExprMethodCall(typed) => {
-                let variable_name = typed.var.as_ref().and_then(variable_name)?;
-                if variable_name == "this" {
-                    return None;
-                }
-                for statement in self.class.stmts.iter().flatten() {
-                    let Node::StmtClassMethod(method) = statement else {
-                        continue;
-                    };
-                    if !encloses(statement, call) {
-                        continue;
+                let receiver = typed.var.as_ref()?;
+                self.assigned_receiver_class(typed, receiver, call).or_else(|| {
+                    match self.types.as_ref()?.get_defined(receiver)?.atoms() {
+                        [Atom::Class(name)] => Some(name.to_string()),
+                        _ => None,
                     }
-                    let class_name = assigned_new_class(method, variable_name)?;
-                    let lower = class_name.to_lowercase();
-                    let mut proven = false;
-                    localobject::calls(statement, &[lower.as_str()], &mut |visited| {
-                        proven = proven || same(visited, &**typed);
-                    });
-                    return proven.then_some(class_name);
-                }
-                None
+                })
             }
             _ => None,
         }
     }
+
+    /// The class of a local receiver the method assigns a `new` and only calls or fetches on.
+    fn assigned_receiver_class(
+        &self,
+        typed: &ExprMethodCall<'_>,
+        receiver: &Node<'_>,
+        call: &Node<'_>,
+    ) -> Option<String> {
+        let variable_name = variable_name(receiver)?;
+        if variable_name == "this" {
+            return None;
+        }
+        for statement in self.class.stmts.iter().flatten() {
+            let Node::StmtClassMethod(method) = statement else {
+                continue;
+            };
+            if !encloses(statement, call) {
+                continue;
+            }
+            let class_name = assigned_new_class(method, variable_name)?;
+            let lower = class_name.to_lowercase();
+            let mut proven = false;
+            localobject::calls(statement, &[lower.as_str()], &mut |visited| {
+                proven = proven || same(visited, typed);
+            });
+            return proven.then_some(class_name);
+        }
+        None
+    }
+}
+
+/// Whether a call hands its arguments out of a configured mock method, as `->method('getUser')->willReturn($user)`.
+fn is_return_value_call(call: &Node<'_>) -> bool {
+    let Node::ExprMethodCall(typed) = call else {
+        return false;
+    };
+    let returns = |name: &str| {
+        ["willReturn", "willReturnOnConsecutiveCalls"]
+            .iter()
+            .any(|known| name.eq_ignore_ascii_case(known))
+    };
+    if !call_name(call).is_some_and(returns) {
+        return false;
+    }
+    let mut receiver = typed.var.as_ref();
+    while let Some(node @ Node::ExprMethodCall(inner)) = receiver {
+        if call_name(node).is_some_and(|name| name.eq_ignore_ascii_case("method")) {
+            return true;
+        }
+        receiver = inner.var.as_ref();
+    }
+    false
 }
 
 /// The property list declaring the named property (no `$`).
@@ -523,6 +597,30 @@ fn has_expects_call(body: &Node<'_>) -> bool {
         !found
     });
     found
+}
+
+/// Whether a call other than PHPUnit's `assert*()` passes the variable (no `$`) as an argument.
+fn passes(call: &Node<'_>, variable_name: &str) -> bool {
+    !call_name(call).is_some_and(is_assert_name)
+        && call_arguments(call).iter().any(
+            |argument| matches!(argument, Node::Argument(argument) if is_variable(argument.expr.as_ref(), variable_name)),
+        )
+}
+
+/// Whether an expression evaluates to the variable (no `$`), on a branch of `??` or a ternary too.
+fn may_be_variable(expr: Option<&Node<'_>>, variable_name: &str) -> bool {
+    match expr {
+        Some(Node::ExprBinaryCoalesce(coalesce)) => [&coalesce.left, &coalesce.right]
+            .into_iter()
+            .any(|side| may_be_variable(side.as_ref(), variable_name)),
+        Some(Node::ExprTernary(ternary)) => [
+            ternary.if_true.as_ref().or(ternary.cond.as_ref()),
+            ternary.if_false.as_ref(),
+        ]
+        .into_iter()
+        .any(|branch| may_be_variable(branch, variable_name)),
+        _ => is_variable(expr, variable_name),
+    }
 }
 
 fn is_variable_in_array(expr: Option<&Node<'_>>, variable_name: &str) -> bool {
