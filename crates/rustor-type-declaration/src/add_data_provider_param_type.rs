@@ -7,8 +7,9 @@
 //! array literals. Requires PHP 7.0+, 7.1+ for a nullable type and 8.0+ for a
 //! union.
 //!
-//! Unlike Rector, the test class must extend PHPUnit's TestCase directly and
-//! have no subclass.
+//! A row too short to reach a parameter leaves it its default, and null as the
+//! default makes the type nullable. Unlike Rector, the test class must have no
+//! subclass.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -20,11 +21,16 @@ use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{doc_comment, method_leading_token};
+use rustor_base::rule::internal::docclass::ClassHierarchy;
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
+use rustor_base::rule::internal::funccall::is_constant;
 use rustor_base::rule::internal::methodparam;
 use rustor_base::rule::internal::methodreturn::{body_write_count, type_text};
 use rustor_base::rule::internal::nativefunction::method_return_type;
 use rustor_base::rule::internal::nodeutil::{has_modifier, has_modifier_in, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
+use rustor_base::rule::internal::phpunit::TestClasses;
+use rustor_base::rule::internal::scope::is_anonymous_class;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
 
 const TEST_CASE_NAME: &str = "phpunit\\framework\\testcase";
@@ -86,8 +92,14 @@ impl Rule for AddDataProviderParamType {
                 &local
             }
         };
+        let types = match class_registry.signatures() {
+            Some(signatures) => context.types(root, Some(signatures)),
+            None => context.file_types_alone(root),
+        };
         let typer = TestTyper {
             class_registry,
+            test_classes: TestClasses::with_class_registry(root, Some(class_registry)),
+            types: &types,
             nullable_allowed: allows(7, 1),
             union_allowed: allows(8, 0),
         };
@@ -120,6 +132,8 @@ type Decisions = HashMap<usize, String>;
 
 struct TestTyper<'r> {
     class_registry: &'r Registry,
+    test_classes: TestClasses,
+    types: &'r TypeMap,
     nullable_allowed: bool,
     union_allowed: bool,
 }
@@ -132,14 +146,11 @@ impl TestTyper<'_> {
         let Some(extends) = &class.extends else {
             return;
         };
-        let parent = resolved_name(extends).unwrap_or_default();
-        if !parent
-            .strip_prefix('\\')
-            .unwrap_or(parent)
-            .eq_ignore_ascii_case(TEST_CASE_NAME)
-        {
+        if !self.test_classes.is_test_case(class) {
             return;
         }
+        let parent = resolved_name(extends).unwrap_or_default();
+        let is_direct = parent.trim_start_matches('\\').eq_ignore_ascii_case(TEST_CASE_NAME);
         let Some(class_fqn) = attributes_resolved_name(&class.attributes) else {
             return;
         };
@@ -166,7 +177,8 @@ impl TestTyper<'_> {
             let Some(provider_names) = provider_names(method) else {
                 continue;
             };
-            if provider_names.is_empty() {
+            let method_name = identifier_name(method.name.as_ref()).unwrap_or_default();
+            if provider_names.is_empty() || (!is_direct && self.is_inherited(class_fqn, method_name)) {
                 continue;
             }
 
@@ -192,6 +204,14 @@ impl TestTyper<'_> {
         }
     }
 
+    /// Whether a parent class declares the method, or may as an unknown one, so a parameter type could break it.
+    fn is_inherited(&self, class_fqn: &str, method_name: &str) -> bool {
+        match self.class_registry.signatures() {
+            Some(signatures) => signatures.has_parent_method(class_fqn, method_name),
+            None => self.class_registry.overrides_inherited_method(class_fqn, method_name),
+        }
+    }
+
     /// Types each untyped parameter whose position every row fills with a value
     /// of a known type: one type, nullable when some rows pass null, or from PHP
     /// 8.0 a union of the types in order of appearance.
@@ -200,15 +220,19 @@ impl TestTyper<'_> {
             let Node::Parameter(parameter) = parameter else {
                 continue;
             };
-            if !methodparam::is_typeable(parameter) {
+            if !methodparam::is_plain_untyped_variable(parameter) {
                 continue;
             }
+            let default_value = parameter.default_value.as_ref();
 
             let mut members: Vec<String> = Vec::new();
             let mut seen = HashSet::new();
-            let mut nullable = false;
+            let mut nullable = default_value.is_some_and(|default| is_constant(default, "null"));
             for row in rows {
-                let Some(value_types) = row.value_types(index) else {
+                if default_value.is_some() && row.is_shorter_than(index) {
+                    continue;
+                }
+                let Some(value_types) = row.value_types(index, self.types) else {
                     members.clear();
                     break;
                 };
@@ -239,6 +263,9 @@ impl TestTyper<'_> {
                     continue;
                 }
                 type_name = format!("?{type_name}");
+            }
+            if default_value.is_some_and(|default| !methodparam::may_accept(&type_name, default)) {
+                continue;
             }
             decisions.insert(std::ptr::from_ref(&**parameter) as usize, type_name);
         }
@@ -384,9 +411,15 @@ struct Row<'t, 'a> {
 }
 
 impl Row<'_, '_> {
+    /// Whether the row passes nothing at a position, each item taking one.
+    fn is_shorter_than(&self, index: usize) -> bool {
+        let is_plain = |item: &Node<'_>| matches!(item, Node::ExprArrayItem(item) if item.key.is_none() && item.ellipsis_tkn.is_none());
+        self.items.len() <= index && self.items.iter().all(is_plain)
+    }
+
     /// The types of the value a row passes at a position, "null" for null. A
     /// keyed row binds by name and a spread hides positions, so neither is read.
-    fn value_types(&self, index: usize) -> Option<Vec<String>> {
+    fn value_types(&self, index: usize, types: &TypeMap) -> Option<Vec<String>> {
         for item in self.items {
             let Node::ExprArrayItem(item) = item else {
                 return None;
@@ -398,7 +431,8 @@ impl Row<'_, '_> {
         let Some(Node::ExprArrayItem(item)) = self.items.get(index) else {
             return None;
         };
-        self.provider.value_types(item.val.as_ref()?, 0)
+        let value = item.val.as_ref()?;
+        self.provider.value_types(value, 0).or_else(|| flow_types(value, types))
     }
 }
 
@@ -648,6 +682,23 @@ impl<'t, 'a> Provider<'t, 'a> {
     }
 }
 
+/// The types the flow pass proves for a row value, as of a constant, a concatenation or a local written again.
+fn flow_types(expr: &Node<'_>, types: &TypeMap) -> Option<Vec<String>> {
+    let known = types.get_defined(expr)?.base();
+    if known.is_never() || known.atoms().contains(&Atom::Static) {
+        return None;
+    }
+    // an anonymous class has no name to write
+    if known.members().iter().any(|member| is_anonymous_class(member)) {
+        return None;
+    }
+    let member = |member: String| match member.as_str() {
+        "true" | "false" => "bool".to_string(),
+        _ => member,
+    };
+    Some(known.members().into_iter().map(member).collect())
+}
+
 /// Go's `strconv.Atoi`: an optionally signed decimal, here a non-negative index.
 fn parse_decimal(value: &str) -> Option<usize> {
     let digits = value.strip_prefix('+').unwrap_or(value);
@@ -724,7 +775,9 @@ mod tests {
     use php_parser::version::Version;
 
     use super::AddDataProviderParamType;
-    use rustor_base::testing::apply_and_print_as;
+    use std::sync::Arc;
+
+    use rustor_base::testing::{apply_and_print_as, collector, registry};
 
     fn test_class(body: &str) -> String {
         format!("<?php\nuse PHPUnit\\Framework\\TestCase;\nfinal class SomeTest extends TestCase\n{{\n    {body}\n}}")
@@ -871,5 +924,136 @@ mod tests {
             "#[\\PHPUnit\\Framework\\Attributes\\DataProvider('first')]\n    #[\\PHPUnit\\Framework\\Attributes\\DataProvider('second')]\n    public function test(string $name, $number)\n    {\n    }\n\n    public function first()\n    {\n        yield ['a', 1];\n    }\n\n    public function second()\n    {\n        yield ['b', 'c'];\n    }",
         );
         assert_eq!(apply(&source, Version::new(7, 4), Version::new(7, 4)), expected);
+    }
+
+    #[test]
+    fn types_values_the_flow_pass_proves() {
+        let source = r#"<?php
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+final class User
+{
+    public const ROLE_USER = 'ROLE_USER';
+}
+
+final class SomeTest extends TestCase
+{
+    #[DataProvider('provideData')]
+    public function test($role, $text, $date, $result, $permission, $unknown)
+    {
+    }
+
+    public static function provideData(): \Iterator
+    {
+        $start = new \DateTime();
+        $result = 1;
+        yield [User::ROLE_USER, 'a' . PHP_EOL . 'b', $start, $result, 'c', $other];
+        $result = 2;
+        foreach (['a', 'b'] as $permission) {
+            yield [User::ROLE_USER, 'c', (clone $start)->setTime(12, 0), $result, $permission, 1];
+        }
+    }
+}"#;
+        let expected = source.replace(
+            "$role, $text, $date, $result, $permission, $unknown",
+            "string $role, string $text, \\DateTime $date, int $result, string $permission, $unknown",
+        );
+        assert_eq!(apply(source, Version::new(8, 4), Version::new(8, 1)), expected);
+    }
+
+    #[test]
+    fn types_a_parameter_short_rows_leave_its_default() {
+        let source = r#"<?php
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+final class SomeTest extends TestCase
+{
+    #[DataProvider('provideData')]
+    public function test($id, $name = null, $count = 0, $flag = false, $missing = null)
+    {
+    }
+
+    public static function provideData(): \Iterator
+    {
+        yield [1];
+        yield [2, 'name', 5, 'yes'];
+    }
+}"#;
+        // a string does not fit the default of $flag
+        let expected = source.replace(
+            "$id, $name = null, $count = 0",
+            "int $id, ?string $name = null, int $count = 0",
+        );
+        assert_eq!(apply(source, Version::new(8, 4), Version::new(8, 1)), expected);
+    }
+
+    #[test]
+    fn types_a_test_below_another_test_case() {
+        let parent = r"<?php
+namespace App\Tests;
+abstract class AbstractProbeCase extends \PHPUnit\Framework\TestCase
+{
+    public function testInherited($value)
+    {
+    }
+}";
+        let source = r"<?php
+namespace App\Tests;
+use PHPUnit\Framework\Attributes\DataProvider;
+final class SomeTest extends AbstractProbeCase
+{
+    #[DataProvider('provideData')]
+    public function test($value)
+    {
+    }
+
+    #[DataProvider('provideData')]
+    public function testInherited($value)
+    {
+    }
+
+    public static function provideData(): \Iterator
+    {
+        yield [1];
+    }
+}";
+        let phpunit = r"<?php
+namespace PHPUnit\Framework;
+abstract class TestCase
+{
+}";
+        let expected = source.replace("test($value)", "test(int $value)");
+        let sources = [phpunit, parent, source];
+        let mut with_signatures = registry(&sources);
+        with_signatures.set_signatures(Arc::new(collector(&sources)));
+        for registry in [registry(&sources), with_signatures] {
+            let rule = AddDataProviderParamType::with_registry(Some(Version::new(8, 1)), Arc::new(registry));
+            assert_eq!(apply_and_print_as(&rule, source, Version::new(8, 4)), expected);
+        }
+    }
+
+    #[test]
+    fn keeps_a_param_an_anonymous_class_is_passed_to() {
+        let source = r"<?php
+use PHPUnit\Framework\Attributes\DataProvider;
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    #[DataProvider('provideData')]
+    public function test($value)
+    {
+    }
+
+    public static function provideData(): \Iterator
+    {
+        yield [new class {}];
+        yield [1];
+    }
+}";
+        let mut registry = registry(&[source]);
+        registry.set_signatures(Arc::new(collector(&[source])));
+        let rule = AddDataProviderParamType::with_registry(Some(Version::new(8, 1)), Arc::new(registry));
+        assert_eq!(apply_and_print_as(&rule, source, Version::new(8, 4)), source);
     }
 }

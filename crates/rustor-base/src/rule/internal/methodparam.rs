@@ -95,7 +95,8 @@ pub fn is_typeable(parameter: &Parameter<'_>) -> bool {
     parameter.default_value.is_none() && is_plain_untyped_variable(parameter)
 }
 
-fn is_plain_untyped_variable(parameter: &Parameter<'_>) -> bool {
+/// Like [`is_typeable`], a default allowed.
+pub fn is_plain_untyped_variable(parameter: &Parameter<'_>) -> bool {
     if parameter.r#type.is_some() || parameter.ampersand_tkn.is_some() || parameter.variadic_tkn.is_some() {
         return false;
     }
