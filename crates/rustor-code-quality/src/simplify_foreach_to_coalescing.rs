@@ -21,16 +21,16 @@ use php_parser::ast::{
     Arena, ExprArrayDimFetch, ExprAssign, ExprBinaryCoalesce, ExprBinaryIdentical, IntoNode, Node, StmtClass,
     StmtExpression, StmtForeach, StmtIf, StmtReturn,
 };
-use php_parser::token::TokenId;
+use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::Atom;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{
-    clone, comment_text, inspect, rewrite_statements, set_leading_trivia, token_comments, token_text,
+    clone, indentation, inspect, rewrite_statements, set_leading_trivia, token_text,
 };
 use rustor_base::rule::internal::types::Types;
-use rustor_base::rule::internal::{classscope, methodreturn, precedence, samefile, sideeffect, tokens};
+use rustor_base::rule::internal::{classscope, keptcomments, methodreturn, precedence, samefile, sideeffect, tokens};
 
 /// Replaces a key-searching foreach with a `??` lookup.
 #[derive(Default)]
@@ -75,9 +75,11 @@ impl Rule for SimplifyForeachToCoalescing {
                 } else {
                     None
                 };
+                let comments = folded_comments(arena, &statements[index], next.as_ref());
                 if let Node::StmtForeach(foreach) = &mut statements[index]
-                    && let Some(replacement) = build(arena, foreach, next)
+                    && let Some(mut replacement) = build(arena, foreach, next)
                 {
+                    keptcomments::append(arena, &mut replacement, &comments);
                     statements[index] = replacement;
                 }
                 index += 1;
@@ -183,15 +185,15 @@ fn plan(statements: &[Node<'_>], index: usize, native_arrays: &HashSet<usize>) -
     };
     let lookup = match_lookup(foreach, native_arrays)?;
     needle_of(lookup.condition, foreach)?;
-    if comment_text(&statements[index]) != token_comments(foreach.foreach_tkn) {
-        return None;
-    }
+    let mut merged = vec![&statements[index]];
+    merged.extend(folded(foreach));
 
     if !lookup.assign {
         let Some(next @ Node::StmtReturn(fallback)) = statements.get(index + 1) else {
             return None;
         };
-        if fallback.expr.is_none() || !comment_text(next).is_empty() {
+        merged.push(next);
+        if fallback.expr.is_none() || !keptcomments::all_lead(&[&statements[index], next], &merged) {
             return None;
         }
         return Some(true);
@@ -204,10 +206,33 @@ fn plan(statements: &[Node<'_>], index: usize, native_arrays: &HashSet<usize>) -
         return None;
     };
     let target = assign.var.as_ref()?;
-    if !sideeffect::free(target) || reads_loop_variables(&statements[index + 1..], foreach) {
+    if !sideeffect::free(target)
+        || reads_loop_variables(&statements[index + 1..], foreach)
+        || !keptcomments::all_lead(&[&statements[index]], &merged)
+    {
         return None;
     }
     Some(false)
+}
+
+/// The `if` of the loop and the statement in it.
+fn folded<'t, 'a>(foreach: &'t StmtForeach<'a>) -> Vec<&'t Node<'a>> {
+    let mut nodes = Vec::new();
+    if let Some(if_statement @ Node::StmtIf(if_node)) = only_statement(foreach.stmt.as_ref()) {
+        nodes.push(if_statement);
+        nodes.extend(only_statement(if_node.stmt.as_ref()));
+    }
+    nodes
+}
+
+/// The comments inside the loop and above the return after it, which go above the new statement.
+fn folded_comments<'a>(arena: &'a Arena, foreach_node: &Node<'a>, next: Option<&Node<'a>>) -> Vec<Token<'a>> {
+    let Node::StmtForeach(foreach) = foreach_node else {
+        return Vec::new();
+    };
+    let mut merged = folded(foreach);
+    merged.extend(next);
+    keptcomments::leading(arena, &merged, &indentation(foreach_node))
 }
 
 /// Builds the statement that replaces the loop, from the return that follows it when given.
