@@ -7,7 +7,7 @@ use php_parser::ast::Node;
 use php_parser::visitor::walk::walk;
 
 use crate::funccall::single_name_part;
-use crate::nodeutil::{identifier_name, text};
+use crate::nodeutil::{identifier_name, node_id, text};
 use crate::variablescope::has_hidden_access;
 
 #[derive(Default)]
@@ -16,6 +16,10 @@ pub struct Facts<'a> {
     opaque: bool,
     /// Variables bound by reference, global, static, or assigned in a `finally`.
     untracked: HashSet<&'a str>,
+    /// The uses by reference of the closures passed as an argument or as an item of an array argument, by address:
+    /// PHPStan widens the variable by what the closure leaves it once it is created, and the pass does too. Calling
+    /// a closure held in a variable widens it again, which the pass does not follow.
+    passed_uses: HashSet<usize>,
     /// Variables read in a `finally`, which may run from anywhere in its `try`.
     in_finally: HashSet<&'a str>,
     /// Every variable named, nested functions included.
@@ -123,7 +127,30 @@ impl<'a> Facts<'a> {
                 self.untrack(assign.expr.as_ref());
                 self.write_property(assign.var.as_ref());
             }
-            Node::ExprClosureUse(used) if used.ampersand_tkn.is_some() => self.untrack(used.var.as_ref()),
+            Node::Argument(argument) => {
+                let values: Vec<&Node<'a>> = match &argument.expr {
+                    Some(Node::ExprArray(array)) => array
+                        .items
+                        .iter()
+                        .flatten()
+                        .filter_map(|item| match item {
+                            Node::ExprArrayItem(item) => item.val.as_ref(),
+                            _ => None,
+                        })
+                        .collect(),
+                    expr => expr.iter().collect(),
+                };
+                for value in values {
+                    if let Node::ExprClosure(closure) = value {
+                        self.passed_uses.extend(closure.uses.iter().flatten().map(node_id));
+                    }
+                }
+            }
+            Node::ExprClosureUse(used)
+                if used.ampersand_tkn.is_some() && !self.passed_uses.contains(&node_id(node)) =>
+            {
+                self.untrack(used.var.as_ref());
+            }
             Node::ExprArrayItem(item) if item.ampersand_tkn.is_some() => self.untrack(item.val.as_ref()),
             Node::StmtForeach(foreach) if foreach.ampersand_tkn.is_some() => {
                 self.untrack(foreach.var.as_ref());

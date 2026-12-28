@@ -80,6 +80,9 @@ impl TypeMap {
             declared_call: None,
             declared_calls: HashMap::new(),
             closure_parameters: HashMap::new(),
+            keep_exits: false,
+            exits: None,
+            kept_exits: Vec::new(),
         };
         flow.statement(root);
         flow.attributes(root);
@@ -317,6 +320,12 @@ struct Flow<'a, 's> {
     declared_calls: HashMap<usize, Type>,
     /// The parameters of each closure and arrow function, by address: name, by reference, variadic.
     closure_parameters: HashMap<usize, Vec<(&'a str, bool, bool)>>,
+    /// Whether the next function walked keeps the paths leaving it, for the by-reference uses of a closure.
+    keep_exits: bool,
+    /// The paths leaving the function walked by a `return`, where kept.
+    exits: Option<Vec<Env<'a>>>,
+    /// The paths that left the last function walked keeping them, its end included.
+    kept_exits: Vec<Env<'a>>,
 }
 
 impl<'a> Flow<'a, '_> {
@@ -330,7 +339,13 @@ impl<'a> Flow<'a, '_> {
         let outer_tries = std::mem::take(&mut self.tries);
         let outer_last = self.last.take();
         let outer_returns = std::mem::take(&mut self.returns);
+        let keep_exits = std::mem::take(&mut self.keep_exits);
+        let outer_exits = std::mem::replace(&mut self.exits, keep_exits.then(Vec::new));
         walk(self);
+        if let Some(mut exits) = std::mem::replace(&mut self.exits, outer_exits) {
+            exits.extend(self.env.clone());
+            self.kept_exits = exits;
+        }
         let returns = std::mem::replace(&mut self.returns, outer_returns);
         let returned = if self.env.is_none() {
             returns

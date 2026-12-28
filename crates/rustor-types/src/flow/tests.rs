@@ -1480,3 +1480,37 @@ fn skips_the_file_scope_an_include_may_write() {
         assert_eq!(returned(code), ["-"], "{code}");
     }
 }
+
+#[test]
+fn widens_a_local_a_passed_closure_takes_by_reference() {
+    let cases = [
+        (
+            "$total = 0; $items->each(function () use (&$total) { $total++; }); return $total;",
+            "int",
+        ),
+        (
+            "$total = 0; $items->each(function () use (&$total) { $total = 'x'; }); return $total;",
+            "string|int",
+        ),
+        (
+            "$found = []; run([function ($item) use (&$found) { $found[] = $item; }]); return $found;",
+            "array",
+        ),
+        (
+            "$items->each(function () use (&$total) { $total = 1; }); return $total;",
+            "int|null",
+        ),
+        // calling a closure held in a variable widens it again, which the pass does not follow
+        (
+            "$total = 0; $add = function () use (&$total) { $total = 'x'; }; $total = 1; $add(); return $total;",
+            "-",
+        ),
+    ];
+    for (body, expected) in cases {
+        assert_eq!(
+            returned(&format!("function run($items) {{ {body} }}")),
+            [expected],
+            "{body}"
+        );
+    }
+}

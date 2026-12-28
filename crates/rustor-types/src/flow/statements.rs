@@ -96,6 +96,9 @@ impl<'a> Flow<'a, '_> {
                 let returned = self.optional(statement.expr.as_ref());
                 if reachable {
                     self.returns.push(returned);
+                    if let (Some(exits), Some(env)) = (&mut self.exits, &self.env) {
+                        exits.push(env.clone());
+                    }
                 }
                 self.die();
             }
