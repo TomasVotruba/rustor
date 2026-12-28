@@ -822,6 +822,15 @@ mod tests {
     }
 
     #[test]
+    fn types_a_new_of_the_class_string_a_subclass_check_proves() {
+        let body = "if (is_string($scope) && is_subclass_of($scope, \\Countable::class)) {\n            return new $scope;\n        }\n        if ($scope instanceof \\Closure) {\n            return $scope;\n        }\n        throw new \\InvalidArgumentException('x');";
+        check(
+            &method("public function make($scope)", body),
+            &method("public function make($scope): \\Countable|\\Closure", body),
+        );
+    }
+
+    #[test]
     fn types_arithmetic_as_phpstan_reads_its_native_type() {
         let cases = [
             ("return $a + 1;", ": int|float"),
