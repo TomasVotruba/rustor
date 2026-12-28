@@ -38,7 +38,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arraydoc::{self, Kind};
 use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::docclass::{self, Imports};
-use rustor_base::rule::internal::flow::{Atom, Type, TypeMap};
+use rustor_base::rule::internal::flow::{self, Atom, Type, TypeMap};
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::infer::type_text as type_text_of;
 use rustor_base::rule::internal::inferreditem;
@@ -247,6 +247,7 @@ impl Rule for AddArrayCallbackClosureParamType {
                 method_classes: method_classes(root),
                 collector: self.collector.clone(),
                 explode_calls: explode_calls(root),
+                late_array_closures: late_array_closures(root),
                 types: Rc::clone(&types),
             };
             let mut decisions = Decisions::new();
@@ -326,6 +327,8 @@ struct ClosureTyper {
     collector: Option<Arc<Collector>>,
     /// The ids of the explode() calls returning a non-empty list.
     explode_calls: HashSet<usize>,
+    /// The ids of the closures PHPStan types in an array literal without reading the callable they are passed as.
+    late_array_closures: HashSet<usize>,
     types: Rc<TypeMap>,
 }
 
@@ -526,6 +529,15 @@ impl ClosureTyper {
         }
     }
 
+    /// Whether an expression is an array literal, or one the flow pass proves an array.
+    fn is_array(&self, expr: &Node<'_>) -> bool {
+        matches!(expr, Node::ExprArray(_))
+            || self
+                .types
+                .documented(expr)
+                .is_some_and(|found| found.kind() == flow::Kind::Array)
+    }
+
     /// Whether the array is an explode() call, or a local holding one, that PHPStan proves returns a non-empty list.
     fn is_non_empty_list(&self, array_expr: &Node<'_>) -> bool {
         self.explode_calls.contains(&node_id(array_expr))
@@ -619,12 +631,18 @@ impl ClosureTyper {
         let nullable = self
             .php_version
             .is_none_or(|version| !version.less(&Version::new(7, 1)));
-        if initial.is_none()
-            && nullable
-            && closure.return_type.is_none()
-            && parameter_name(carry).is_some_and(|name| only_appends_and_returns(callback_body(callback), name))
+        // PHPStan reads the carry as the initial value, so a carry written by offset returns an array, unless the
+        // closure sits in an array literal where PHPStan reads the carry as mixed
+        if closure.return_type.is_none()
+            && !self.late_array_closures.contains(&node_id(callback))
+            && parameter_name(carry).is_some_and(|name| only_offset_written_and_returned(callback_body(callback), name))
         {
-            decisions.insert(address(carry), Change::Type("?array".to_string()));
+            let type_name = match initial {
+                None if nullable => "?array",
+                Some(initial) if self.is_array(initial) => "array",
+                _ => return,
+            };
+            decisions.insert(address(carry), Change::Type(type_name.to_string()));
             return;
         }
         // without an initial value, the carry of the first call is null
@@ -1733,9 +1751,9 @@ fn inferred_return_type(callback: &Node<'_>) -> Option<String> {
     type_name.map(str::to_string)
 }
 
-/// Whether a carry is only appended to, never otherwise written, and every
+/// Whether a carry is only written by offset, never otherwise, and every
 /// return hands it back: it stays null or an array.
-fn only_appends_and_returns(body: &[Node<'_>], name: &str) -> bool {
+fn only_offset_written_and_returned(body: &[Node<'_>], name: &str) -> bool {
     if body
         .iter()
         .any(|statement| is_written(statement, name) || has_hidden_access(statement))
@@ -1747,9 +1765,7 @@ fn only_appends_and_returns(body: &[Node<'_>], name: &str) -> bool {
     for statement in body {
         inspect(statement, &mut |node| {
             if let Node::ExprAssign(assign) = node
-                && let Some(Node::ExprArrayDimFetch(fetch)) = &assign.var
-                && fetch.dim.is_none()
-                && matches!(&fetch.var, Some(Node::ExprVariable(variable)) if is_named(variable, name))
+                && is_offset_of(assign.var.as_ref(), name)
             {
                 appended = true;
             }
@@ -1765,6 +1781,48 @@ fn only_appends_and_returns(body: &[Node<'_>], name: &str) -> bool {
             .iter()
             .all(|statement| matches!(&statement.expr, Some(Node::ExprVariable(variable)) if is_named(variable, name)))
         && ends_with_return(body)
+}
+
+/// Whether an expression is an offset of the variable, at any depth: `$name[]` or `$name['a'][$b]`.
+fn is_offset_of(expr: Option<&Node<'_>>, name: &str) -> bool {
+    match expr {
+        Some(Node::ExprArrayDimFetch(fetch)) => match &fetch.var {
+            Some(Node::ExprVariable(variable)) => is_named(variable, name),
+            var => is_offset_of(var.as_ref(), name),
+        },
+        _ => false,
+    }
+}
+
+/// The ids of the closures in an array literal item, not nested in another function-like, that PHPStan types
+/// without reading the callable they are passed as: an item after the first, or one with a key other than a
+/// variable.
+fn late_array_closures(root: &Node<'_>) -> HashSet<usize> {
+    let mut closures = HashSet::new();
+    inspect(root, &mut |node| {
+        if let Node::ExprArray(array) = node {
+            for (index, item) in array.items.iter().flatten().enumerate() {
+                let Node::ExprArrayItem(item) = item else {
+                    continue;
+                };
+                if index == 0 && matches!(item.key, None | Some(Node::ExprVariable(_))) {
+                    continue;
+                }
+                if let Some(value) = &item.val {
+                    inspect(value, &mut |inner| match inner {
+                        Node::ExprClosure(_) => {
+                            closures.insert(node_id(inner));
+                            false
+                        }
+                        Node::ExprArrowFunction(_) | Node::StmtFunction(_) => false,
+                        _ => true,
+                    });
+                }
+            }
+        }
+        true
+    });
+    closures
 }
 
 fn ends_with_return(body: &[Node<'_>]) -> bool {
@@ -3297,6 +3355,78 @@ final class Models
                 ),
             ],
         );
+    }
+
+    #[test]
+    fn types_a_carry_written_by_offset_as_array() {
+        let rule = AddArrayCallbackClosureParamType::new(None);
+        let reduce = |initial: &str| {
+            format!(
+                "array_reduce($items, function ($carry, $item) {{\n        $carry[$item] = 1;\n\n        return $carry;\n    }}{initial})"
+            )
+        };
+        let typed = |initial: &str, carry: &str| {
+            reduce(initial).replace("function ($carry, $item)", &format!("function ({carry} $carry, $item)"))
+        };
+        let run = |body: String| format!("<?php\nfunction run(array $items, array $all, $any)\n{{\n    {body}\n}}");
+        let typed_case = |name, body: &str, initial: &str, carry: &str| {
+            (
+                name,
+                run(body.replace("{}", &reduce(initial))),
+                run(body.replace("{}", &typed(initial, carry))),
+            )
+        };
+        let same = |name, body: &str| (name, run(body.to_string()), run(body.to_string()));
+        let rewritten = reduce(", []").replace(
+            "        return",
+            "        $carry = array_filter($carry);\n        return",
+        );
+        let cases = [
+            typed_case(
+                "types the carry of an empty array as array",
+                "return {};",
+                ", []",
+                "array",
+            ),
+            typed_case(
+                "types the carry of an array variable as array",
+                "return {};",
+                ", $all",
+                "array",
+            ),
+            typed_case(
+                "types the carry without initial value as nullable array",
+                "return {};",
+                "",
+                "?array",
+            ),
+            typed_case(
+                "types the carry in the first array literal item",
+                "return [$any => {}];",
+                ", []",
+                "array",
+            ),
+            typed_case(
+                "types the carry in a closure in a keyed item",
+                "return ['a' => function () use ($items) {\n        return {};\n    }];",
+                ", []",
+                "array",
+            ),
+            same(
+                "leaves the carry of an unknown initial value",
+                &format!("return {};", reduce(", $any")),
+            ),
+            same(
+                "leaves the carry in a keyed array literal item",
+                &format!("return ['a' => {}];", reduce(", []")),
+            ),
+            same(
+                "leaves the carry in a later array literal item",
+                &format!("return [1, {}];", reduce(", []")),
+            ),
+            same("leaves a carry written otherwise", &format!("return {rewritten};")),
+        ];
+        check_all(&rule, &cases);
     }
 
     #[test]
