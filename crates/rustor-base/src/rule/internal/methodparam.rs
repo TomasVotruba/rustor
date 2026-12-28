@@ -177,7 +177,11 @@ fn decide_class<'t, 'a>(
     }
     let infer = inferrer_for(node);
     let calls_by_method = this_calls_by_method(node, identifier_name(class.name.as_ref()).unwrap_or_default());
+    let callable_names = callable_method_names(node);
     for (name, method_node) in class_only_methods {
+        if callable_names.contains(&name.to_lowercase()) {
+            continue;
+        }
         let Some(calls) = calls_by_method.get(name) else {
             continue;
         };
@@ -189,6 +193,31 @@ fn decide_class<'t, 'a>(
             decisions.insert(std::ptr::from_ref(method_node.attributes()) as usize, types);
         }
     }
+}
+
+/// The lowercased method names a callable may hold, whose arguments are unknown: the second item of a two-item array,
+/// as in `[$this, 'clean']`, and what follows `::` in a string, as in `'self::clean'`.
+fn callable_method_names(class_node: &Node<'_>) -> HashSet<String> {
+    let mut names = HashSet::new();
+    inspect(class_node, &mut |node| {
+        match node {
+            Node::ScalarString(string) => {
+                if let Some((_, name)) = text(string.value).trim_matches(['\'', '"']).rsplit_once("::") {
+                    names.insert(name.to_lowercase());
+                }
+            }
+            Node::ExprArray(array) => {
+                if let Some([_, Node::ExprArrayItem(item)]) = array.items.as_deref()
+                    && let Some(Node::ScalarString(string)) = &item.val
+                {
+                    names.insert(text(string.value).trim_matches(['\'', '"']).to_lowercase());
+                }
+            }
+            _ => {}
+        }
+        true
+    });
+    names
 }
 
 /// The type of each untyped parameter the inferrer recognises, by position.

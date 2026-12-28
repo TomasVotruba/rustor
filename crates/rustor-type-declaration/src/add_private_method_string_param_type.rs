@@ -147,4 +147,20 @@ mod tests {
             &source,
         );
     }
+
+    #[test]
+    fn leaves_a_method_named_in_a_callable() {
+        for callable in [
+            "[$this, 'Handle']",
+            "[self::class, 'handle']",
+            "'self::handle'",
+            "self::class . '::handle'",
+        ] {
+            let map = format!(
+                "    public function map(array $items)\n    {{\n        return array_map({callable}, $items);\n    }}\n"
+            );
+            let source = call_with("'total'").replace("    private", &format!("{map}\n    private"));
+            assert_rule(&AddPrivateMethodStringParamType::default(), &source, &source);
+        }
+    }
 }
