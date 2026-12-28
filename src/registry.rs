@@ -606,7 +606,7 @@ pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
                 .with_class_registry(data.registry()),
         ),
         Box::new(reduce_always_false_if_or::ReduceAlwaysFalseIfOr),
-        Box::new(remove_always_true_if_condition::RemoveAlwaysTrueIfCondition),
+        Box::new(remove_always_true_if_condition::RemoveAlwaysTrueIfCondition::with_collector(signatures())),
         Box::new(remove_double_self_assign::RemoveDoubleSelfAssign),
         Box::new(remove_dead_instance_of::RemoveDeadInstanceOf::with_registry(registry())),
         Box::new(remove_typed_property_dead_instance_of::RemoveTypedPropertyDeadInstanceOf::with_registry(registry())),

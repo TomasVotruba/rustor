@@ -141,12 +141,22 @@ impl<'a> Flow<'a, '_> {
                     .filter(|_| binary.right.as_ref().is_some_and(positive))
                     .and_then(|place| Some((place, self.known(&env, place)?.without_null())))
                     .filter(|(_, known)| known.is_int() || known.is(&Atom::Float));
-                let (mut holds, fails) = self.unclear(condition, env);
+                let (mut holds, fails) =
+                    self.unclear_comparison(condition, binary.left.as_ref(), binary.right.as_ref(), env);
                 // null is greater than no number
                 if let (Some(holds), Some((place, known))) = (&mut holds, left_over) {
                     holds.narrow(place, Some(known));
                 }
                 (holds, fails)
+            }
+            Node::ExprBinaryGreaterOrEqual(binary) => {
+                self.unclear_comparison(condition, binary.left.as_ref(), binary.right.as_ref(), env)
+            }
+            Node::ExprBinarySmaller(binary) => {
+                self.unclear_comparison(condition, binary.left.as_ref(), binary.right.as_ref(), env)
+            }
+            Node::ExprBinarySmallerOrEqual(binary) => {
+                self.unclear_comparison(condition, binary.left.as_ref(), binary.right.as_ref(), env)
             }
             Node::ExprFunctionCall(call) => self.narrow_check(condition, call, env),
             _ => self.unclear(condition, env),
@@ -295,9 +305,21 @@ impl<'a> Flow<'a, '_> {
             _ => None,
         };
         if let Some(scalar) = scalar {
+            // an int that is not the literal is one of the ranges around it
+            let int_value = matches!(literal, Node::ScalarLnumber(_))
+                .then(|| literal_of(literal).value.parse::<i64>().ok())
+                .flatten();
             return self.split(env, place, |known| {
-                let holds = known.map_or_else(|| scalar.clone().into(), |known| known.keep(|member| *member == scalar));
-                (Some(holds), known.cloned())
+                let is_literal = |member: &Atom| match (member, int_value) {
+                    (Atom::IntRange(..), Some(value)) => !Type::from(member.clone()).excludes_int(value),
+                    _ => *member == scalar,
+                };
+                let holds = known.map_or_else(|| scalar.clone().into(), |known| known.keep(is_literal));
+                let fails = match int_value {
+                    Some(value) => known.map(|known| known.without_int(value)),
+                    None => known.cloned(),
+                };
+                (Some(holds), fails)
             });
         }
         let atom = if is_null(literal) {
@@ -607,6 +629,42 @@ impl<'a> Flow<'a, '_> {
     /// Both sides of a check the pass does not follow.
     fn unclear(&self, condition: &Node<'a>, mut env: Env<'a>) -> Split<'a> {
         self.forget_mentioned(condition, &mut env);
+        both(env)
+    }
+
+    /// `$count < $limit` and alike: PHPStan narrows an int to the bounds of the other side, so a union of int ranges
+    /// stays what it is against a plain `int`, which has none.
+    fn unclear_comparison(
+        &self,
+        condition: &Node<'a>,
+        left: Option<&Node<'a>>,
+        right: Option<&Node<'a>>,
+        mut env: Env<'a>,
+    ) -> Split<'a> {
+        let is_plain_int = |node: &Node<'a>| {
+            self.types
+                .get(&node_id(node))
+                .is_some_and(|known| known.atoms() == [Atom::Int])
+        };
+        let kept: Vec<usize> = match (left, right) {
+            (Some(left), Some(right)) => [(left, right), (right, left)]
+                .into_iter()
+                .filter(|(checked, other)| {
+                    is_plain_int(other)
+                        && Place::of(checked)
+                            .is_some_and(|place| self.known(&env, place).is_some_and(|known| known.is_int()))
+                })
+                .map(|(checked, _)| node_id(checked))
+                .collect(),
+            _ => Vec::new(),
+        };
+        walk(condition, &mut |node| {
+            if let Some(place) = Place::of(node)
+                && !kept.contains(&node_id(node))
+            {
+                self.forget(&mut env, place);
+            }
+        });
         both(env)
     }
 

@@ -9,7 +9,7 @@ use php_parser::visitor::walk::for_each_child;
 use super::facts::Facts;
 use super::{Atom, Env, Flow, Items, Place, Type, join};
 use crate::callarg::is_first_class_callable;
-use crate::classsignature::ConstantScalar;
+use crate::classsignature::{ConstantScalar, literal_of};
 use crate::funccall::single_name_part;
 use crate::nativeclass;
 use crate::nativefunction;
@@ -175,11 +175,19 @@ impl<'a> Flow<'a, '_> {
                     value
                 }
             }
+            Node::ExprBinaryIdentical(binary) => {
+                self.children(expr, Type::bool());
+                let differs = self.differs_from_int_literal(binary.left.as_ref(), binary.right.as_ref());
+                Some(if differs { Atom::False.into() } else { Type::bool() })
+            }
+            Node::ExprBinaryNotIdentical(binary) => {
+                self.children(expr, Type::bool());
+                let differs = self.differs_from_int_literal(binary.left.as_ref(), binary.right.as_ref());
+                Some(if differs { Atom::True.into() } else { Type::bool() })
+            }
             Node::ExprCastBool(_)
             | Node::ExprBinaryEqual(_)
             | Node::ExprBinaryNotEqual(_)
-            | Node::ExprBinaryIdentical(_)
-            | Node::ExprBinaryNotIdentical(_)
             | Node::ExprBinaryGreater(_)
             | Node::ExprBinaryGreaterOrEqual(_)
             | Node::ExprBinarySmaller(_)
@@ -877,6 +885,21 @@ impl<'a> Flow<'a, '_> {
                     .atoms()
                     .iter()
                     .all(|atom| atom.is_object() && self.is_instance(atom, &target))
+        })
+    }
+
+    /// Whether one side is an int literal and the other side, already walked, is an int range without it.
+    fn differs_from_int_literal(&self, left: Option<&Node<'a>>, right: Option<&Node<'a>>) -> bool {
+        let (Some(left), Some(right)) = (left, right) else {
+            return false;
+        };
+        [(left, right), (right, left)].into_iter().any(|(literal, other)| {
+            matches!(literal, Node::ScalarLnumber(_))
+                && literal_of(literal).value.parse::<i64>().is_ok_and(|value| {
+                    self.types
+                        .get(&node_id(other))
+                        .is_some_and(|known| known.excludes_int(value))
+                })
         })
     }
 

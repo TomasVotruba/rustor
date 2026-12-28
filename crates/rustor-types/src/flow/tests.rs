@@ -1405,7 +1405,14 @@ fn narrows_an_identical_check_against_a_scalar_constant_as_against_its_value() {
             function array(int|callable $sort) { if (self::LIST === $sort) { return 1; } return $sort; }
             }"
         ),
-        ["int", "int|callable", "int", "int|callable", "int", "-"]
+        [
+            "int",
+            "int|callable",
+            "int",
+            "int<min, 0>|int<2, max>|callable",
+            "int",
+            "-"
+        ]
     );
 }
 
@@ -1513,4 +1520,34 @@ fn widens_a_local_a_passed_closure_takes_by_reference() {
             "{body}"
         );
     }
+}
+
+#[test]
+fn narrows_an_int_other_than_a_literal_to_the_ranges_around_it() {
+    assert_eq!(
+        returned(
+            "function run(int $count) { if (0 === $count) { return 1; } return $count; }
+            function other(int $count) { if ($count !== 5) { return $count; } return 2; }
+            function compared(int $count) { if (0 === $count) { return 1; } return 0 !== $count; }
+            function again(int $count) { if (0 === $count) { return 1; } return $count === 0; }
+            function joined(int $count) { if (0 === $count) { echo 1; } return $count; }
+            function range(int $count) { if ($count) { if ($count === 1) { return $count; } } return 3; }
+            function compared_to_int(int $count, int $limit) { if (0 === $count) { return 1; } if ($limit >= $count) { echo 1; } return $count; }"
+        ),
+        [
+            "int",
+            "int<min, -1>|int<1, max>",
+            "int<min, 4>|int<6, max>",
+            "int",
+            "int",
+            "true",
+            "int",
+            "false",
+            "int",
+            "int<1, max>",
+            "int",
+            "int",
+            "int<min, -1>|int<1, max>"
+        ]
+    );
 }
