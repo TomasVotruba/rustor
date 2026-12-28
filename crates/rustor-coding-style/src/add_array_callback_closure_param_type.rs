@@ -3088,6 +3088,41 @@ final class Models
     /// symfony/symfony: PhpDumper indents the lines of explode(), which PHPStan reads as a non-empty list, an array
     /// of mixed to Rector.
     #[test]
+    fn types_items_counted_from_own_items_and_sorted() {
+        let rule = AddArrayCallbackClosureParamType::new(None);
+        let run = |write: &str, sort: &str, callback: &str| {
+            format!(
+                "<?php\nfunction run(string $name, array $names)\n{{\n    $found = [];\n    foreach ($names as $item) {{\n        $lev = levenshtein($name, $item);\n        $found[$item] = {write};\n    }}\n{sort}    return array_filter($found, static fn ({callback}) => $lev < 2);\n}}"
+            )
+        };
+        let counted = "isset($found[$item]) ? $found[$item] - $lev : $lev";
+        let sorted = "    ksort($found);\n";
+        let cases = [
+            (
+                "types items counted from own items",
+                run(counted, "", "$lev"),
+                run(counted, "", "int $lev"),
+            ),
+            (
+                "types items of a sorted array",
+                run(counted, sorted, "$lev"),
+                run(counted, sorted, "int $lev"),
+            ),
+            (
+                "types items of int products",
+                run("$lev * 2", "", "$lev"),
+                run("$lev * 2", "", "int $lev"),
+            ),
+            (
+                "leaves items of an array sorted with another argument",
+                run(counted, "    array_multisort($found, $names);\n", "$lev"),
+                run(counted, "    array_multisort($found, $names);\n", "$lev"),
+            ),
+        ];
+        check_all(&rule, &cases);
+    }
+
+    #[test]
     fn leaves_items_of_a_non_empty_explode_list() {
         let rule = AddArrayCallbackClosureParamType::new(None);
         let same = |body: &str| {
