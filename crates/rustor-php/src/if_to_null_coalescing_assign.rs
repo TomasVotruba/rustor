@@ -488,6 +488,17 @@ mod tests {
     }
 
     #[test]
+    fn folds_an_item_of_a_local_a_loop_fills_by_nested_writes() {
+        check(
+            "<?php function fill(array $tags, array $parameters): array {\n    $arguments = [];\n    foreach ($tags as $tag) {\n        foreach ($parameters as $name => $value) {\n            if (!isset($arguments[$tag][$name])) {\n                $arguments[$tag][$name] = $value;\n            }\n        }\n    }\n    return $arguments;\n}",
+            "<?php function fill(array $tags, array $parameters): array {\n    $arguments = [];\n    foreach ($tags as $tag) {\n        foreach ($parameters as $name => $value) {\n            $arguments[$tag][$name] ??= $value;\n        }\n    }\n    return $arguments;\n}",
+        );
+        unchanged(
+            "<?php function mixed(array $tags, \\ArrayObject $object): array {\n    $arguments = [];\n    foreach ($tags as $tag) {\n        $arguments[$tag] = $object;\n    }\n    foreach ($tags as $tag) {\n        if (!isset($arguments[$tag]['a'])) {\n            $arguments[$tag]['a'] = 1;\n        }\n    }\n    return $arguments;\n}",
+        );
+    }
+
+    #[test]
     fn leaves_array_access_untouched() {
         unchanged(
             "<?php function run(\\ArrayAccess $items) {\n    if (! isset($items['a'])) {\n        $items['a'] = 1;\n    }\n    if ($items['a'] === null) {\n        $items['a'] = 1;\n    }\n    if ($items['a']['b'] === null) {\n        $items['a']['b'] = 1;\n    }\n}",

@@ -485,7 +485,7 @@ fn reads_an_item_of_an_array_built_from_literals() {
                 function empty(string $key) { $lines = []; return $lines[$key]; }
             }"
         ),
-        ["string", "\\R", "string", "-", "-", "-", "-"]
+        ["string", "\\R", "string", "-", "-", "string|array", "-"]
     );
 }
 
