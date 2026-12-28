@@ -15,7 +15,7 @@ use super::classscope::{has_abstract_modifier, has_final_modifier};
 use super::methodnever::{body_statements, extends_short_name, never_returns, yields_in_own_scope};
 use super::methodreturn::{add_type, collect_returns, is_magic_besides_invoke};
 use super::nodeutil::{has_modifier, identifier_name, is_return_type_forbidden};
-use super::nodewalk::{inspect, inspect_mut, token_comments};
+use super::nodewalk::{inspect, inspect_mut};
 use crate::classresolver::{Override, Registry};
 
 /// Framework base classes by short name, with the methods whose non-void
@@ -178,7 +178,7 @@ pub fn is_public(method: &StmtClassMethod<'_>) -> bool {
 
 /// Whether a method is an empty, non-final body in a non-final class: a hook a
 /// subclass, maybe outside the scan, may fill in. A PHPUnit test method is no
-/// hook, and neither is a body holding a comment, as Rector reads it.
+/// hook. A body holding only comments is empty, as Rector reads it.
 pub fn is_overridable_hook(class: &StmtClass<'_>, method: &StmtClassMethod<'_>) -> bool {
     if has_modifier(method, "final") || has_final_modifier(class) {
         return false;
@@ -186,9 +186,7 @@ pub fn is_overridable_hook(class: &StmtClass<'_>, method: &StmtClassMethod<'_>) 
     let Some(Node::StmtStmtList(body)) = &method.stmt else {
         return false;
     };
-    if body.stmts.as_ref().is_some_and(|stmts| !stmts.is_empty())
-        || !token_comments(body.close_curly_bracket_tkn).is_empty()
-    {
+    if body.stmts.as_ref().is_some_and(|stmts| !stmts.is_empty()) {
         return false;
     }
     !is_test_method(class, method)
