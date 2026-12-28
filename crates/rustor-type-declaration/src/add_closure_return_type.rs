@@ -52,7 +52,7 @@ use rustor_base::rule::internal::infer;
 use rustor_base::rule::internal::methodreturn;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{has_modifier, has_return_annotation, identifier_name, text};
-use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut};
+use rustor_base::rule::internal::nodewalk::{comment_text, inspect, inspect_mut, leading_token, token_comments};
 use rustor_base::rule::internal::nullargument;
 use rustor_base::rule::internal::phpunit::TestClasses;
 use rustor_base::rule::internal::variablescope::has_hidden_access;
@@ -1675,24 +1675,36 @@ pub(crate) fn proven_scalar(expr: &Node<'_>, flow: &TypeMap, var_tagged: &HashSe
     (!reads_var_tagged(expr, var_tagged)).then_some(member)
 }
 
-/// Whether the expression reads a variable of var_tagged.
+/// Whether the type of the expression rests on a variable of var_tagged. The arguments of a method call are left out,
+/// as they do not change its declared return type.
 pub(crate) fn reads_var_tagged(expr: &Node<'_>, var_tagged: &HashSet<String>) -> bool {
     let mut tagged = false;
     inspect(expr, &mut |node| {
+        let receiver = match node {
+            Node::ExprMethodCall(call) => call.var.as_ref(),
+            Node::ExprNullsafeMethodCall(call) => call.var.as_ref(),
+            Node::ExprStaticCall(call) => call.class.as_ref(),
+            _ => None,
+        };
+        if let Some(receiver) = receiver {
+            tagged |= reads_var_tagged(receiver, var_tagged);
+            return false;
+        }
         tagged |= variable_name(Some(node)).is_some_and(|name| var_tagged.contains(name));
         !tagged
     });
     tagged
 }
 
-/// The variables of the statements under an inline `@var` tag, and the ones such a tag names.
+/// The variables of the statements under an inline `@var` tag, and the ones such a tag names. A tag inside a closure
+/// the statement passes on belongs to the statement it is over.
 pub(crate) fn var_tagged_variables(root: &Node<'_>) -> HashSet<String> {
     let mut tagged = HashSet::new();
     inspect(root, &mut |node| {
         if !matches!(node, Node::StmtExpression(_)) {
             return true;
         }
-        let comments = comment_text(node);
+        let comments = token_comments(leading_token(node));
         if !comments.contains("@var") {
             return true;
         }
@@ -3758,6 +3770,26 @@ class UsersController
                 "$g = function() use ($limit) {",
                 "$g = function() use ($limit): string {",
             );
+        check(source, &expected);
+    }
+
+    #[test]
+    fn reads_a_var_tag_only_over_its_own_statement() {
+        let source = r#"<?php
+class View { public function render(array $data = []): string { return ''; } }
+class Views { public static function create(): View { return new View(); } }
+$app->get('/login', function () use ($container) {
+    $view = Views::create();
+    /** @var Manager $manager */
+    $manager = $container->get(Manager::class);
+    return $view->render(['allowed' => $manager->isAllowed()]);
+});
+$app->get('/tagged', function () {
+    /** @var Other $tagged */
+    $tagged = Views::create();
+    return $tagged->render();
+});"#;
+        let expected = source.replace("use ($container) {", "use ($container): string {");
         check(source, &expected);
     }
 
