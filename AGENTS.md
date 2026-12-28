@@ -6,7 +6,7 @@ Guidance for coding agents working in this repository.
 
 Rustor is a port of Rector to Rust. Rules are ported from reco, the Go port of Rector
 (`github.com/rectorphp/reco`), on top of the `php_parser` crate
-(path dependency `../php-parser-in-rust-wt-walk-mut`).
+(git dependency pinned by `rev` in `Cargo.toml`).
 
 ## Porting a rule
 

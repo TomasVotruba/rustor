@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepares an Amp orb: Rust, the php_parser checkout next to the repository, PHP for the scripts, built test targets.
+# Prepares an Amp orb: Rust, PHP for the scripts, built test targets.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -31,22 +31,6 @@ if ! command -v rustup >/dev/null && [ ! -x "$HOME/.cargo/bin/rustup" ]; then
 fi
 export PATH="$HOME/.cargo/bin:$PATH"
 rustup component add rustfmt clippy
-done_step
-
-# php_parser is a path dependency next to this repository, at the commit CI checks out
-step "php-parser-in-rust"
-parser_ref="$(grep -A1 'repository: rectorphp/php-parser-in-rust' .github/workflows/ci.yml | sed -n 's/.*ref: *//p')"
-parser_dir="$repo_root/../php-parser-in-rust-wt-walk-mut"
-if [ ! -d "$parser_dir/.git" ]; then
-  git init -q "$parser_dir"
-  git -C "$parser_dir" remote add origin https://github.com/rectorphp/php-parser-in-rust.git
-fi
-if [ "$(git -C "$parser_dir" rev-parse -q --verify HEAD 2>/dev/null)" != "$parser_ref" ]; then
-  git -C "$parser_dir" fetch -q --depth 1 origin "$parser_ref"
-  git -C "$parser_dir" checkout -q -f "$parser_ref"
-fi
-# a separate repository, so it must not inherit our lints, as in CI
-grep -qx '\[lints\]' "$parser_dir/Cargo.toml" || printf '\n[lints]\n' >>"$parser_dir/Cargo.toml"
 done_step
 
 step "cargo build of the test targets"

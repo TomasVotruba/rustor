@@ -30,7 +30,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: rustor-base
 
-      # php_parser is a path dependency next to both checkouts
+      # a base from before php_parser became a git dependency still needs it next to the checkout
       - name: checkout php-parser-in-rust
         uses: actions/checkout@v4
         with:
