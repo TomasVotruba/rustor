@@ -1,19 +1,6 @@
 --- a/src/Illuminate/Database/Eloquent/Concerns/HasAttributes.php
 +++ b/src/Illuminate/Database/Eloquent/Concerns/HasAttributes.php
-@@ -801,11 +801,9 @@
-     /**
-      * Ensure that the given casts are strings.
-      *
--     * @return array
--     *
-      * @throws \InvalidArgumentException
-      */
--    protected function ensureCastsAreStringValues(array $casts)
-+    protected function ensureCastsAreStringValues(array $casts): array
-     {
-         foreach ($casts as $attribute => $cast) {
-             $casts[$attribute] = match (true) {
-@@ -1395,9 +1393,8 @@
+@@ -1393,9 +1393,8 @@
       * Get the JSON casting flags for the given attribute.
       *
       * @param  string  $key
@@ -25,7 +12,7 @@
      {
          $flags = 0;
  
-@@ -1510,9 +1507,8 @@
+@@ -1508,9 +1507,8 @@
       * Decode the given float.
       *
       * @param  mixed  $value
@@ -37,11 +24,3 @@
      {
          return match ((string) $value) {
              'Infinity' => INF,
-@@ -1612,7 +1608,6 @@
-      * Determine if the given value is a standard date format.
-      *
-      * @param  string  $value
--     * @return bool
-      */
-     protected function isStandardDateFormat($value): int|false
-     {

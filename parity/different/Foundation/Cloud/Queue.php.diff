@@ -1,19 +1,6 @@
 --- a/src/Illuminate/Foundation/Cloud/Queue.php
 +++ b/src/Illuminate/Foundation/Cloud/Queue.php
-@@ -254,10 +254,8 @@
- 
-     /**
-      * Long-poll the cloud-agent's runtime socket and wrap the next message in a CloudJob.
--     *
--     * @return \Illuminate\Foundation\Cloud\CloudJob|null
--     */
--    protected function popFromAgent()
-+     */
-+    protected function popFromAgent(): ?\Illuminate\Foundation\Cloud\CloudJob
-     {
-         $data = $this->requestNextJobFromAgent();
- 
-@@ -433,10 +431,9 @@
+@@ -431,10 +431,9 @@
      /**
       * Set the queue configuration array.
       *
@@ -25,11 +12,3 @@
      {
          $this->config = $config;
  
-@@ -583,6 +580,7 @@
-     /**
-      * Dynamically pass method calls to the underlying queue.
-      *
-+     * @param  array  $parameters
-      * @return mixed
-      */
-     public function __call(string $method, array $parameters)

@@ -12,11 +12,3 @@
      {
          if (! method_exists($this, 'envelope')) {
              return false;
-@@ -1881,6 +1880,7 @@
-     /**
-      * Dynamically bind parameters to the message.
-      *
-+     * @param  array  $parameters
-      * @return $this
-      *
-      * @throws \BadMethodCallException

@@ -9,24 +9,3 @@
      {
          $results = [];
  
-@@ -1155,7 +1155,7 @@
-     protected function parseMultipartBodyFormat(array $data)
-     {
-         return (new Collection($data))
--            ->map(function ($value, $key) {
-+            ->map(function ($value, $key): array {
-                 // If the array has 'name' and 'contents' keys, it's already formatted for multipart...
-                 if (is_array($value) && isset($value['name'], $value['contents'])) {
-                     return $value;
-@@ -1369,9 +1369,8 @@
-      *
-      * @param  string  $method
-      * @param  string  $url
--     * @return array
--     */
--    protected function parseRequestData($method, $url, array $options)
-+     */
-+    protected function parseRequestData($method, $url, array $options): array
-     {
-         if ($this->bodyFormat === 'body') {
-             return [];

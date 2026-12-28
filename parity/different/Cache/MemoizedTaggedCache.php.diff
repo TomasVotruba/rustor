@@ -48,25 +48,3 @@
          }
      }
  
-@@ -244,10 +239,8 @@
- 
-     /**
-      * Remove all items from the cache.
--     *
--     * @return bool
--     */
--    public function flush()
-+     */
-+    public function flush(): bool
-     {
-         $this->memoizedStore->flushTagged();
- 
-@@ -273,7 +266,7 @@
-     /**
-      * {@inheritdoc}
-      */
--    protected function itemKey($key)
-+    protected function itemKey($key): string
-     {
-         return $this->taggedItemKey($this->getPrefix().enum_value($key));
-     }

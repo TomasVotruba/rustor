@@ -13,18 +13,7 @@
      {
          foreach ($segments as $part) {
              if (! is_null($line = $this->extractFromString($part, $number))) {
-@@ -54,9 +53,8 @@
-      *
-      * @param  string  $part
-      * @param  int  $number
--     * @return mixed
-      */
--    private function extractFromString($part, $number)
-+    private function extractFromString($part, $number): ?string
-     {
-         preg_match('/^\s*[\{\[]\s*([-?\d|*,\.*]*)\s*[\}\]](.*)/s', $part, $matches);
- 
-@@ -86,13 +84,12 @@
+@@ -85,13 +84,12 @@
      /**
       * Strip the inline conditions from each segment, just leaving the text.
       *

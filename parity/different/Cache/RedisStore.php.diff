@@ -1,23 +1,5 @@
 --- a/src/Illuminate/Cache/RedisStore.php
 +++ b/src/Illuminate/Cache/RedisStore.php
-@@ -176,7 +176,7 @@
-         $connection = $this->connection();
- 
-         return (bool) $connection->setex(
--            $this->prefix.$key, (int) max(1, $seconds), $this->connectionAwareSerialize($value, $connection)
-+            $this->prefix.$key, max(1, $seconds), $this->connectionAwareSerialize($value, $connection)
-         );
-     }
- 
-@@ -212,7 +212,7 @@
- 
-         foreach ($serializedValues as $key => $value) {
-             $result = (bool) $connection->setex(
--                $key, (int) max(1, $seconds), $value
-+                $key, max(1, $seconds), $value
-             );
- 
-             $manyResult = is_null($manyResult) ? $result : $result && $manyResult;
 @@ -233,22 +233,14 @@
      {
          $results = $connection->idempotentPipeline(function ($pipeline) use ($serializedValues, $seconds): void {
@@ -52,39 +34,3 @@
      {
          $connection = $this->connection();
  
-@@ -295,7 +287,7 @@
-         $connection = $this->connection();
- 
-         return (bool) $connection->eval(
--            LuaScripts::add(), 1, $this->prefix.$key, $this->pack($value, $connection), (int) max(1, $seconds)
-+            LuaScripts::add(), 1, $this->prefix.$key, $this->pack($value, $connection), max(1, $seconds)
-         );
-     }
- 
-@@ -306,7 +298,7 @@
-      * @param  mixed  $value
-      * @return int
-      */
--    public function increment($key, $value = 1)
-+    public function increment($key, $value = 1): \Redis|int|false
-     {
-         return $this->connection()->incrby($this->prefix.$key, $value);
-     }
-@@ -318,7 +310,7 @@
-      * @param  mixed  $value
-      * @return int
-      */
--    public function decrement($key, $value = 1)
-+    public function decrement($key, $value = 1): \Redis|int|false
-     {
-         return $this->connection()->decrby($this->prefix.$key, $value);
-     }
-@@ -377,7 +369,7 @@
-      */
-     public function touch($key, $seconds): bool
-     {
--        return (bool) $this->connection()->expire($this->getPrefix().$key, (int) max(1, $seconds));
-+        return (bool) $this->connection()->expire($this->getPrefix().$key, max(1, $seconds));
-     }
- 
-     /**

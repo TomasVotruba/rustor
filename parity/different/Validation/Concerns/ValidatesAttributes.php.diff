@@ -35,61 +35,61 @@
          ];
      }
  
-@@ -1272,9 +1273,8 @@
-      * Extract the distinct values from the data.
-      *
-      * @param  string  $attribute
--     * @return array
--     */
--    protected function extractDistinctValues($attribute)
-+     */
-+    protected function extractDistinctValues($attribute): array
-     {
-         $attributeData = ValidationData::extractDataFromPath(
-             ValidationData::getLeadingExplicitAttributePath($attribute), $this->data
-@@ -2305,13 +2305,7 @@
-      */
-     public function validateNotIn($attribute, $value, $parameters): bool
-     {
--        foreach (is_array($value) ? $value : [$value] as $element) {
--            if ($this->valueMatchesAnyParameter($element, $parameters)) {
--                return false;
--            }
--        }
--
--        return true;
-+        return array_all(is_array($value) ? $value : [$value], fn($element): bool => !$this->valueMatchesAnyParameter($element, $parameters));
-     }
- 
-     /**
-@@ -2361,9 +2355,8 @@
-      *
+@@ -1632,9 +1633,8 @@
       * @param  string  $attribute
       * @param  mixed  $value
+      * @param  array<int, int|string>  $parameters
 -     * @return bool
 -     */
--    public function validatePresent($attribute, $value)
+-    public function validateGt($attribute, $value, array $parameters)
 +     */
-+    public function validatePresent($attribute, $value): bool
++    public function validateGt($attribute, $value, array $parameters): bool
      {
-         return Arr::has($this->data, $attribute);
-     }
-@@ -2499,7 +2492,7 @@
-         } elseif (is_countable($value) && count($value) < 1) {
-             return false;
-         } elseif ($value instanceof File) {
--            return (string) $value->getPath() !== '';
-+            return $value->getPath() !== '';
-         }
+         $this->requireParameterCount(1, $parameters, 'gt');
  
-         return true;
-@@ -3171,9 +3164,9 @@
+@@ -1679,9 +1679,8 @@
+      * @param  string  $attribute
+      * @param  mixed  $value
+      * @param  array<int, int|string>  $parameters
+-     * @return bool
+-     */
+-    public function validateLt($attribute, $value, array $parameters)
++     */
++    public function validateLt($attribute, $value, array $parameters): bool
+     {
+         $this->requireParameterCount(1, $parameters, 'lt');
+ 
+@@ -1726,9 +1725,8 @@
+      * @param  string  $attribute
+      * @param  mixed  $value
+      * @param  array<int, int|string>  $parameters
+-     * @return bool
+-     */
+-    public function validateGte($attribute, $value, array $parameters)
++     */
++    public function validateGte($attribute, $value, array $parameters): bool
+     {
+         $this->requireParameterCount(1, $parameters, 'gte');
+ 
+@@ -1773,9 +1771,8 @@
+      * @param  string  $attribute
+      * @param  mixed  $value
+      * @param  array<int, int|string>  $parameters
+-     * @return bool
+-     */
+-    public function validateLte($attribute, $value, array $parameters)
++     */
++    public function validateLte($attribute, $value, array $parameters): bool
+     {
+         $this->requireParameterCount(1, $parameters, 'lte');
+ 
+@@ -3169,9 +3166,9 @@
       * @param  array<int, int|string>  $parameters
       * @return array
       */
 -    public function parseNamedParameters($parameters)
 -    {
--        return array_reduce($parameters, function ($result, $item) {
+-        return array_reduce($parameters, function ($result, int|string $item) {
 +    public function parseNamedParameters($parameters): ?array
 +    {
 +        return array_reduce($parameters, function (?array $result, int|string $item): array {

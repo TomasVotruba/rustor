@@ -48,20 +48,19 @@
      {
          return $this->command('zunionstore', [$output, $keys,
              $options['weights'] ?? null,
-@@ -314,10 +310,8 @@
+@@ -314,9 +310,8 @@
       * Scans all keys based on options.
       *
       * @param  mixed  $cursor
 -     * @param  array  $options
--     * @return mixed
 -     */
--    public function scan($cursor, $options = [])
+-    public function scan($cursor, $options = []): false|array
 +     */
 +    public function scan($cursor, array $options = []): false|array
      {
          $result = $this->client->scan($cursor,
              $options['match'] ?? '*',
-@@ -336,9 +330,8 @@
+@@ -335,9 +330,8 @@
       *
       * @param  string  $key
       * @param  mixed  $cursor
@@ -73,7 +72,7 @@
      {
          $result = $this->client->zscan($key, $cursor,
              $options['match'] ?? '*',
-@@ -357,9 +350,8 @@
+@@ -356,9 +350,8 @@
       *
       * @param  string  $key
       * @param  mixed  $cursor
@@ -85,7 +84,7 @@
      {
          $result = $this->client->hscan($key, $cursor,
              $options['match'] ?? '*',
-@@ -378,9 +370,8 @@
+@@ -377,9 +370,8 @@
       *
       * @param  string  $key
       * @param  mixed  $cursor
@@ -97,7 +96,7 @@
      {
          $result = $this->client->sscan($key, $cursor,
              $options['match'] ?? '*',
-@@ -478,7 +469,7 @@
+@@ -477,7 +469,7 @@
       * @param  \Redis  $pipeline
       * @return array|false
       */

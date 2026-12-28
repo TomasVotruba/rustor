@@ -32,72 +32,28 @@
      {
          $attributes = $this->integrityKey !== false
              ? ['integrity' => $chunk[$this->integrityKey] ?? false]
-@@ -690,10 +689,10 @@
-      *
+@@ -691,6 +690,7 @@
       * @param  string  $src
       * @param  string  $url
--     * @param  array  $chunk
       * @param  array  $manifest
--     */
--    protected function resolvePreloadTagAttributes($src, $url, $chunk, $manifest): false|array
 +     * @return array|false
-+     */
-+    protected function resolvePreloadTagAttributes($src, $url, array $chunk, $manifest): false|array
-     {
-         $attributes = $this->isCssPath($url) ? [
-             'rel' => 'preload',
-@@ -908,7 +907,7 @@
-      *
-      * @throws \Illuminate\Foundation\ViteException
       */
--    public function content($asset, $buildDirectory = null)
-+    public function content($asset, $buildDirectory = null): string|false
+     protected function resolvePreloadTagAttributes($src, $url, array $chunk, $manifest): false|array
      {
-         $buildDirectory ??= $this->buildDirectory;
- 
-@@ -982,9 +981,8 @@
-      * Get a unique hash representing the current manifest, or null if there is no manifest.
-      *
-      * @param  string|null  $buildDirectory
--     * @return string|null
--     */
--    public function manifestHash($buildDirectory = null)
-+     */
-+    public function manifestHash($buildDirectory = null): ?string
-     {
-         $buildDirectory ??= $this->buildDirectory;
- 
-@@ -1014,12 +1012,8 @@
+@@ -1012,10 +1012,8 @@
  
      /**
       * Recursively collect the imports for the given chunk, visiting each chunk only once.
 -     *
--     * @param  array  $manifest
--     * @param  array  $chunk
 -     * @param  array  $seen
 -     */
--    protected function collectImports($manifest, $chunk, &$seen): array
+-    protected function collectImports(array $manifest, array $chunk, &$seen): array
 +     */
 +    protected function collectImports(array $manifest, array $chunk, array &$seen): array
      {
          $imports = [];
  
-@@ -1043,13 +1037,12 @@
-     /**
-      * Get the chunk for the given entry point / asset.
-      *
--     * @param  array  $manifest
-      * @param  string  $file
-      * @return array
-      *
-      * @throws \Illuminate\Foundation\ViteException
-      */
--    protected function chunk($manifest, $file)
-+    protected function chunk(array $manifest, $file)
-     {
-         if (! isset($manifest[$file])) {
-             throw new ViteException("Unable to locate file in Vite manifest: {$file}.");
-@@ -1100,7 +1093,7 @@
+@@ -1095,7 +1093,7 @@
  
              $fonts->ensureValidFamilies($aliases, $manifest);
  
@@ -106,12 +62,3 @@
          }
  
          $fonts->ensureValidPreloads($preloads, $isHot);
-@@ -1153,7 +1146,7 @@
-      * @param  array<string, string>  $preload
-      * @return array<string, string|false>|false
-      */
--    protected function resolveFontPreloadAttributes($url, $preload): false|array
-+    protected function resolveFontPreloadAttributes($url, array $preload): false|array
-     {
-         $attributes = [
-             'rel' => 'preload',

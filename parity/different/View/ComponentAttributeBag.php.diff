@@ -1,18 +1,11 @@
 --- a/src/Illuminate/View/ComponentAttributeBag.php
 +++ b/src/Illuminate/View/ComponentAttributeBag.php
-@@ -96,6 +96,7 @@
-      * Only include the given attribute from the attribute array.
-      *
-      * @param  mixed  $keys
-+     * @return static
+@@ -148,7 +148,7 @@
       */
-     public function only($keys): static
+     public function whereStartsWith($needles)
      {
-@@ -114,6 +115,7 @@
-      * Exclude the given attribute from the attribute array.
-      *
-      * @param  mixed  $keys
-+     * @return static
-      */
-     public function except($keys): static
-     {
+-        return $this->filter(function ($value, $key) use ($needles) {
++        return $this->filter(function ($value, $key) use ($needles): bool {
+             return Str::startsWith($key, $needles);
+         });
+     }

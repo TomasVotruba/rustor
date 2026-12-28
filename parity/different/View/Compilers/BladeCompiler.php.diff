@@ -12,17 +12,3 @@
      {
          [$this->footer, $result] = [[], ''];
  
-@@ -646,10 +645,9 @@
-     /**
-      * Compile a single Blade @ statement.
-      *
--     * @param  array  $match
--     * @return string
--     */
--    protected function compileStatement($match)
-+     * @return string
-+     */
-+    protected function compileStatement(array $match)
-     {
-         if (str_contains($match[1], '@')) {
-             $match[0] = isset($match[3]) ? $match[1].$match[3] : $match[1];

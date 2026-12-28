@@ -1,10 +1,11 @@
 --- a/src/Illuminate/Database/Schema/Grammars/SQLiteGrammar.php
 +++ b/src/Illuminate/Database/Schema/Grammars/SQLiteGrammar.php
-@@ -77,6 +77,7 @@
-      *
-      * @param  string|null  $schema
-      * @param  string  $table
-+     * @return string
+@@ -404,8 +404,6 @@
+ 
+     /**
+      * Compile a foreign key command.
+-     *
+-     * @return string|null
       */
-     public function compileTableExists($schema, $table): string
+     public function compileForeign(Blueprint $blueprint, Fluent $command): void
      {

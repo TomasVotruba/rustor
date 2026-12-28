@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Process/FakeInvokedProcess.php
++++ b/src/Illuminate/Process/FakeInvokedProcess.php
+@@ -337,7 +337,7 @@
+      *
+      * @return \Illuminate\Contracts\Process\ProcessResult
+      */
+-    public function predictProcessResult()
++    public function predictProcessResult(): \Illuminate\Process\FakeProcessResult
+     {
+         return $this->process->toProcessResult($this->command);
+     }

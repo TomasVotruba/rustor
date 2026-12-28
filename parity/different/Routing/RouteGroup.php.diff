@@ -12,15 +12,3 @@
      {
          if (isset($new['domain'])) {
              unset($old['domain']);
-@@ -131,10 +132,8 @@
- 
-     /**
-      * Format the "as" clause of the new group attributes.
--     *
--     * @return array
-      */
--    protected static function formatAs(array $new, array $old)
-+    protected static function formatAs(array $new, array $old): array
-     {
-         if (isset($old['as'])) {
-             $new['as'] = $old['as'].($new['as'] ?? '');

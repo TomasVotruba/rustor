@@ -9,31 +9,7 @@
      {
          if (is_array($this->source)) {
              return $this->source;
-@@ -438,6 +438,7 @@
-      * Run a filter over each of the items.
-      *
-      * @param  (callable(TValue, TKey): bool)|null  $callback
-+     * @return static
-      */
-     public function filter(?callable $callback = null): static
-     {
-@@ -932,6 +933,7 @@
-      * Get the items with the specified keys.
-      *
-      * @param  \Illuminate\Support\Enumerable<array-key, TKey>|array<array-key, TKey>|string|null  $keys
-+     * @return static
-      */
-     public function only($keys): static
-     {
-@@ -1033,6 +1035,7 @@
-      * Replace the collection items with the given items.
-      *
-      * @param  \Illuminate\Contracts\Support\Arrayable<TKey, TValue>|iterable<TKey, TValue>  $items
-+     * @return static
-      */
-     public function replace($items): static
-     {
-@@ -1078,9 +1081,8 @@
+@@ -1081,9 +1081,8 @@
       *
       * @param  TValue|(callable(TValue,TKey): bool)  $value
       * @param  bool  $strict
@@ -45,23 +21,7 @@
      {
          /** @var (callable(TValue,TKey): bool) $predicate */
          $predicate = $this->useAsCallable($value)
-@@ -1218,6 +1220,7 @@
-      * Skip the first {$count} items.
-      *
-      * @param  int  $count
-+     * @return static
-      */
-     public function skip($count): static
-     {
-@@ -1253,6 +1256,7 @@
-      * Skip items in the collection while the given condition is met.
-      *
-      * @param  TValue|callable(TValue,TKey): bool  $value
-+     * @return static
-      */
-     public function skipWhile($value): static
-     {
-@@ -1918,10 +1922,8 @@
+@@ -1923,10 +1922,8 @@
  
      /**
       * Get the current time.

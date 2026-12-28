@@ -12,29 +12,12 @@
      {
          if (is_callable($callback) &&
              ! ($reflector = new ReflectionFunction($callback(...)))->isAnonymous()) {
-@@ -1422,11 +1421,9 @@
-     /**
-      * Throw an exception for an unresolvable primitive.
-      *
--     * @return void
--     *
-      * @throws \Illuminate\Contracts\Container\BindingResolutionException
-      */
--    protected function unresolvablePrimitive(ReflectionParameter $parameter)
-+    protected function unresolvablePrimitive(ReflectionParameter $parameter): never
-     {
-         $message = "Unresolvable dependency resolving [$parameter] in class {$parameter->getDeclaringClass()->getName()}";
- 
-@@ -1781,10 +1778,8 @@
+@@ -1779,8 +1778,6 @@
  
      /**
       * Set the shared instance of the container.
 -     *
 -     * @return \Illuminate\Contracts\Container\Container|static|null
--     */
--    public static function setInstance(?ContainerContract $container = null)
-+     */
-+    public static function setInstance(?ContainerContract $container = null): ?\Illuminate\Contracts\Container\Container
+      */
+     public static function setInstance(?ContainerContract $container = null): ?\Illuminate\Contracts\Container\Container
      {
-         return static::$instance = $container;
-     }

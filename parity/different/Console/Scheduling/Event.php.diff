@@ -22,21 +22,3 @@
       */
      protected function execute(array $container): int
      {
-@@ -220,7 +220,7 @@
-         $socket = @stream_socket_client(CloudBootstrapper::socket(), timeout: 2) ?: STDOUT;
- 
-         try {
--            return $process->run(fn ($type, $output) => @fwrite($socket, $output));
-+            return $process->run(fn ($type, $output): int|false => @fwrite($socket, $output));
-         } finally {
-             if ($socket !== STDOUT) {
-                 fclose($socket);
-@@ -851,7 +851,7 @@
-      */
-     public function createMutexNameUsing(Closure|string $mutexName): static
-     {
--        $this->mutexNameResolver = is_string($mutexName) ? fn () => $mutexName : $mutexName;
-+        $this->mutexNameResolver = is_string($mutexName) ? fn (): string => $mutexName : $mutexName;
- 
-         return $this;
-     }

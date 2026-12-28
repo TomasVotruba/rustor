@@ -9,20 +9,3 @@
                  );
  
                  break;
-@@ -225,14 +225,14 @@
-             case 'dropIndex':
-             case 'dropUnique':
-                 $this->indexes = array_values(
--                    array_filter($this->indexes, fn ($index): bool => $index->index !== $command->index)
-+                    array_filter($this->indexes, fn (\Illuminate\Database\Schema\IndexDefinition $index): bool => $index->index !== $command->index)
-                 );
- 
-                 break;
- 
-             case 'dropForeign':
-                 $this->foreignKeys = array_values(
--                    array_filter($this->foreignKeys, fn ($fk): bool => $fk->columns !== $command->columns)
-+                    array_filter($this->foreignKeys, fn (\Illuminate\Database\Schema\ForeignKeyDefinition $fk): bool => $fk->columns !== $command->columns)
-                 );
- 
-                 break;

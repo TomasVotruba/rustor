@@ -9,14 +9,3 @@
       */
      public function toArray(): array
      {
-@@ -101,9 +99,8 @@
-      * Get a cursor instance from the encoded string representation.
-      *
-      * @param  string|null  $encodedString
--     * @return static|null
-      */
--    public static function fromEncoded($encodedString)
-+    public static function fromEncoded($encodedString): ?static
-     {
-         if (! is_string($encodedString)) {
-             return null;

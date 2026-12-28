@@ -22,21 +22,3 @@
      }
  
      /**
-@@ -1003,7 +1001,7 @@
-         return is_string($missing) &&
-             Str::startsWith($missing, [
-                 'O:47:"' . \Laravel\SerializableClosure\SerializableClosure::class,
--                'O:55:"Laravel\\SerializableClosure\\UnsignedSerializableClosure',
-+                'O:55:"' . \Laravel\SerializableClosure\UnsignedSerializableClosure::class,
-             ]) ? unserialize($missing, ['allowed_classes' => [
-                 SerializableClosure::class,
-                 \Laravel\SerializableClosure\UnsignedSerializableClosure::class,
-@@ -1131,7 +1129,7 @@
-                     ? $middleware
-                     : new Middleware($middleware);
-             })
--            ->reject(function ($middleware) use ($method) {
-+            ->reject(function ($middleware) use ($method): bool {
-                 return static::methodExcludedByOptions(
-                     $method, ['only' => $middleware->only, 'except' => $middleware->except],
-                 );

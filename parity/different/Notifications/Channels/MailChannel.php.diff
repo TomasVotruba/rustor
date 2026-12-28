@@ -1,0 +1,14 @@
+--- a/src/Illuminate/Notifications/Channels/MailChannel.php
++++ b/src/Illuminate/Notifications/Channels/MailChannel.php
+@@ -138,9 +138,8 @@
+      * Get the Markdown implementation.
+      *
+      * @param  \Illuminate\Notifications\Messages\MailMessage  $message
+-     * @return \Illuminate\Mail\Markdown
+-     */
+-    protected function markdownRenderer($message)
++     */
++    protected function markdownRenderer($message): \Illuminate\Mail\Markdown
+     {
+         $config = Container::getInstance()->get(ConfigRepository::class);
+ 
