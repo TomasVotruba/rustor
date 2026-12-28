@@ -90,6 +90,7 @@ impl ThrowWithPreviousException {
             let parameters = constructor.params.iter().map(|parameter| ConstructorParameter {
                 name: parameter.name.trim_start_matches('$').to_string(),
                 is_throwable: is_throwable_type(collector, &parameter.r#type.text),
+                accepts_string: accepts_string(&parameter.r#type.text),
                 default_int: (parameter.has_default && parameter.default.kind == LiteralKind::Int)
                     .then(|| parameter.default.value.clone()),
             });
@@ -105,6 +106,7 @@ impl ThrowWithPreviousException {
 struct ConstructorParameter {
     name: String,
     is_throwable: bool,
+    accepts_string: bool,
     default_int: Option<String>,
 }
 
@@ -113,6 +115,7 @@ fn native_parameters() -> Vec<ConstructorParameter> {
     let parameter = |name: &str, is_throwable, default_int: Option<&str>| ConstructorParameter {
         name: name.to_string(),
         is_throwable,
+        accepts_string: name == "message",
         default_int: default_int.map(str::to_string),
     };
     vec![
@@ -130,6 +133,15 @@ fn is_throwable_type(collector: &Collector, type_text: &str) -> bool {
         .or_else(|| name.strip_prefix("null|"))
         .unwrap_or(name);
     !name.is_empty() && !name.contains(['|', '&', '(']) && collector.is_subtype_of(name, "Throwable")
+}
+
+/// Whether the declared type, lowercased, takes a string, e.g. not `array $message`.
+fn accepts_string(type_text: &str) -> bool {
+    let name = type_text.strip_prefix('?').unwrap_or(type_text);
+    name.is_empty()
+        || name
+            .split('|')
+            .any(|part| matches!(part.trim(), "string" | "mixed" | "callable"))
 }
 
 impl Rule for ThrowWithPreviousException {
@@ -238,8 +250,8 @@ fn refactor_throw<'a>(
             return false;
         }
     }
-    // the exception is already passed, or would take the place of the message
-    if arguments.len() > exception_position || exception_position == 0 {
+    // the exception is already passed
+    if arguments.len() > exception_position {
         return false;
     }
 
@@ -266,20 +278,38 @@ fn refactor_throw<'a>(
         return false;
     }
 
+    let message_position = parameters
+        .iter()
+        .position(|parameter| parameter.name == "message" && parameter.accepts_string);
+
     let mut changed = false;
     if arguments.is_empty() {
-        arguments.push(
-            Argument {
-                expr: Some(method_call(arena, caught, "getMessage", false)),
-                ..Default::default()
+        // the first parameter has another meaning, e.g. $retryAfter, so a named argument has to skip it
+        if message_position != Some(0) && !named_previous(arguments) {
+            return false;
+        }
+        match message_position {
+            Some(0) => arguments.push(
+                Argument {
+                    expr: Some(method_call(arena, caught, "getMessage", false)),
+                    ..Default::default()
+                }
+                .node(arena),
+            ),
+            Some(_) => {
+                let message = method_call(arena, caught, "getMessage", true);
+                arguments.push(new_argument(arena, message, "message", true));
             }
-            .node(arena),
-        );
+            None => {}
+        }
         changed = true;
     } else if let Some(Node::Argument(first)) = arguments.first_mut()
         && argument_name(first) == "previous"
         && is_same_variable(first.expr.as_ref(), caught_name)
     {
+        if message_position.is_none() {
+            return false;
+        }
         let trivia = first
             .name
             .as_ref()
@@ -699,6 +729,74 @@ try {
 }"#,
         );
         // a positional previous would have to fill $code first
+        assert_rule(
+            &ThrowWithPreviousException::with_collector(Some(Version::new(7, 4)), collector),
+            source,
+            source,
+        );
+    }
+
+    #[test]
+    fn passes_the_message_only_to_the_message_parameter() {
+        let declarations = r#"<?php
+class RetryAfterException extends Exception
+{
+    public function __construct(int|string|null $retryAfter = null, string $message = '', ?Throwable $previous = null, int $code = 0)
+    {
+    }
+}
+class PreviousFirstException extends Exception
+{
+    public function __construct(?Throwable $previous = null, string $message = '', int $code = 0)
+    {
+    }
+}
+class WithoutMessageException extends Exception
+{
+    public function __construct(array $errors = [], int $code = 0, ?Throwable $previous = null)
+    {
+    }
+}
+class ArrayMessageException extends Exception
+{
+    public function __construct(array $message = [], int $code = 0, ?Throwable $previous = null)
+    {
+    }
+}
+class RenamedPreviousException extends Exception
+{
+    public function __construct(int|string|null $retryAfter = null, int $code = 0, string $message = '', ?Throwable $throwable = null)
+    {
+    }
+}"#;
+        let source = r#"<?php
+try {
+} catch (Throwable $e) {
+    throw new RetryAfterException();
+    throw new PreviousFirstException();
+    throw new WithoutMessageException();
+    throw new WithoutMessageException(previous: $e);
+    throw new ArrayMessageException();
+    throw new RenamedPreviousException();
+}"#;
+        let mut collector = Collector::new();
+        with_root(declarations, |_, root| collector.collect(root));
+        let collector = Arc::new(collector);
+        assert_rule(
+            &ThrowWithPreviousException::with_collector(None, collector.clone()),
+            source,
+            r#"<?php
+try {
+} catch (Throwable $e) {
+    throw new RetryAfterException(message: $e->getMessage(), previous: $e);
+    throw new PreviousFirstException(message: $e->getMessage(), previous: $e);
+    throw new WithoutMessageException(previous: $e);
+    throw new WithoutMessageException(previous: $e);
+    throw new ArrayMessageException(previous: $e);
+    throw new RenamedPreviousException();
+}"#,
+        );
+        // no named arguments to skip the first parameter with
         assert_rule(
             &ThrowWithPreviousException::with_collector(Some(Version::new(7, 4)), collector),
             source,
