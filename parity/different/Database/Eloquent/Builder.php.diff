@@ -1,0 +1,11 @@
+--- a/src/Illuminate/Database/Eloquent/Builder.php
++++ b/src/Illuminate/Database/Eloquent/Builder.php
+@@ -1238,7 +1238,7 @@
+             $this->enforceOrderBy();
+         }
+ 
+-        $reverseDirection = function (array $order) {
++        $reverseDirection = function (array $order): array {
+             if (! isset($order['direction'])) {
+                 return $order;
+             }
