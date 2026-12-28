@@ -61,6 +61,7 @@ impl Rule for RemoveAlwaysTrueIfCondition {
                 types: &context.types(root, self.signatures.as_deref()),
                 loops: loop_ifs(root),
                 in_closure: closure_ifs(root),
+                dynamic_arguments: dynamic_arguments(root),
             };
             inspect(root, &mut |node| {
                 if let Node::StmtIf(if_node) = node
@@ -169,6 +170,8 @@ struct Flow<'m, 't, 'a> {
     loops: HashMap<usize, &'t Node<'a>>,
     /// Every `if` inside a closure or an arrow function, where `$this` can be bound to another object.
     in_closure: HashSet<usize>,
+    /// The variables passed to a call by a dynamic name, by the `if`s of the same function.
+    dynamic_arguments: HashMap<usize, HashSet<&'a str>>,
 }
 
 impl Flow<'_, '_, '_> {
@@ -179,6 +182,7 @@ impl Flow<'_, '_, '_> {
         }
         let enclosing_loop = self.loops.get(&address(if_node));
         let in_closure = self.in_closure.contains(&address(if_node));
+        let dynamic_arguments = self.dynamic_arguments.get(&address(if_node));
         let mut trusted = true;
         inspect(expr, &mut |node| {
             trusted &= match node {
@@ -186,6 +190,8 @@ impl Flow<'_, '_, '_> {
                     self.types.get_defined(node).is_some()
                         // the loop can change it later, and reach the `if` again
                         && !enclosing_loop.is_some_and(|enclosing| is_written(enclosing, name))
+                        // the unknown callee can take it by reference
+                        && !dynamic_arguments.is_some_and(|names| names.contains(name))
                 }),
                 Node::ExprInstanceOf(instance_of) => {
                     !(in_closure
@@ -209,6 +215,68 @@ impl Flow<'_, '_, '_> {
             trusted
         });
         trusted
+    }
+}
+
+/// For every `if` inside a function, method or closure, the variables passed there to a function, method or class called
+/// by a dynamic name.
+fn dynamic_arguments<'a>(root: &Node<'a>) -> HashMap<usize, HashSet<&'a str>> {
+    let mut by_if = HashMap::new();
+    inspect(root, &mut |node| {
+        if !matches!(
+            node,
+            Node::StmtFunction(_) | Node::StmtClassMethod(_) | Node::ExprClosure(_) | Node::ExprArrowFunction(_)
+        ) {
+            return true;
+        }
+        let mut names = HashSet::new();
+        let mut ifs = Vec::new();
+        inspect(node, &mut |inner| {
+            if let Node::StmtIf(if_node) = inner {
+                ifs.push(address(if_node));
+            }
+            for argument in dynamic_call_arguments(inner) {
+                if let Node::Argument(argument) = argument
+                    && let Some(Node::ExprVariable(variable)) = &argument.expr
+                {
+                    names.extend(identifier_name(variable.name.as_ref()));
+                }
+            }
+            true
+        });
+        if !names.is_empty() {
+            for if_address in ifs {
+                by_if
+                    .entry(if_address)
+                    .or_insert_with(HashSet::new)
+                    .extend(names.iter().copied());
+            }
+        }
+        true
+    });
+    by_if
+}
+
+/// The arguments of a call whose function, method or class is named by an expression.
+fn dynamic_call_arguments<'t, 'a>(node: &'t Node<'a>) -> &'t [Node<'a>] {
+    let is_name = |name: &Option<Node<'_>>| {
+        matches!(
+            name,
+            Some(Node::Identifier(_) | Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_))
+        )
+    };
+    let (name, arguments) = match node {
+        Node::ExprFunctionCall(call) => (&call.function, &call.args),
+        Node::ExprMethodCall(call) => (&call.method, &call.args),
+        Node::ExprNullsafeMethodCall(call) => (&call.method, &call.args),
+        Node::ExprStaticCall(call) => (&call.call, &call.args),
+        Node::ExprNew(new) if !matches!(new.class, Some(Node::StmtClass(_))) => (&new.class, &new.args),
+        _ => return &[],
+    };
+    if is_name(name) {
+        &[]
+    } else {
+        arguments.as_deref().unwrap_or_default()
     }
 }
 
@@ -346,7 +414,7 @@ mod tests {
     }
 
     #[test]
-    fn unwraps_a_check_of_a_variable_passed_to_a_callable_taking_nothing_by_reference() {
+    fn keeps_a_check_of_a_variable_passed_to_an_unknown_callable() {
         check(
             r"<?php
 final class Cache
@@ -395,10 +463,14 @@ final class Cache
     {
         $save = true;
         $item->set($callback($item, $save));
-        $this->save($item);
+        if ($save) {
+            $this->save($item);
+        }
         $keep = true;
         $untyped($keep);
-        $this->save($item);
+        if ($keep) {
+            $this->save($item);
+        }
     }
 
     public function closures($item)
@@ -414,7 +486,9 @@ final class Cache
         }
         $keep = true;
         $byValue($keep);
-        $this->save($item);
+        if ($keep) {
+            $this->save($item);
+        }
     }
 
     private function save($item): bool
