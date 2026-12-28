@@ -21,7 +21,28 @@ impl<'a> Flow<'a, '_> {
         'a: 't,
     {
         let mut dead = Vec::new();
+        let mut below_switch = None;
         for statement in statements {
+            let below = below_switch.take();
+            if let Node::StmtSwitch(switch) = statement
+                && self.env.is_some()
+                && dead.is_empty()
+            {
+                below_switch = self.switch(switch);
+                continue;
+            }
+            if self.env.is_none()
+                && dead.is_empty()
+                && matches!(
+                    statement,
+                    Node::StmtReturn(_) | Node::StmtThrow(_) | Node::StmtExpression(_)
+                )
+                && let Some(below) = below
+            {
+                self.env = Some(below);
+                self.statement(statement);
+                continue;
+            }
             if self.env.is_none() && !is_hoisted(statement) {
                 dead.push(statement);
             } else {
@@ -128,7 +149,9 @@ impl<'a> Flow<'a, '_> {
             }
             Node::StmtDo(statement) => self.do_while(statement.stmt.as_ref(), statement.cond.as_ref()),
             Node::StmtForeach(foreach) => self.foreach(foreach),
-            Node::StmtSwitch(switch) => self.switch(switch),
+            Node::StmtSwitch(switch) => {
+                self.switch(switch);
+            }
             Node::StmtBreak(statement) => self.jump(statement.expr.as_ref(), |jump| &mut jump.breaks),
             Node::StmtContinue(statement) => self.jump(statement.expr.as_ref(), |jump| &mut jump.continues),
             Node::StmtTry(statement) => self.r#try(statement),
@@ -310,8 +333,13 @@ impl<'a> Flow<'a, '_> {
         }
     }
 
-    fn switch(&mut self, switch: &StmtSwitch<'a>) {
-        self.optional(switch.cond.as_ref());
+    /// Walks a switch. Returns the path as the first case condition starts, when no case is the default: PHPStan
+    /// reads a return or throw just below the switch from there once the cases cover every value.
+    fn switch(&mut self, switch: &StmtSwitch<'a>) -> Option<Env<'a>> {
+        let subject_type = self.optional(switch.cond.as_ref());
+        let start = self.env.clone();
+        // the bool values a case compares a bool subject with
+        let mut matched_bools = (false, false);
         if let Some(subject) = &switch.cond {
             self.forget_union(subject);
         }
@@ -337,6 +365,11 @@ impl<'a> Flow<'a, '_> {
                             continue;
                         }
                         (Some(condition), None) => {
+                            match bool_literal(condition) {
+                                Some(true) => matched_bools.0 = true,
+                                Some(false) => matched_bools.1 = true,
+                                None => {}
+                            }
                             self.expression(condition);
                             self.forget_unions_in(condition);
                         }
@@ -360,9 +393,20 @@ impl<'a> Flow<'a, '_> {
         ends.extend(jump.continues);
         ends.extend(fallthrough);
         self.env = newest_first(None, ends);
-        if !has_default {
+        if has_default {
+            return None;
+        }
+        let covered = subject_type.is_some_and(|subject| {
+            subject.is_bool()
+                && subject.atoms().iter().all(|atom| match atom {
+                    Atom::True => matched_bools.0,
+                    _ => matched_bools.1,
+                })
+        });
+        if !covered {
             self.env = join(unmatched, self.env.take());
         }
+        start.filter(|_| !cases.is_empty())
     }
 
     fn jump(&mut self, levels: Option<&Node<'a>>, side: for<'j> fn(&'j mut Jump<'a>) -> &'j mut Vec<Env<'a>>) {
