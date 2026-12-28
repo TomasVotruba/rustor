@@ -68,7 +68,7 @@ impl TypeMap {
             last: None,
             class: ClassScope::default(),
             namespace: String::new(),
-            facts: Rc::new(Facts::collect(std::iter::once(root))),
+            facts: Rc::new(Facts::of_file(root)),
             env: Some(Env::default()),
             jumps: Vec::new(),
             tries: Vec::new(),
