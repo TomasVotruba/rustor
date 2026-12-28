@@ -747,7 +747,8 @@ final class NotAnAttribute {}
 	{"@class": "Rector\\Php80\\ValueObject\\AnnotationToAttribute", "tag": "Source\\ConstraintWithOptions", "attributeClass": null, "classReferenceFields": [], "useValueAsAttributeArgument": false},
 	{"@class": "Rector\\Php80\\ValueObject\\AnnotationToAttribute", "tag": "Source\\NotAnAttribute", "attributeClass": null, "classReferenceFields": [], "useValueAsAttributeArgument": false},
 	{"@class": "Rector\\Php80\\ValueObject\\AnnotationToAttribute", "tag": "When", "attributeClass": "Behat\\Step\\When", "classReferenceFields": [], "useValueAsAttributeArgument": true},
-	{"@class": "Rector\\Php80\\ValueObject\\AnnotationToAttribute", "tag": "Then", "attributeClass": "Behat\\Step\\Then", "classReferenceFields": [], "useValueAsAttributeArgument": true}
+	{"@class": "Rector\\Php80\\ValueObject\\AnnotationToAttribute", "tag": "Then", "attributeClass": "Behat\\Step\\Then", "classReferenceFields": [], "useValueAsAttributeArgument": true},
+	{"@class": "Rector\\Php80\\ValueObject\\AnnotationToAttribute", "tag": "BeforeScenario", "attributeClass": "Behat\\Hook\\BeforeScenario", "classReferenceFields": [], "useValueAsAttributeArgument": true}
 ]"#;
 
     fn rule(php_version: Version) -> AnnotationToAttribute {
@@ -932,6 +933,65 @@ final class WithValueAsArgument
     #[\Behat\Step\When]
     #[\Behat\Step\Then('then :value should continue here')]
     public function someStep(): void
+    {
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_tag_inside_a_tag_value() {
+        check(
+            r#"<?php
+final class HookWithTagFilter
+{
+    /**
+     * @BeforeScenario @database && ~@slow
+     * @BeforeScenario @ui
+     */
+    public function hook(): void
+    {
+    }
+
+    /**
+     * @Then I see @tom in the list
+     * @group list
+     */
+    public function step(): void
+    {
+    }
+
+    /**
+     * @Then I see @tom
+     *
+     * Added today
+     */
+    public function prose(): void
+    {
+    }
+}"#,
+            r#"<?php
+final class HookWithTagFilter
+{
+    #[\Behat\Hook\BeforeScenario('@database && ~@slow')]
+    #[\Behat\Hook\BeforeScenario('@ui')]
+    public function hook(): void
+    {
+    }
+
+    /**
+     * @group list
+     */
+    #[\Behat\Step\Then('I see @tom in the list')]
+    public function step(): void
+    {
+    }
+
+    /**
+     * Added today
+     */
+    #[\Behat\Step\Then('I see @tom')]
+    public function prose(): void
     {
     }
 }"#,
