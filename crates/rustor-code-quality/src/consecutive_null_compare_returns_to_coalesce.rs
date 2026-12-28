@@ -10,6 +10,7 @@ use php_parser::token::TokenId;
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::keptcomments;
 use rustor_base::rule::internal::nodewalk;
 use rustor_base::rule::internal::notnullreturn;
 use rustor_base::rule::internal::precedence;
@@ -61,16 +62,17 @@ impl ConsecutiveNullCompareReturnsToCoalesce {
         if by_reference.contains(&notnullreturn::address(first_if)) {
             return false;
         }
-        for (index, statement) in statements[start..last].iter().enumerate() {
-            let Node::StmtIf(if_stmt) = statement else {
-                return false;
-            };
-            if notnullreturn::has_inner_comment(statement)
-                || (index > 0 && !nodewalk::token_comments(if_stmt.if_tkn).is_empty())
-            {
-                return false;
-            }
+        let removed: std::vec::Vec<&Node<'a>> = statements[start..].iter().collect();
+        let mut merged = std::vec::Vec::new();
+        for statement in &statements[start..last] {
+            merged.push(statement);
+            merged.extend(guarded_return(statement));
         }
+        merged.push(&statements[last]);
+        if !keptcomments::all_lead(&removed, &merged) {
+            return false;
+        }
+        let comments = keptcomments::leading(arena, &merged[1..], &nodewalk::indentation(&statements[start]));
         let Some(kind) = self.fallback(&statements[last]) else {
             return false;
         };
@@ -99,24 +101,20 @@ impl ConsecutiveNullCompareReturnsToCoalesce {
             return true;
         };
         let return_tkn = tokens::with_trivia(arena, tokens::token(arena, TokenId::T_RETURN, "return"), return_trivia);
-        statements.push(
-            StmtReturn {
-                return_tkn: Some(return_tkn),
-                expr: Some(coalesce),
-                semi_colon_tkn: Some(tokens::char_token(arena, b';')),
-                ..Default::default()
-            }
-            .node(arena),
-        );
+        let mut statement = StmtReturn {
+            return_tkn: Some(return_tkn),
+            expr: Some(coalesce),
+            semi_colon_tkn: Some(tokens::char_token(arena, b';')),
+            ..Default::default()
+        }
+        .node(arena);
+        keptcomments::append(arena, &mut statement, &comments);
+        statements.push(statement);
         true
     }
 
-    /// What the closing statement adds to the chain; none when it does not fold. A comment in it would be
-    /// lost, so such a statement does not fold.
+    /// What the closing statement adds to the chain; none when it does not fold.
     fn fallback(&self, statement: &Node<'_>) -> Option<Fallback> {
-        if !nodewalk::comment_text(statement).is_empty() {
-            return None;
-        }
         if notnullreturn::is_return_null(statement) {
             return Some(Fallback::None);
         }
@@ -145,6 +143,17 @@ impl Rule for ConsecutiveNullCompareReturnsToCoalesce {
             changed |= self.fold(context.arena, statements, &by_reference);
         });
         changed
+    }
+}
+
+/// The return inside the guard of an `if`.
+fn guarded_return<'t, 'a>(if_node: &'t Node<'a>) -> Option<&'t Node<'a>> {
+    let Node::StmtIf(if_stmt) = if_node else {
+        return None;
+    };
+    match if_stmt.stmt.as_ref()? {
+        Node::StmtStmtList(list) => list.stmts.as_deref()?.first(),
+        body => Some(body),
     }
 }
 
@@ -299,8 +308,16 @@ mod tests {
     }
 
     #[test]
-    fn skips_a_comment_on_a_later_guard() {
-        let source = "<?php\nfunction run()\n{\n    if ($this->first !== null) {\n        return $this->first;\n    }\n    // second\n    if ($this->second !== null) {\n        return $this->second;\n    }\n    return null;\n}";
+    fn keeps_the_comments_of_the_guards_and_the_return() {
+        check(
+            "<?php\nfunction run()\n{\n    // first\n    if ($this->first !== null) {\n        return $this->first;\n    }\n    // second\n    if ($this->second !== null) {\n        // it is set\n        return $this->second;\n    }\n    // nothing\n    return null;\n}",
+            "<?php\nfunction run()\n{\n    // first\n    // second\n    // it is set\n    // nothing\n    return $this->first ?? $this->second;\n}",
+        );
+    }
+
+    #[test]
+    fn skips_a_comment_inside_a_condition() {
+        let source = "<?php\nfunction run()\n{\n    if ($this->first !== /* unset */ null) {\n        return $this->first;\n    }\n    if ($this->second !== null) {\n        return $this->second;\n    }\n    return null;\n}";
         check(source, source);
     }
 
