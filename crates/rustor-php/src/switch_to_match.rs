@@ -88,7 +88,7 @@ enum Source {
 
 /// One future match arm: the indexes of the cases whose values share a body
 /// (none for the default), where its expression comes from, and the comments
-/// in front of the body, which move in front of the arm.
+/// of its cases and body, which move in front of the arm.
 struct ArmSpec<'a> {
     conds: Option<std::vec::Vec<usize>>,
     source: Source,
@@ -203,23 +203,27 @@ struct SwitchCase<'t, 'a> {
     index: usize,
     cond: Option<&'t Node<'a>>,
     stmts: &'t [Node<'a>],
+    leading: Trivia<'a>,
 }
 
 fn cases_of<'t, 'a>(node: &'t StmtSwitch<'a>) -> std::vec::Vec<SwitchCase<'t, 'a>> {
     let mut cases = std::vec::Vec::new();
     for (key, case_node) in node.cases.iter().flatten().enumerate() {
+        let leading = leading_token(case_node).and_then(|token| token.free_floating);
         match case_node {
             Node::StmtCase(case) => cases.push(SwitchCase {
                 key,
                 index: key,
                 cond: case.cond.as_ref(),
                 stmts: case.stmts.as_deref().unwrap_or_default(),
+                leading,
             }),
             Node::StmtDefault(case) => cases.push(SwitchCase {
                 key,
                 index: key,
                 cond: None,
                 stmts: case.stmts.as_deref().unwrap_or_default(),
+                leading,
             }),
             _ => {}
         }
@@ -331,6 +335,8 @@ fn resolve_arms<'a>(node: &StmtSwitch<'a>) -> Option<std::vec::Vec<ArmSpec<'a>>>
     if !cases.iter().all(is_valid_case) || cases.iter().any(|current| has_var_doc(current.stmts)) {
         return None;
     }
+    // read before the default moves, as they depend on the written order
+    let mut comments = case_comments(&cases);
     let cases = move_default_case_to_last(cases);
 
     let mut empty_conds = std::collections::VecDeque::new();
@@ -375,11 +381,40 @@ fn resolve_arms<'a>(node: &StmtSwitch<'a>) -> Option<std::vec::Vec<ArmSpec<'a>>>
             conds,
             source: Source::Case(current.index),
             kind,
-            comments: body_comments(current.stmts),
+            comments: comments.remove(&current.index).unwrap_or_default(),
             body_indent: indentation(first),
         });
     }
     Some(arms)
+}
+
+/// The comments of each case with a body, by its place in the switch: those above it and above the empty cases
+/// falling into it, those in front of its body, and the one closing its last line.
+fn case_comments<'a>(cases: &[SwitchCase<'_, 'a>]) -> HashMap<usize, std::vec::Vec<Token<'a>>> {
+    let mut comments: HashMap<usize, std::vec::Vec<Token<'a>>> = HashMap::new();
+    let mut pending = std::vec::Vec::new();
+    let mut previous: Option<&SwitchCase<'_, 'a>> = None;
+    for current in cases {
+        let leading = current.leading.unwrap_or_default();
+        let above = match previous {
+            Some(previous) if !previous.stmts.is_empty() => {
+                let (closing, above) = leading.split_at(tokens::same_line_trivia(leading));
+                comments
+                    .entry(previous.index)
+                    .or_default()
+                    .extend(trivia_comments(closing));
+                above
+            }
+            _ => leading,
+        };
+        pending.extend(trivia_comments(above));
+        previous = Some(current);
+        if !current.stmts.is_empty() {
+            pending.extend(body_comments(current.stmts));
+            comments.insert(current.index, std::mem::take(&mut pending));
+        }
+    }
+    comments
 }
 
 /// Accepts an empty case, a body ending in a break after one statement, a
@@ -551,7 +586,7 @@ fn with_next_default<'a>(
             conds: None,
             source: Source::Next,
             kind: ArmKind::Return,
-            comments: std::vec::Vec::new(),
+            comments: body_comments(std::slice::from_ref(statement)),
             body_indent: indentation(statement),
         });
         remove_next = true;
@@ -607,13 +642,14 @@ fn body_comments<'a>(statements: &[Node<'a>]) -> std::vec::Vec<Token<'a>> {
     let Some(leading) = statements.first().and_then(leading_token) else {
         return std::vec::Vec::new();
     };
-    leading
-        .free_floating
-        .unwrap_or_default()
+    trivia_comments(leading.free_floating.unwrap_or_default()).collect()
+}
+
+fn trivia_comments<'t, 'a>(trivia: &'t [Token<'a>]) -> impl Iterator<Item = Token<'a>> + 't {
+    trivia
         .iter()
         .filter(|trivia| trivia.id == TokenId::T_COMMENT || trivia.id == TokenId::T_DOC_COMMENT)
         .copied()
-        .collect()
 }
 
 /// Whether a case statement carries an inline `@var` doc comment, which a match
@@ -2221,7 +2257,7 @@ class Report
     }
 }"#,
             ),
-            // rewrites a switch with a comment the match would drop or misplace, as Rector does
+            // moves comments above a case and behind its body onto its arm
             (
                 r#"<?php
 function weight(string $status): int
@@ -2253,10 +2289,12 @@ function weight(string $status): int
 function weight(string $status): int
 {
     return match ($status) {
+        // drafts first
         'draft' => 0,
         default => -1,
     };
     return match ($status) {
+        // not published yet
         'draft' => 0,
         default => -1,
     };
@@ -3010,6 +3048,94 @@ function label(int $status)
         for (source, expected) in cases {
             assert_rule(&SwitchToMatch::new(), source, expected);
         }
+    }
+
+    #[test]
+    fn keeps_the_comments_of_grouped_cases_and_of_a_moved_default() {
+        assert_rule(
+            &SwitchToMatch::new(),
+            r#"<?php
+function run(int $value)
+{
+    switch ($value) {
+        case 100:
+            return 1000;
+        // same as default
+        case 200:
+        // everything else
+        default:
+            return 3000; // three thousand
+        // the last one
+        case 300:
+            return 4000;
+    }
+}"#,
+            r#"<?php
+function run(int $value)
+{
+    return match ($value) {
+        100 => 1000,
+        // the last one
+        300 => 4000,
+        // same as default
+        // everything else
+        // three thousand
+        default => 3000,
+    };
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_the_comment_behind_a_break_and_above_the_next_throw() {
+        assert_rule(
+            &SwitchToMatch::new(),
+            r#"<?php
+function name(int $value)
+{
+    switch ($value) {
+        case 100:
+            $result = 1000;
+            break; // one thousand
+        default:
+            $result = 3000;
+    }
+
+    return $result;
+}
+function run(int $value)
+{
+    switch ($value) {
+        case 100:
+            return 1000;
+        case 200:
+            return 2000;
+    }
+
+    // no other value is allowed
+    throw new \InvalidArgumentException();
+}"#,
+            r#"<?php
+function name(int $value)
+{
+    $result = match ($value) {
+        // one thousand
+        100 => 1000,
+        default => 3000,
+    };
+
+    return $result;
+}
+function run(int $value)
+{
+    return match ($value) {
+        100 => 1000,
+        200 => 2000,
+        // no other value is allowed
+        default => throw new \InvalidArgumentException(),
+    };
+}"#,
+        );
     }
 
     #[test]

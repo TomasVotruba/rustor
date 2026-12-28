@@ -36,16 +36,17 @@ impl Rule for RemoveUnusedPrivateMethod {
             if !matches!(node, Node::StmtClass(_)) {
                 return true;
             }
-            let Some(unused) = unused_methods(node, &imports) else {
-                return true;
-            };
-            if unused.is_empty() {
-                return true;
-            }
-            if let Node::StmtClass(class) = node
-                && let Some(statements) = class.stmts.as_mut()
-                && !includedfile::has_included_file(statements)
-            {
+            // a removed method may hold the last call of another one
+            while let Some(unused) = unused_methods(node, &imports).filter(|unused| !unused.is_empty()) {
+                let Node::StmtClass(class) = node else {
+                    break;
+                };
+                let Some(statements) = class.stmts.as_mut() else {
+                    break;
+                };
+                if includedfile::has_included_file(statements) {
+                    break;
+                }
                 nodewalk::remove_statements(arena, statements, &mut |statement| {
                     unused.contains(&(std::ptr::from_ref(statement.attributes()) as usize))
                 });

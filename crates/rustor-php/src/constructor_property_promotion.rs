@@ -432,6 +432,7 @@ impl ConstructorPropertyPromotion {
                 parameter,
                 property_list,
                 leading_token(&class_statements[property_index]),
+                property_index > 0,
                 narrowable,
                 legal,
             )?;
@@ -812,14 +813,12 @@ fn movable_var_type(comments: &[(TokenId, String)]) -> Option<String> {
     Some(var_type)
 }
 
-/// The type of the `@var` tag when the comments are one docblock holding
-/// nothing else: no description, no other text or tag; none for a bare class
+/// The type of the `@var` tag when the comments hold one docblock with nothing
+/// else in it: no description, no other text or tag; none for a bare class
 /// name or a callable.
 fn sole_var_type(comments: &[(TokenId, String)]) -> Option<String> {
-    let mut docblocks = comments.iter().filter(|(id, _)| *id != TokenId::T_WHITESPACE);
-    let (TokenId::T_DOC_COMMENT, docblock) = docblocks.next()? else {
-        return None;
-    };
+    let mut docblocks = comments.iter().filter(|(id, _)| *id == TokenId::T_DOC_COMMENT);
+    let (_, docblock) = docblocks.next()?;
     if docblocks.next().is_some() {
         return None;
     }
@@ -1162,6 +1161,7 @@ fn planned_promotion(
     parameter: &php_parser::ast::Parameter<'_>,
     property_list: &php_parser::ast::StmtPropertyList<'_>,
     property_leading: Option<&Token<'_>>,
+    follows_statement: bool,
     narrowable: bool,
     legal: bool,
 ) -> Option<(PromotedType, std::vec::Vec<(TokenId, String)>)> {
@@ -1220,7 +1220,7 @@ fn planned_promotion(
             None => return None,
         }
     };
-    Some((promoted_type, leading_comments(property_leading)))
+    Some((promoted_type, leading_comments(property_leading, follows_statement)))
 }
 
 /// Rector's MakePropertyPromotionGuard for an untyped property taking a typed
@@ -1496,9 +1496,13 @@ fn has_promotable_modifiers(modifiers: &[Node<'_>]) -> bool {
 }
 
 /// A token's leading trivia from its first comment on, with the whitespace
-/// between and after the comments.
-fn leading_comments(carrier: Option<&Token<'_>>) -> std::vec::Vec<(TokenId, String)> {
-    let trivia = carrier.and_then(|carrier| carrier.free_floating).unwrap_or_default();
+/// between and after the comments. A comment closing the line of the statement
+/// before belongs to that one.
+fn leading_comments(carrier: Option<&Token<'_>>, follows_statement: bool) -> std::vec::Vec<(TokenId, String)> {
+    let mut trivia = carrier.and_then(|carrier| carrier.free_floating).unwrap_or_default();
+    if follows_statement {
+        trivia = &trivia[tokens::same_line_trivia(trivia)..];
+    }
     let Some(first) = trivia
         .iter()
         .position(|each| each.id == TokenId::T_COMMENT || each.id == TokenId::T_DOC_COMMENT)
