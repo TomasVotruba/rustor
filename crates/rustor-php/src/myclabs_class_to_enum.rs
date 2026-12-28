@@ -120,9 +120,6 @@ fn constant_type(constants: &StmtClassConstList<'_>) -> Option<&'static str> {
     let [Node::StmtConstant(constant)] = constants.consts.as_deref()? else {
         return None;
     };
-    if !constants.attr_groups.as_deref().unwrap_or_default().is_empty() {
-        return None;
-    }
     identifier_name(constant.name.as_ref())?;
     match constant.expr.as_ref()? {
         Node::ScalarString(_) => Some("string"),
@@ -157,19 +154,25 @@ fn to_enum<'a>(
 }
 
 /// The case a checked single-constant declaration turns into, keeping the
-/// comments before it.
+/// attributes and comments before it.
 fn constant_case<'a>(arena: &'a Arena, constants: Node<'a>) -> Node<'a> {
-    let leading = nodewalk::leading_token(&constants).and_then(|leading| leading.free_floating);
     let Node::StmtClassConstList(list) = constants else {
         return constants;
     };
+    let modifier = list.modifiers.iter().flatten().next();
+    let keyword = modifier.and_then(nodewalk::leading_token).or(list.const_tkn);
+    let leading = keyword.and_then(|keyword| keyword.free_floating);
     let Some(Node::StmtConstant(constant)) = list.consts.as_mut().and_then(|consts| consts.first_mut()) else {
         return Node::StmtClassConstList(list);
     };
     let (Some(name), Some(value)) = (identifier_name(constant.name.as_ref()), constant.expr.take()) else {
         return Node::StmtClassConstList(list);
     };
-    enumclass::case(arena, name, value, leading)
+    let mut case = enumclass::case(arena, name, value, leading);
+    if let Node::StmtEnumCase(case) = &mut case {
+        case.attr_groups = list.attr_groups.take();
+    }
+    case
 }
 
 /// Drops the blank lines in front of a statement, as Rector prints the members
@@ -327,10 +330,57 @@ enum SomeClass : string
     }
 
     #[test]
-    fn keeps_a_class_implementing_an_interface() {
+    fn keeps_the_interfaces_and_attributes() {
         assert(
-            r#"<?php final class Some extends \MyCLabs\Enum\Enum implements Labeled { const ONE = 1; }"#,
-            r#"<?php final class Some extends \MyCLabs\Enum\Enum implements Labeled { const ONE = 1; }"#,
+            r#"<?php
+#[SomeAttribute]
+final class Some extends \MyCLabs\Enum\Enum implements Labeled, Colored
+{
+    #[OtherAttribute]
+    private const ONE = 1;
+}"#,
+            r#"<?php
+#[SomeAttribute]
+enum Some : int implements Labeled, Colored
+{
+    #[OtherAttribute]
+    case ONE = 1;
+}"#,
+        );
+    }
+
+    #[test]
+    fn drops_the_interfaces_and_attributes_an_enum_cannot_have() {
+        assert(
+            r#"<?php
+#[\AllowDynamicProperties, SomeAttribute]
+final class Some extends \MyCLabs\Enum\Enum implements \JsonSerializable, Labeled, \Stringable
+{
+    const ONE = 1;
+}
+#[\AllowDynamicProperties]
+final class Other extends \MyCLabs\Enum\Enum implements \Stringable
+{
+    const ONE = 1;
+}"#,
+            r#"<?php
+#[SomeAttribute]
+enum Some : int implements Labeled
+{
+    case ONE = 1;
+}
+enum Other : int
+{
+    case ONE = 1;
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_json_serializable_with_its_method() {
+        assert(
+            r#"<?php final class Some extends \MyCLabs\Enum\Enum implements \JsonSerializable { const ONE = 1; public function jsonSerialize(): string { return 'custom'; } }"#,
+            r#"<?php enum Some : int implements \JsonSerializable { case ONE = 1; public function jsonSerialize(): string { return 'custom'; } }"#,
         );
     }
 

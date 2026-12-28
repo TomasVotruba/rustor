@@ -176,7 +176,12 @@ impl Rule for SpatieEnumClassToEnum {
             let Node::StmtClass(class) = node else {
                 return None;
             };
-            if !enumclass::convertible(class, ENUM_BASE, class_registry) {
+            if !enumclass::convertible(class, ENUM_BASE, class_registry)
+                || class
+                    .implements
+                    .as_deref()
+                    .is_some_and(|interfaces| !interfaces.is_empty())
+            {
                 return None;
             }
             let replaced = self.to_enum(arena, class, leading, &indent);
@@ -384,6 +389,38 @@ enum StatusEnum : int
     case PUBLISHED = 2;
 }"#,
         );
+    }
+
+    #[test]
+    fn keeps_the_attributes() {
+        assert(
+            r#"<?php
+/**
+ * @method static self draft()
+ */
+#[SomeAttribute]
+class StatusEnum extends \Spatie\Enum\Enum
+{
+}"#,
+            r#"<?php
+#[SomeAttribute]
+enum StatusEnum : string
+{
+    case DRAFT = 'draft';
+}"#,
+        );
+    }
+
+    #[test]
+    fn keeps_a_class_implementing_an_interface() {
+        let source = r#"<?php
+/**
+ * @method static self draft()
+ */
+final class StatusEnum extends \Spatie\Enum\Enum implements Labeled
+{
+}"#;
+        assert(source, source);
     }
 
     #[test]

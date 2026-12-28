@@ -46,6 +46,15 @@ pub fn with_value<'a>(arena: &'a Arena, token: &Token<'a>, value: &str) -> &'a T
     })
 }
 
+/// How many of the leading trivia sit on the line of the code before them.
+pub fn same_line_trivia(trivia: &[Token<'_>]) -> usize {
+    let Some(index) = trivia.iter().position(|each| each.bytes().contains(&b'\n')) else {
+        return trivia.len();
+    };
+    // a comment holding the line break starts on that line still
+    index + usize::from(trivia[index].id != TokenId::T_WHITESPACE)
+}
+
 /// Trivia of one whitespace token.
 pub fn whitespace<'a>(arena: &'a Arena, text: &str) -> Trivia<'a> {
     let text: &'a str = arena.alloc_str(text);
