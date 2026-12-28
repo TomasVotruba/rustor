@@ -206,12 +206,14 @@ impl<'a> Flow<'a, '_> {
                 return None;
             }
         }
-        if known
-            .atoms()
-            .iter()
-            .any(|atom| matches!(atom, Atom::Iterable(_) | Atom::Callable))
-        {
-            return None;
+        // the object an iterable holds is a Traversable
+        let traversable = Atom::class("Traversable");
+        for atom in known.atoms() {
+            match atom {
+                Atom::Iterable(_) if self.is_instance(target, &traversable) => left.push(target.clone()),
+                Atom::Iterable(_) | Atom::Callable => return None,
+                _ => {}
+            }
         }
         Some(left.into_iter().collect())
     }

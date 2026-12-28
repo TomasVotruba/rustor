@@ -1171,4 +1171,18 @@ mod tests {
         };
         check_own_signatures(&source("(int) "), &source(""));
     }
+
+    #[test]
+    fn drops_a_cast_below_a_switch_covering_both_bools() {
+        let source = |cases: &str, cast: &str| {
+            format!(
+                "<?php\nfunction run(bool $value): bool\n{{\n    switch ($enabled = $value) {{\n{cases}    }}\n\n    return {cast}$enabled;\n}}"
+            )
+        };
+        let both = "        case true:\n            return true;\n        case false:\n            return false;\n";
+        check(&source(both, "(bool) "), &source(both, ""));
+        // with a case left out the return runs, and PHPStan reads the subject as the cases left it
+        let one = "        case true:\n            return true;\n";
+        check(&source(one, "(bool) "), &source(one, "(bool) "));
+    }
 }

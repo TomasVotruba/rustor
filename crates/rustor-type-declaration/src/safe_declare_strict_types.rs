@@ -19,6 +19,7 @@ use rustor_base::rule::internal::boolexpr::{is_false, is_true};
 use rustor_base::rule::internal::flow::{Atom, Kind, TypeMap};
 use rustor_base::rule::internal::funccall::{is_constant, single_name_part};
 use rustor_base::rule::internal::methodreturn::{collect_returns, is_written};
+use rustor_base::rule::internal::nativeclass;
 use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, token_text};
 use rustor_base::rule::internal::strictdeclare;
@@ -523,9 +524,14 @@ impl<'t, 'a, 'c> Checker<'t, 'a, 'c> {
         let Some((collector, class_name)) = self.named_class(new.class.as_ref()) else {
             return false;
         };
-        collector.method(&class_name, "__construct").is_some_and(|constructor| {
-            self.are_arguments_safe(new.args.as_deref(), &collected_parameters(&constructor.params))
-        })
+        if let Some(constructor) = collector.method(&class_name, "__construct") {
+            return self.are_arguments_safe(new.args.as_deref(), &collected_parameters(&constructor.params));
+        }
+        // a native class, as Rector reads its constructor by reflection
+        !collector.declares(&class_name)
+            && nativeclass::lookup_method(&class_name, "__construct").is_some_and(|constructor| {
+                self.are_arguments_safe(new.args.as_deref(), &native_parameters(constructor.params))
+            })
     }
 
     /// A class written by name, when a collector can tell its methods.
@@ -654,7 +660,8 @@ impl<'t, 'a, 'c> Checker<'t, 'a, 'c> {
 
     /// Whether the declared type names the class or one above it.
     fn is_class_accepted(&self, accepted: &AcceptedTypes, class_name: &str) -> bool {
-        accepted.classes.contains(class_name)
+        accepted.builtin("object")
+            || accepted.classes.contains(class_name)
             || self.collector.is_some_and(|collector| {
                 accepted
                     .classes
@@ -760,6 +767,26 @@ fn collected_parameters(params: &[classsignature::Parameter]) -> Vec<BoundParame
             name: parameter.name.clone(),
             variadic: parameter.variadic,
             accepted: (!parameter.r#type.text.is_empty()).then(|| types_from_text(&parameter.r#type)),
+        })
+        .collect()
+}
+
+/// The parameters of a native method, `object` read as any object, as no value is coerced to one.
+fn native_parameters(params: &[nativeclass::Parameter]) -> Vec<BoundParameter> {
+    params
+        .iter()
+        .map(|parameter| BoundParameter {
+            name: parameter.name.to_string(),
+            variadic: parameter.variadic,
+            accepted: (!parameter.r#type.is_empty()).then(|| {
+                let without_object = parameter.r#type.split('|').filter(|member| *member != "object");
+                let mut accepted = types_from_text_of(&without_object.collect::<Vec<_>>().join("|"));
+                if parameter.r#type.split('|').any(|member| member == "object") {
+                    accepted.builtins.insert("object".to_string());
+                }
+                accepted.classes = accepted.classes.iter().map(|class| class.to_lowercase()).collect();
+                accepted
+            }),
         })
         .collect()
 }
@@ -873,9 +900,16 @@ fn touches_property(node: Option<&Node<'_>>) -> bool {
 /// Reads a scanned declaration's normalised type text, like `?string` or
 /// `app\item|int`, the same way.
 fn types_from_text(declared: &classsignature::Type) -> AcceptedTypes {
+    if !declared.comparable {
+        return AcceptedTypes::default();
+    }
+    types_from_text_of(&declared.text)
+}
+
+/// Reads a declared type written as text, such as `?\Throwable` or `array|object`.
+fn types_from_text_of(mut text: &str) -> AcceptedTypes {
     let mut accepted = AcceptedTypes::default();
-    let mut text = declared.text.as_str();
-    if !declared.comparable || text.contains(['&', '(', ')']) {
+    if text.contains(['&', '(', ')']) {
         return AcceptedTypes::default();
     }
     if let Some(rest) = text.strip_prefix('?') {
@@ -1385,6 +1419,18 @@ function run(\Lib\Item $item) {
     #[test]
     fn declares_next_to_own_class_writes_and_calls() {
         let cases = [
+            // a native constructor, read as Rector reads it by reflection
+            ("function fail(): void { throw new \\LogicException('x'); }", true),
+            ("function fail(): void { throw new \\LogicException(1); }", false),
+            // an iterable that is an object is a Traversable
+            (
+                "function wrap(iterable $items): \\Iterator { if ($items instanceof \\Iterator) { return $items; } return new \\ArrayIterator([]); }",
+                true,
+            ),
+            (
+                "function wrap(iterable $items): \\Countable { if ($items instanceof \\Countable) { return $items; } return new \\ArrayIterator([]); }",
+                false,
+            ),
             (
                 "class Item { public $name; function set($name) { $this->name = $name; } }",
                 true,
