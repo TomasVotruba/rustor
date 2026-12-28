@@ -1551,3 +1551,13 @@ fn narrows_an_int_other_than_a_literal_to_the_ranges_around_it() {
         ]
     );
 }
+
+#[test]
+fn makes_an_object_of_the_class_string_a_subclass_check_proves() {
+    assert_eq!(
+        returned(
+            "function run($name) { if (is_string($name) && is_subclass_of($name, Countable::class)) { return new $name; } return null; }"
+        ),
+        ["\\Countable", "null"]
+    );
+}
