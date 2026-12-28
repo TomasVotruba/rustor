@@ -9,7 +9,7 @@ publish = false
 members = ["crates/*"]
 
 [workspace.dependencies]
-php_parser = { path = "../php-parser-in-rust-wt-walk-mut" }
+php_parser = { git = "https://github.com/rectorphp/php-parser-in-rust", rev = "2cbbb185c9e9618cbe9ce84d97a75fffd149b17b" }
 rustor-base = { path = "crates/rustor-base" }
 rustor-carbon = { path = "crates/rustor-carbon" }
 rustor-code-quality = { path = "crates/rustor-code-quality" }
