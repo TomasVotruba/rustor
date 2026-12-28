@@ -10,15 +10,16 @@ use php_parser::ast::{
     Arena, Argument, ExprBooleanNot, ExprConstFetch, ExprFunctionCall, IntoNode, Name, Node, StmtForeach, StmtReturn,
     Vec,
 };
-use php_parser::token::TokenId;
+use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arrayvariable;
 use rustor_base::rule::internal::blankline;
 use rustor_base::rule::internal::funccall;
+use rustor_base::rule::internal::keptcomments;
 use rustor_base::rule::internal::methodreturn::type_text;
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_part};
-use rustor_base::rule::internal::nodewalk::{self, comment_text, set_leading_trivia};
+use rustor_base::rule::internal::nodewalk::{self, set_leading_trivia};
 use rustor_base::rule::internal::tokens;
 
 /// Replaces a value-searching foreach with in_array().
@@ -80,12 +81,15 @@ impl Rule for ForeachToInArray {
                     Node::StmtForeach(foreach) => plans.get(&address(foreach)).copied(),
                     _ => None,
                 };
-                if let Some(plan) = plan
-                    && let Node::StmtForeach(foreach) = &mut statements[index]
-                {
+                if let Some(plan) = plan {
+                    let comments = folded_comments(arena, &statements[index], &statements[index + 1]);
+                    let Node::StmtForeach(foreach) = &mut statements[index] else {
+                        break;
+                    };
                     // build_return may take parts of the foreach even when it gives up
                     changed = true;
-                    if let Some(replacement) = build_return(arena, foreach, plan) {
+                    if let Some(mut replacement) = build_return(arena, foreach, plan) {
+                        keptcomments::append(arena, &mut replacement, &comments);
                         statements[index] = replacement;
                         statements.remove(index + 1);
                     }
@@ -151,13 +155,14 @@ fn collect_enclosing_functions<'t, 'a>(
     });
 }
 
-fn to_in_array(foreach: &StmtForeach<'_>, next: &Node<'_>, function: &Node<'_>) -> Option<Plan> {
+fn to_in_array<'a>(foreach: &StmtForeach<'a>, next: &Node<'a>, function: &Node<'_>) -> Option<Plan> {
     if foreach.key.is_some() || foreach.ampersand_tkn.is_some() || foreach.colon_tkn.is_some() {
         return None;
     }
     let item_name = variable_name(foreach.var.as_ref()?)?;
 
-    let Some(Node::StmtIf(if_node)) = only_statement(foreach.stmt.as_ref()) else {
+    let if_statement = only_statement(foreach.stmt.as_ref())?;
+    let Node::StmtIf(if_node) = if_statement else {
         return None;
     };
     if if_node.colon_tkn.is_some()
@@ -176,7 +181,9 @@ fn to_in_array(foreach: &StmtForeach<'_>, next: &Node<'_>, function: &Node<'_>) 
     if !holds_array(foreach.expr.as_ref()?, function) || !only_used_in(item_name, foreach, function) {
         return None;
     }
-    if !comment_text(next).is_empty() {
+    let merged = [if_statement, only_statement(if_node.stmt.as_ref())?, next];
+    let removed = [foreach.stmt.as_ref()?, next];
+    if !keptcomments::all_lead(&removed, &merged) {
         return None;
     }
     Some(Plan {
@@ -184,6 +191,20 @@ fn to_in_array(foreach: &StmtForeach<'_>, next: &Node<'_>, function: &Node<'_>) 
         strict,
         negate: !loop_return,
     })
+}
+
+/// The comments inside the loop and above the return after it, which go above the new return.
+fn folded_comments<'a>(arena: &'a Arena, foreach_node: &Node<'a>, next: &Node<'a>) -> std::vec::Vec<Token<'a>> {
+    let Node::StmtForeach(foreach) = foreach_node else {
+        return std::vec::Vec::new();
+    };
+    let mut merged = std::vec::Vec::new();
+    if let Some(if_statement @ Node::StmtIf(if_node)) = only_statement(foreach.stmt.as_ref()) {
+        merged.push(if_statement);
+        merged.extend(only_statement(if_node.stmt.as_ref()));
+    }
+    merged.push(next);
+    keptcomments::leading(arena, &merged, &nodewalk::indentation(foreach_node))
 }
 
 fn build_return<'a>(arena: &'a Arena, foreach: &mut StmtForeach<'a>, plan: Plan) -> Option<Node<'a>> {
@@ -425,7 +446,7 @@ mod tests {
     }
 
     #[test]
-    fn drops_a_comment_inside_the_loop() {
+    fn keeps_the_comments_of_the_loop_and_the_return() {
         check(
             r#"<?php
 function run(array $items)
@@ -438,12 +459,15 @@ function run(array $items)
         }
     }
 
+    // nothing found
     return false;
 }"#,
             r#"<?php
 function run(array $items)
 {
     // look it up
+    // some comment
+    // nothing found
     return in_array('something', $items);
 }"#,
         );
