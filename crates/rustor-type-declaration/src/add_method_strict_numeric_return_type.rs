@@ -228,6 +228,26 @@ mod tests {
     }
 
     #[test]
+    fn types_int_from_a_local_a_passed_closure_increments_by_reference() {
+        let body = "$total = 0;\n        $this->items->each(function ($item) use (&$total) {\n            $total++;\n        });\n        return $total;";
+        assert_rule(
+            &AddMethodStrictNumericReturnType::new(),
+            &method("public ", "", "", body),
+            &method("public ", "", ": int", body),
+        );
+    }
+
+    #[test]
+    fn skips_a_local_a_closure_held_in_a_variable_takes_by_reference() {
+        let body = "$total = 0;\n        $count = function () use (&$total) {\n            $total = 'many';\n        };\n        $total = 1;\n        $count();\n        return $total;";
+        assert_rule(
+            &AddMethodStrictNumericReturnType::new(),
+            &method("public ", "", "", body),
+            &method("public ", "", "", body),
+        );
+    }
+
+    #[test]
     fn types_int_when_a_literal_mixes_with_a_local_every_branch_assigns_an_int() {
         let body = "foreach ($this->elements as $element) {\n            $id = (int) $element->value;\n            if ($id > 10) { return $id; }\n        }\n        return 0;";
         assert_rule(

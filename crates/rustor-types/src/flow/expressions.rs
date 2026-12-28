@@ -1226,13 +1226,61 @@ impl<'a> Flow<'a, '_> {
         }
         let parameters = closure.params.as_deref().unwrap_or_default();
         let uses = closure.uses.as_deref().unwrap_or_default();
-        self.callable(
-            parameters,
-            uses,
-            closure.stmts.as_deref().unwrap_or_default(),
-            env,
-            Vec::new(),
-        )
+        let body = closure.stmts.as_deref().unwrap_or_default();
+        let by_reference: Vec<&'a str> = uses
+            .iter()
+            .filter_map(|used| match used {
+                Node::ExprClosureUse(used) if used.ampersand_tkn.is_some() => variable_name(used.var.as_ref()),
+                _ => None,
+            })
+            .collect();
+        if by_reference.is_empty() || self.env.is_none() {
+            return self.callable(parameters, uses, body, env, Vec::new());
+        }
+        // one undefined before is null in the closure
+        for name in &by_reference {
+            if self
+                .env
+                .as_ref()
+                .is_some_and(|outer| outer.variables.get(name).is_some_and(Type::is_never))
+            {
+                env.set(name, Some(Atom::Null.into()));
+                env.maybe_undefined.remove(name);
+            }
+        }
+        // PHPStan walks the closure until what it leaves the variables taken by reference no longer widens them
+        let mut returned = None;
+        let mut widened: Vec<Option<Type>> = Vec::new();
+        for _ in 0..3 {
+            self.keep_exits = true;
+            returned = self.callable(parameters, uses, body, env.clone(), Vec::new());
+            let exits = std::mem::take(&mut self.kept_exits);
+            widened = by_reference
+                .iter()
+                .map(|name| {
+                    let before = env.variable(name)?;
+                    let left = exits
+                        .iter()
+                        .map(|exit| exit.variable(name))
+                        .reduce(|left, right| left.zip(right).map(|(left, right)| left.union(&right)))??;
+                    Some(left.union(&before))
+                })
+                .collect();
+            let stable = by_reference
+                .iter()
+                .zip(&widened)
+                .all(|(name, known)| env.variable(name) == *known);
+            if stable {
+                break;
+            }
+            for (name, known) in by_reference.iter().zip(&widened) {
+                env.set(name, known.clone());
+            }
+        }
+        for (name, known) in by_reference.into_iter().zip(widened) {
+            self.write(name, known);
+        }
+        returned
     }
 }
 
