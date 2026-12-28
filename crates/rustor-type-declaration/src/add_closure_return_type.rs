@@ -1658,7 +1658,7 @@ impl Proven<'_, '_> {
         }
         match expr {
             Node::ExprBrackets(node) => self.members(node.expr.as_ref()?),
-            Node::ExprTernary(node) if !is_json_encode_throwing_branch(node) => {
+            Node::ExprTernary(node) if node.if_true.is_some() && !is_json_encode_throwing_branch(node) => {
                 let mut members = self.members(node.if_true.as_ref()?)?;
                 members.extend(self.members(node.if_false.as_ref()?)?);
                 Some(members)
@@ -4297,5 +4297,35 @@ final class Validator
     }
 }"#;
         check(source, expected);
+    }
+
+    #[test]
+    fn types_a_returned_short_ternary_by_the_flow_pass() {
+        let source = r#"<?php
+final class Connection
+{
+    public function get(array $arr, string $s)
+    {
+        $a = function () {
+            return $this->pending(1) ?: null;
+        };
+        $b = function () use ($arr) {
+            return $arr ?: null;
+        };
+        $c = function () use ($s) {
+            return $s ?: 'x';
+        };
+    }
+
+    private function pending(int $fetchSize): array
+    {
+        return [];
+    }
+}"#;
+        let expected = source
+            .replace("$a = function () {", "$a = function (): ?array {")
+            .replace("use ($arr) {", "use ($arr): ?array {")
+            .replace("use ($s) {", "use ($s): string {");
+        check(source, &expected);
     }
 }
