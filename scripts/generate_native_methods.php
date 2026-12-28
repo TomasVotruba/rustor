@@ -105,9 +105,13 @@ foreach ($stubs as $stub) {
         continue;
     }
     $namespace = preg_match('~^namespace ([\w\\\\]+);~m', $code, $match) ? $match[1] . '\\' : '';
-    preg_match_all('~#\[\\\\(?:Since|Until)\([^)]*\)\]\s*(?:#\[[^\]]*\]\s*)*(?:public |static |final |abstract )*function (\w+)~', $code, $matches);
-    foreach ($matches[1] as $method) {
-        $versioned[strtolower($namespace . $class[1] . '::' . $method)] = true;
+    // a method added by a version keeps its one signature, unlike one declared once per version
+    preg_match_all('~((?:#\[[^\]]*\]\s*)*)(?:public |static |final |abstract )*function (\w+)~', $code, $matches, PREG_SET_ORDER);
+    $declarations = array_count_values(array_map(static fn (array $match): string => strtolower($match[2]), $matches));
+    foreach ($matches as [, $attributes, $method]) {
+        if (str_contains($attributes, '\\Until(') || $declarations[strtolower($method)] > 1) {
+            $versioned[strtolower($namespace . $class[1] . '::' . $method)] = true;
+        }
     }
 }
 
