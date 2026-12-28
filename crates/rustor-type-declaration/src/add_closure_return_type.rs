@@ -47,7 +47,7 @@ use rustor_base::rule::internal::arrayvariable;
 use rustor_base::rule::internal::boolexpr;
 use rustor_base::rule::internal::byrefvariable::ByRefVariables;
 use rustor_base::rule::internal::callarg::is_first_class_callable;
-use rustor_base::rule::internal::flow::TypeMap;
+use rustor_base::rule::internal::flow::{Type, TypeMap};
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::infer;
 use rustor_base::rule::internal::methodreturn;
@@ -164,7 +164,11 @@ impl Rule for AddClosureReturnType {
                 return true;
             }
             let returns: Vec<_> = statements.iter().flat_map(methodreturn::collect_returns).collect();
-            if returns.is_empty() || !statements.last().is_some_and(methodreturn::always_returns) {
+            if returns.is_empty()
+                || !statements
+                    .last()
+                    .is_some_and(|last| methodreturn::always_returns(last) || never_completes(last, &flow))
+            {
                 return true;
             }
             // the value can be changed from outside, e.g. after the closure is created; isset() and empty() stay bool
@@ -1626,7 +1630,7 @@ fn proven_type(
     returns: &[&StmtReturn<'_>],
     resolver: &TypeResolver<'_>,
     flow: &TypeMap,
-    var_tagged: &HashSet<String>,
+    var_tagged: &VarTagged,
     php: Php,
     wide: bool,
 ) -> Option<String> {
@@ -1644,7 +1648,7 @@ fn proven_type(
 struct Proven<'p, 'c> {
     resolver: &'p TypeResolver<'c>,
     flow: &'p TypeMap,
-    var_tagged: &'p HashSet<String>,
+    var_tagged: &'p VarTagged,
     php: Php,
     wide: bool,
 }
@@ -1674,7 +1678,7 @@ impl Proven<'_, '_> {
 }
 
 /// The one scalar or array type the flow pass proves for an expression reading no variable of var_tagged.
-pub(crate) fn proven_scalar(expr: &Node<'_>, flow: &TypeMap, var_tagged: &HashSet<String>) -> Option<&'static str> {
+pub(crate) fn proven_scalar(expr: &Node<'_>, flow: &TypeMap, var_tagged: &VarTagged) -> Option<&'static str> {
     let known = flow.get_defined(expr)?.base().members();
     let [member] = &known[..] else {
         return None;
@@ -1687,7 +1691,7 @@ pub(crate) fn proven_scalar(expr: &Node<'_>, flow: &TypeMap, var_tagged: &HashSe
 
 /// Whether the type of the expression rests on a variable of var_tagged. The arguments of a method call are left out,
 /// as they do not change its declared return type.
-pub(crate) fn reads_var_tagged(expr: &Node<'_>, var_tagged: &HashSet<String>) -> bool {
+pub(crate) fn reads_var_tagged(expr: &Node<'_>, var_tagged: &VarTagged) -> bool {
     let mut tagged = false;
     inspect(expr, &mut |node| {
         let receiver = match node {
@@ -1700,16 +1704,95 @@ pub(crate) fn reads_var_tagged(expr: &Node<'_>, var_tagged: &HashSet<String>) ->
             tagged |= reads_var_tagged(receiver, var_tagged);
             return false;
         }
-        tagged |= variable_name(Some(node)).is_some_and(|name| var_tagged.contains(name));
+        tagged |= var_tagged.contains(node);
         !tagged
     });
     tagged
 }
 
+/// Whether a statement is a call the flow pass proves to return never, as `$this->fail()` of a test.
+fn never_completes(statement: &Node<'_>, flow: &TypeMap) -> bool {
+    let Node::StmtExpression(statement) = statement else {
+        return false;
+    };
+    matches!(
+        statement.expr,
+        Some(Node::ExprMethodCall(_) | Node::ExprStaticCall(_) | Node::ExprFunctionCall(_))
+    ) && statement
+        .expr
+        .as_ref()
+        .and_then(|call| flow.get(call))
+        .is_some_and(Type::is_never)
+}
+
+/// The variables an inline `@var` tag may type, each with the span of the function it is one of.
+#[derive(Default)]
+pub(crate) struct VarTagged {
+    variables: HashMap<String, Vec<(i32, i32)>>,
+}
+
+impl VarTagged {
+    /// Whether the variable node is one of them.
+    fn contains(&self, variable: &Node<'_>) -> bool {
+        let Some(scopes) = variable_name(Some(variable)).and_then(|name| self.variables.get(name)) else {
+            return false;
+        };
+        let position = variable.position().map(|position| position.start_pos);
+        position.is_none_or(|position| scopes.iter().any(|(start, end)| (*start..=*end).contains(&position)))
+    }
+}
+
+/// A function, method, closure or arrow function: its span and, for the last two, the parameters it does not share
+/// with the function around it.
+struct FunctionSpan {
+    start: i32,
+    end: i32,
+    own_variables: Option<Vec<String>>,
+}
+
 /// The variables of the statements under an inline `@var` tag, and the ones such a tag names. A tag inside a closure
-/// the statement passes on belongs to the statement it is over.
-pub(crate) fn var_tagged_variables(root: &Node<'_>) -> HashSet<String> {
-    let mut tagged = HashSet::new();
+/// the statement passes on belongs to the statement it is over, but not to the closures around the parameters of the
+/// same name.
+pub(crate) fn var_tagged_variables(root: &Node<'_>) -> VarTagged {
+    let mut functions = Vec::new();
+    inspect(root, &mut |node| {
+        let parameters = match node {
+            Node::ExprClosure(closure) => Some(closure.params.as_deref()),
+            Node::ExprArrowFunction(function) => Some(function.params.as_deref()),
+            Node::StmtFunction(_) | Node::StmtClassMethod(_) => None,
+            _ => return true,
+        };
+        if let Some(position) = node.position() {
+            let own_variables = parameters.map(|parameters| {
+                let parameters = parameters.unwrap_or_default().iter();
+                parameters
+                    .filter_map(|parameter| match parameter {
+                        Node::Parameter(parameter) => variable_name(parameter.var.as_ref()).map(str::to_string),
+                        _ => None,
+                    })
+                    .collect()
+            });
+            functions.push(FunctionSpan {
+                start: position.start_pos,
+                end: position.end_pos,
+                own_variables,
+            });
+        }
+        true
+    });
+    // functions nest, so the last one around a position is the innermost
+    let scope_of = |name: &str, position: Option<i32>| {
+        let around = |function: &&FunctionSpan| {
+            position.is_some_and(|position| (function.start..=function.end).contains(&position))
+                && function
+                    .own_variables
+                    .as_ref()
+                    .is_none_or(|own| own.iter().any(|variable| variable == name))
+        };
+        let scope = functions.iter().rev().find(around);
+        scope.map_or((0, i32::MAX), |function| (function.start, function.end))
+    };
+    let mut tagged = VarTagged::default();
     inspect(root, &mut |node| {
         if !matches!(node, Node::StmtExpression(_)) {
             return true;
@@ -1718,16 +1801,20 @@ pub(crate) fn var_tagged_variables(root: &Node<'_>) -> HashSet<String> {
         if !comments.contains("@var") {
             return true;
         }
+        let mut add = |name: &str, node: &Node<'_>| {
+            let scope = scope_of(name, node.position().map(|position| position.start_pos));
+            tagged.variables.entry(name.to_string()).or_default().push(scope);
+        };
         let is_name = |character: char| character.is_alphanumeric() || character == '_' || character == '$';
-        tagged.extend(
-            comments
-                .split(|character| !is_name(character))
-                .filter_map(|word| word.strip_prefix('$'))
-                .map(str::to_string),
-        );
+        for name in comments
+            .split(|character| !is_name(character))
+            .filter_map(|word| word.strip_prefix('$'))
+        {
+            add(name, node);
+        }
         inspect(node, &mut |inner| {
             if let Some(name) = variable_name(Some(inner)) {
-                tagged.insert(name.to_string());
+                add(name, inner);
             }
             true
         });
@@ -4326,6 +4413,71 @@ final class Connection
             .replace("$a = function () {", "$a = function (): ?array {")
             .replace("use ($arr) {", "use ($arr): ?array {")
             .replace("use ($s) {", "use ($s): string {");
+        check(source, &expected);
+    }
+
+    #[test]
+    fn types_a_closure_beside_one_under_a_var_tag_with_a_parameter_of_the_same_name() {
+        let source = r#"<?php
+final class Project
+{
+    public function getId(): ?int {}
+    public function getParent(): Project {}
+}
+final class Loader
+{
+    public function run(array $results): array
+    {
+        /** @var array<int> $ids */
+        $ids = array_map(function (Project $project): ?int {
+            return $project->getId();
+        }, $results);
+
+        /** @var Project $tagged */
+        $tagged = $this->find();
+        $run = function () use ($tagged) {
+            return $tagged->getParent()->getId();
+        };
+
+        return array_map(function (Project $project) {
+            return $project->getParent()->getId();
+        }, $results);
+    }
+}"#;
+        let expected = source.replace("(Project $project) {", "(Project $project): ?int {");
+        check(source, &expected);
+    }
+
+    #[test]
+    fn types_an_item_of_a_captured_array_and_a_call_of_a_captured_closure() {
+        let source = r#"<?php
+final class SomeForm
+{
+    private function fail(): never {}
+
+    public function run()
+    {
+        $expected = [['a' => 1], ['count' => 0]];
+        $replacer = function ($value): ?string {
+            return $value;
+        };
+        $search = function ($name) use ($expected) {
+            if ($name === 'a') {
+                return $expected[0];
+            } elseif ($name === 'b') {
+                return $expected[1];
+            }
+            $this->fail();
+        };
+
+        return function ($value) use ($replacer) {
+            return $replacer($value);
+        };
+    }
+}"#;
+        let expected = source
+            .replace("use ($expected) {", "use ($expected): array {")
+            .replace("use ($replacer) {", "use ($replacer): ?string {");
         check(source, &expected);
     }
 }

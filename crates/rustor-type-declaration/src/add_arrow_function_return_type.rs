@@ -226,6 +226,18 @@ fn has_union_call(expr: &Node<'_>, flow: &TypeMap) -> bool {
                 .any(|branch| has_union_call(branch, flow));
             return false;
         }
+        // the arguments do not change what a method declares
+        let receiver = match node {
+            Node::ExprMethodCall(call) => call.var.as_ref(),
+            Node::ExprNullsafeMethodCall(call) => call.var.as_ref(),
+            _ => None,
+        };
+        if let Some(receiver) = receiver
+            && flow.is_declared_call(node)
+        {
+            union_call |= has_union_call(receiver, flow);
+            return false;
+        }
         // the sign of a mixed call, which the flow pass reads as an int or a float, unions nothing a call documents
         if let Node::ExprUnaryMinus(ExprUnaryMinus {
             expr: Some(operand), ..
