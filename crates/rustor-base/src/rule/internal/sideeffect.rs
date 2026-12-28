@@ -212,6 +212,11 @@ fn write_operands<'t, 'a>(node: &'t Node<'a>) -> Option<(Option<&'t Node<'a>>, O
     Some((target.as_ref(), value))
 }
 
+/// Whether the node itself writes a variable or property: an assignment, `++` or `--`.
+pub fn is_write(node: &Node<'_>) -> bool {
+    write_operands(node).is_some()
+}
+
 /// Whether the value holds, at any depth, a call, a write or a construct that must not run twice.
 pub fn has_side_effect(node: &Node<'_>) -> bool {
     let mut found = false;

@@ -1,16 +1,18 @@
 //! Shortens `$a ? $a : $b` to the `$a ?: $b` form PHP 5.3 added. The condition and the true branch must be
-//! written the same way, and the condition must be pure, since the short form evaluates it once instead of
-//! twice.
+//! written the same way. A condition that writes a variable or calls a function with a side effect is left alone, since
+//! the short form evaluates it once instead of twice.
 
 use php_parser::ast::{Arena, ExprTernary, Node};
 use php_parser::token::Token;
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::funccall::single_name_part;
+use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{
-    comment_text, leading_token, replace, set_leading_trivia, token_comments, token_text,
+    comment_text, inspect, leading_token, replace, set_leading_trivia, token_comments, token_text,
 };
-use rustor_base::rule::internal::{precedence, sideeffect, tokens};
+use rustor_base::rule::internal::{nativefunction, precedence, sideeffect, tokens};
 
 /// Shortens a ternary repeating its condition into `?:`.
 #[derive(Default)]
@@ -58,9 +60,24 @@ fn can_shorten(ternary: &ExprTernary<'_>) -> bool {
         return false;
     };
     token_text(cond) == token_text(if_true)
-        && sideeffect::pure(Some(cond))
+        && !has_side_effect(cond)
         && comment_text(if_true).is_empty()
         && !has_comment(Some(colon))
+}
+
+/// Whether the condition changes a variable or calls a function not known to be pure, e.g. `$items[$i++]` or
+/// `array_pop($items)`. Method calls are taken as getters, as Rector does.
+fn has_side_effect(condition: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(condition, &mut |node| {
+        found |= match node {
+            Node::ExprFunctionCall(call) => !single_name_part(call.function.as_ref())
+                .is_some_and(|part| nativefunction::has_no_side_effects(text(part.value))),
+            _ => sideeffect::is_write(node),
+        };
+        !found
+    });
+    found
 }
 
 fn shorten<'a>(arena: &'a Arena, ternary: &mut ExprTernary<'a>) {
@@ -166,11 +183,47 @@ mod tests {
     }
 
     #[test]
-    fn leaves_a_call_condition_untouched_it_would_run_once_less() {
-        check(
-            r"<?php $value = $this->load() ? $this->load() : null;",
-            r"<?php $value = $this->load() ? $this->load() : null;",
-        );
+    fn shortens_a_method_call_ternary() {
+        for call in [
+            "$user->getName()",
+            "$user?->getName()",
+            "$user->getAddress()->getCity()",
+            "$user->find($id)",
+            "User::create()",
+        ] {
+            check(
+                &format!("<?php $value = {call} ? {call} : 'default';"),
+                &format!("<?php $value = {call} ?: 'default';"),
+            );
+        }
+    }
+
+    #[test]
+    fn shortens_a_pure_function_ternary() {
+        for call in ["trim($value)", "count($items)", "\\strtolower(trim($value))"] {
+            check(
+                &format!("<?php $value = {call} ? {call} : 'default';"),
+                &format!("<?php $value = {call} ?: 'default';"),
+            );
+        }
+    }
+
+    #[test]
+    fn leaves_a_condition_with_a_side_effect_untouched() {
+        for condition in [
+            "$items[$i++]",
+            "$items[--$i]",
+            "array_pop($items)",
+            "($value = $items[0])",
+            "$user->find($id++)",
+            "$user->find(array_shift($ids))",
+            "some_function()",
+            "App\\trim($value)",
+            "$callback()",
+        ] {
+            let source = format!("<?php $value = {condition} ? {condition} : 'default';");
+            check(&source, &source);
+        }
     }
 
     #[test]

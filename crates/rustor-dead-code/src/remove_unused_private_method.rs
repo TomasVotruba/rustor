@@ -8,7 +8,7 @@ mod foreign;
 
 use std::collections::HashSet;
 
-use php_parser::ast::{Node, StmtClass};
+use php_parser::ast::{Node, StmtClass, StmtClassMethod};
 use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::methodusage;
@@ -198,13 +198,21 @@ fn is_self_reference(node: &Node<'_>) -> bool {
     }
 }
 
+/// Whether nette/di calls the method by reflection.
+pub(crate) fn is_nette_hook(method: &StmtClassMethod<'_>) -> bool {
+    nodeutil::has_attribute(
+        method.attr_groups.as_deref().unwrap_or_default(),
+        "Nette\\DI\\Attributes\\Hook",
+    )
+}
+
 /// Whether a class statement is a private, concrete, non-magic method whose
 /// name the class never reaches.
 fn is_unused_private_method(statement: &Node<'_>, used_names: &HashSet<String>) -> bool {
     let Node::StmtClassMethod(method) = statement else {
         return false;
     };
-    if !nodeutil::has_modifier(method, "private") {
+    if !nodeutil::has_modifier(method, "private") || is_nette_hook(method) {
         return false;
     }
     // an abstract method has no body list to be dead code
@@ -224,6 +232,20 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         assert_rule(&RemoveUnusedPrivateMethod, source, expected);
+    }
+
+    #[test]
+    fn keeps_a_nette_hook() {
+        let source = "<?php\nuse Nette\\DI\\Attributes\\Hook;\nfinal class SomeExtension\n{\n    #[Hook(Phase::Discover)]\n    private function discoverServices(): void\n    {\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn removes_a_method_with_another_attribute() {
+        check(
+            "<?php\nfinal class SomeClass\n{\n    #[\\Deprecated]\n    private function run(): void\n    {\n    }\n}",
+            "<?php\nfinal class SomeClass\n{\n}",
+        );
     }
 
     #[test]
