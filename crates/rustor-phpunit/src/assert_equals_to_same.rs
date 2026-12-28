@@ -1,6 +1,7 @@
 //! Turns assertEquals() into the stricter assertSame() when both values are
 //! proven of the same scalar type, so the loose comparison can never have
-//! mattered; assertNotEquals() becomes assertNotSame(). Arrays qualify when
+//! mattered; assertNotEquals() is left alone, as assertNotSame() is a weaker
+//! check, e.g. it passes on '' and null. Arrays qualify when
 //! both are literals with the same keys in the same order and scalar values of
 //! matching types. An enum case expected value qualifies whatever it meets; a
 //! class constant, of this file or another, is typed by its literal value, and
@@ -153,8 +154,8 @@ impl Rule for AssertEqualsToSame {
         }
         let mut changed = false;
         inspect_mut(root, &mut |node| {
-            if let Some(name) = renames.get(&call_key(node)) {
-                rename_call(context.arena, node, name);
+            if renames.contains(&call_key(node)) {
+                rename_call(context.arena, node, "assertSame");
                 changed = true;
             }
             true
@@ -164,23 +165,21 @@ impl Rule for AssertEqualsToSame {
 }
 
 impl AssertEqualsToSame {
-    /// The new name of each assert call to rename, known by its address.
-    fn renames(&self, root: &Node<'_>, flow: &TypeMap, context: &FileContext<'_>) -> HashMap<usize, &'static str> {
+    /// The assertEquals() calls to rename, known by their address.
+    fn renames(&self, root: &Node<'_>, flow: &TypeMap, context: &FileContext<'_>) -> HashSet<usize> {
         let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let calls = test_classes.calls(root);
         let mut outside_test_case = HashSet::new();
         collect_calls_outside_test_case(root, false, &test_classes, &mut outside_test_case);
-        let mut renames = HashMap::new();
+        let mut renames = HashSet::new();
         let mut types: Option<Checker<'_, '_, '_>> = None;
         scope::walk(root, &mut |node, scope| {
             if !calls.contains(node) || outside_test_case.contains(&call_key(node)) {
                 return;
             }
-            let new_name = match call_name(node).unwrap_or_default().to_ascii_lowercase().as_str() {
-                "assertequals" => "assertSame",
-                "assertnotequals" => "assertNotSame",
-                _ => return,
-            };
+            if !call_name(node).unwrap_or_default().eq_ignore_ascii_case("assertEquals") {
+                return;
+            }
             let Some(arguments) = call_positional_arguments(node) else {
                 return;
             };
@@ -203,7 +202,7 @@ impl AssertEqualsToSame {
                 }),
             });
             if types.is_strict_safe(expected, actual, scope) {
-                renames.insert(call_key(node), new_name);
+                renames.insert(call_key(node));
             }
         });
         renames
@@ -588,12 +587,9 @@ mod tests {
     }
 
     #[test]
-    fn narrows_assertnotequals_of_literals() {
-        assert_rule(
-            &AssertEqualsToSame::new(),
-            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        self::assertNotEquals('foo', 'bar');\n    }\n}\n",
-            "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        self::assertNotSame('foo', 'bar');\n    }\n}\n",
-        );
+    fn skips_assertnotequals() {
+        let source = "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase {\n    public function test() {\n        self::assertNotEquals('foo', 'bar');\n        self::assertNotEquals('', $this->signature());\n    }\n    private function signature(): string {\n        return 'some';\n    }\n}\n";
+        assert_rule(&AssertEqualsToSame::new(), source, source);
     }
 
     #[test]
