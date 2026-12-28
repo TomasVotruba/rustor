@@ -9,9 +9,11 @@
 //! drop a comment are left alone.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtIf};
 
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::alwaysbool::{self, Value};
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
@@ -25,7 +27,20 @@ use rustor_base::rule::internal::sideeffect::pure;
 use rustor_base::rule::internal::types::{FileTypes, Types};
 
 /// Removes if conditions that always hold.
-pub struct RemoveAlwaysTrueIfCondition;
+#[derive(Default)]
+pub struct RemoveAlwaysTrueIfCondition {
+    signatures: Option<Arc<Collector>>,
+}
+
+impl RemoveAlwaysTrueIfCondition {
+    /// Reads the methods of other classes from the project-wide signatures, e.g. which arguments they take by
+    /// reference.
+    pub fn with_collector(signatures: Arc<Collector>) -> Self {
+        RemoveAlwaysTrueIfCondition {
+            signatures: Some(signatures),
+        }
+    }
+}
 
 impl Rule for RemoveAlwaysTrueIfCondition {
     fn name(&self) -> &'static str {
@@ -43,7 +58,7 @@ impl Rule for RemoveAlwaysTrueIfCondition {
         {
             let resolver = context.file_object_types(root);
             let flow = Flow {
-                types: &context.types(root, None),
+                types: &context.types(root, self.signatures.as_deref()),
                 loops: loop_ifs(root),
                 in_closure: closure_ifs(root),
             };
@@ -327,7 +342,7 @@ mod tests {
     use rustor_base::testing::assert_rule;
 
     fn check(source: &str, expected: &str) {
-        assert_rule(&RemoveAlwaysTrueIfCondition, source, expected);
+        assert_rule(&RemoveAlwaysTrueIfCondition::default(), source, expected);
     }
 
     #[test]
@@ -415,6 +430,14 @@ final class Cache
         check(
             "<?php\nclass SomeClass\n{\n    public function go()\n    {\n        if (true === true) {\n            echo 'test';\n            echo 'test 2';\n        }\n\n        return 'hello';\n    }\n}",
             "<?php\nclass SomeClass\n{\n    public function go()\n    {\n        echo 'test';\n        echo 'test 2';\n        return 'hello';\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn unwraps_a_check_against_an_int_an_earlier_check_ruled_out() {
+        check(
+            "<?php\nfunction run(int $tokens, int $available, array $items) {\n    if (0 === $tokens) {\n        return 1;\n    }\n    if ($available >= $tokens) {\n        $items[] = $tokens;\n    }\n    if (0 !== $tokens) {\n        echo $tokens;\n    }\n    if (5 !== $tokens) {\n        echo 5;\n    }\n    return $items;\n}",
+            "<?php\nfunction run(int $tokens, int $available, array $items) {\n    if (0 === $tokens) {\n        return 1;\n    }\n    if ($available >= $tokens) {\n        $items[] = $tokens;\n    }\n    echo $tokens;\n    if (5 !== $tokens) {\n        echo 5;\n    }\n    return $items;\n}",
         );
     }
 

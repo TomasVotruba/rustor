@@ -346,6 +346,46 @@ impl Type {
         Type(truthy)
     }
 
+    /// What is left once `=== $value` fails: an int is split into the ranges around the value, as in PHPStan.
+    pub fn without_int(&self, value: i64) -> Type {
+        let mut left = Vec::new();
+        for atom in &self.0 {
+            let (low, high) = match atom {
+                Atom::Int => (None, None),
+                Atom::IntRange(low, high) => (*low, *high),
+                atom => {
+                    left.push(atom.clone());
+                    continue;
+                }
+            };
+            if low.is_some_and(|low| low > value) || high.is_some_and(|high| high < value) {
+                left.push(atom.clone());
+                continue;
+            }
+            if let Some(below) = value.checked_sub(1).filter(|below| low.is_none_or(|low| low <= *below)) {
+                left.push(Atom::IntRange(low, Some(below)));
+            }
+            if let Some(above) = value
+                .checked_add(1)
+                .filter(|above| high.is_none_or(|high| high >= *above))
+            {
+                left.push(Atom::IntRange(Some(above), high));
+            }
+        }
+        Type(left)
+    }
+
+    /// Whether the type is only ints, every one of them other than the value.
+    pub fn excludes_int(&self, value: i64) -> bool {
+        !self.is_never()
+            && self.0.iter().all(|atom| match atom {
+                Atom::IntRange(low, high) => {
+                    low.is_some_and(|low| low > value) || high.is_some_and(|high| high < value)
+                }
+                _ => false,
+            })
+    }
+
     /// Whether the type is an int a condition proved truthy, no longer one int type to PHPStan.
     pub fn is_truthy_int(&self) -> bool {
         self.0 == [Atom::IntRange(None, Some(-1)), Atom::IntRange(Some(1), None)]
