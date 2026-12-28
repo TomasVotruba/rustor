@@ -37,6 +37,7 @@ pub mod inferparam;
 pub mod inferreditem;
 pub mod issetcoalesce;
 pub mod jmspropertytype;
+pub mod keptcomments;
 pub mod literalvalue;
 pub mod literalvariable;
 pub mod localcallee;
