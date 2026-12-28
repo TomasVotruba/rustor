@@ -1,8 +1,8 @@
 //! Infers the item type of an array expression from how the enclosing function builds it: literals, locals only
 //! assigned and appended to, native array functions, declared types of `$this` properties and methods, and the items a
-//! called method documents with `@return`. Items of other origin are scalars, arrays or null; anything else is not
-//! inferred. A local counts with every value written to it, so the type
-//! holds wherever the local is read.
+//! called method documents with `@return`. Items of other origin are scalars, arrays or null, ternaries of them and
+//! int arithmetic, also on the array's own items; anything else is not inferred. A local counts with every value
+//! written to it, so the type holds wherever the local is read. Sorting it keeps its items.
 
 use std::collections::HashSet;
 
@@ -27,6 +27,21 @@ const ITEM_KEEPING_FUNCTIONS: &[&str] = &[
     "array_slice",
     "array_unique",
     "array_values",
+];
+
+/// Native functions sorting the array passed by reference, which keeps its items.
+const SORTING_FUNCTIONS: &[&str] = &[
+    "arsort",
+    "asort",
+    "krsort",
+    "ksort",
+    "natcasesort",
+    "natsort",
+    "rsort",
+    "sort",
+    "uasort",
+    "uksort",
+    "usort",
 ];
 
 /// Native functions returning a list of strings.
@@ -280,8 +295,33 @@ impl<'t, 'a> Scope<'t, 'a, '_> {
             Node::ExprMethodCall(call) if is_this(call.var.as_ref()) => {
                 self.method_return(identifier_name(call.method.as_ref())?)
             }
+            Node::ExprTernary(ternary) => {
+                let mut members = self.value(ternary.if_true.as_ref()?, visiting)?;
+                add(&mut members, self.value(ternary.if_false.as_ref()?, visiting)?);
+                Some(members)
+            }
+            // an item of the array being inferred adds no type of its own
+            Node::ExprArrayDimFetch(fetch) if fetch.dim.is_some() => match &fetch.var {
+                Some(Node::ExprVariable(variable))
+                    if identifier_name(variable.name.as_ref()).is_some_and(|name| visiting.contains(&name)) =>
+                {
+                    Some(Members::new())
+                }
+                _ => None,
+            },
+            Node::ExprBinaryPlus(binary) => self.int_math(binary.left.as_ref()?, binary.right.as_ref()?, visiting),
+            Node::ExprBinaryMinus(binary) => self.int_math(binary.left.as_ref()?, binary.right.as_ref()?, visiting),
+            Node::ExprBinaryMul(binary) => self.int_math(binary.left.as_ref()?, binary.right.as_ref()?, visiting),
             _ => None,
         }
+    }
+
+    /// An int, when `+`, `-` or `*` combines ints, or an int with an item of the array being inferred.
+    fn int_math(&self, left: &'t Node<'a>, right: &'t Node<'a>, visiting: &mut Vec<&'a str>) -> Option<Members> {
+        let left = self.value(left, visiting)?;
+        let right = self.value(right, visiting)?;
+        let ints = |members: &Members| members.iter().all(|member| member == "int");
+        (ints(&left) && ints(&right) && !(left.is_empty() && right.is_empty())).then(|| vec!["int".to_string()])
     }
 
     fn method_return(&self, method_name: &str) -> Option<Members> {
@@ -395,9 +435,9 @@ impl<'t, 'a> Scope<'t, 'a, '_> {
                 let item = |target: Option<&Node<'_>>| !is_variable(target, name) && rooted(target);
                 let changed = match node {
                     Node::ExprFunctionCall(call) => {
-                        let pushes =
-                            allow_push && self.native_name(call).is_some_and(|function| function == "array_push");
-                        !pushes && self.passes_by_reference(call, name)
+                        let function = self.native_name(call);
+                        let pushes = allow_push && function.as_deref() == Some("array_push");
+                        !pushes && !self.sorts(call, function.as_deref(), name) && self.passes_by_reference(call, name)
                     }
                     Node::ExprMethodCall(call) => {
                         self.method_takes_reference(call.method.as_ref(), call.args.as_deref(), name)
@@ -449,6 +489,14 @@ impl<'t, 'a> Scope<'t, 'a, '_> {
             });
         }
         safe
+    }
+
+    /// Whether a call sorts the variable itself, which keeps its items, and passes it nothing else.
+    fn sorts(&self, call: &ExprFunctionCall<'_>, function: Option<&str>, name: &str) -> bool {
+        let arguments = call.args.as_deref().unwrap_or_default();
+        function.is_some_and(|function| SORTING_FUNCTIONS.contains(&function))
+            && matches!(arguments.first(), Some(Node::Argument(first)) if positional(first).is_some_and(|expr| is_variable(Some(expr), name)))
+            && argument_positions(Some(arguments), name).count() == 1
     }
 
     /// Whether a function call may take the variable or an item of it by reference; an unknown function may.
