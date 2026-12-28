@@ -7,8 +7,10 @@
 //! an attribute, an unpacked argument, a `callback`/`factory`/
 //! `validation_groups` config value, Symfony's `setFactory()`, an event
 //! handler, which `off()` or `removeListener()` finds by `===`, `with()` on a
-//! mock, which compares it with the passed argument, and a Laravel
-//! `AsCollection` cast map, serialized into the cast string. A method of
+//! mock, which compares it with the passed argument, a Laravel
+//! `AsCollection` cast map, serialized into the cast string, and an array
+//! compared directly by an operator, a `match` arm, a `case`, `in_array()` or
+//! `array_search()`, as every first-class callable is a new object. A method of
 //! another object has to be public, and one named through another class's
 //! `::class` has to be public and static.
 
@@ -523,6 +525,50 @@ fn is_array_not_accepting_closure(return_type: Option<&Node<'_>>) -> bool {
     is_array
 }
 
+/// The expressions a node compares with another value.
+fn compared_exprs<'t, 'a>(node: &'t Node<'a>) -> std::vec::Vec<&'t Node<'a>> {
+    match node {
+        Node::ExprBinaryIdentical(typed) => typed.left.iter().chain(&typed.right).collect(),
+        Node::ExprBinaryNotIdentical(typed) => typed.left.iter().chain(&typed.right).collect(),
+        Node::ExprBinaryEqual(typed) => typed.left.iter().chain(&typed.right).collect(),
+        Node::ExprBinaryNotEqual(typed) => typed.left.iter().chain(&typed.right).collect(),
+        Node::MatchArm(typed) => typed.exprs.iter().flatten().collect(),
+        Node::StmtCase(typed) => typed.cond.iter().collect(),
+        Node::ExprFunctionCall(typed) => {
+            let name = typed.function.as_ref().map(token_text).unwrap_or_default();
+            let name = name.trim().trim_start_matches('\\').to_lowercase();
+            if name != "in_array" && name != "array_search" {
+                return std::vec::Vec::new();
+            }
+            let argument = |position: usize, name: &str| {
+                typed
+                    .args
+                    .iter()
+                    .flatten()
+                    .enumerate()
+                    .find_map(|(index, argument)| match argument {
+                        Node::Argument(argument) => match identifier_name(argument.name.as_ref()) {
+                            Some(named) => named == name,
+                            None => index == position,
+                        }
+                        .then_some(argument.expr.as_ref())
+                        .flatten(),
+                        _ => None,
+                    })
+            };
+            let mut compared: std::vec::Vec<_> = argument(0, "needle").into_iter().collect();
+            if let Some(Node::ExprArray(haystack)) = argument(1, "haystack") {
+                compared.extend(haystack.items.iter().flatten().filter_map(|item| match item {
+                    Node::ExprArrayItem(item) => item.val.as_ref(),
+                    _ => None,
+                }));
+            }
+            compared
+        }
+        _ => std::vec::Vec::new(),
+    }
+}
+
 /// The arrays whose place rules out a Closure: inside an attribute, a class
 /// constant, a property default or a parameter default, an unpacked argument,
 /// a `callback`, `factory` or `validation_groups` config value, the first
@@ -550,6 +596,11 @@ fn skipped_arrays(root: &Node<'_>) -> HashSet<usize> {
     };
 
     inspect(root, &mut |node| {
+        for compared in compared_exprs(node) {
+            if matches!(compared, Node::ExprArray(_)) {
+                skipped.insert(node_id(compared));
+            }
+        }
         match node {
             Node::AttributeGroup(_) | Node::StmtClassConstList(_) => skip_all(Some(node), &mut skipped),
             Node::StmtProperty(typed) => skip_all(typed.expr.as_ref(), &mut skipped),
@@ -1309,6 +1360,25 @@ mod tests {
             &ArrayToFirstClassCallable::with_collector(Some(Version::new(8, 0)), Arc::new(collector)),
             source,
             source,
+        );
+    }
+
+    #[test]
+    fn keeps_an_array_compared_with_another_callable() {
+        for compared in [
+            "$callable === [$this, 'name']",
+            "[$this, 'name'] != $callable",
+            "match ($callable) { [$this, 'name'] => 1, default => 2 }",
+            "in_array([$this, 'name'], $callables, true)",
+            "\\array_search($callable, [[$this, 'name']], true)",
+            "array_search(haystack: $callables, needle: [$this, 'name'])",
+        ] {
+            keeps(&format!(
+                "<?php\nfinal class Some\n{{\n    public function run($callable, $callables) {{ return {compared}; }}\n    public function name() {{}}\n}}"
+            ));
+        }
+        keeps(
+            "<?php\nfinal class Some\n{\n    public function run($callable) { switch ($callable) { case [$this, 'name']: return 1; } }\n    public function name() {}\n}",
         );
     }
 }
