@@ -1049,8 +1049,15 @@ impl<'a> Flow<'a, '_> {
                     None => Some(Atom::Int.into()),
                 };
                 let mut base = fetch.var.as_ref();
+                // a nested write `$items[$key][...] = ` makes the item under `$key` an array
+                let mut nested_key = None;
                 while let Some(Node::ExprArrayDimFetch(outer)) = base {
-                    self.optional(outer.dim.as_ref());
+                    let outer_key = self.optional(outer.dim.as_ref());
+                    nested_key = Some(if outer.dim.is_some() {
+                        outer_key
+                    } else {
+                        Some(Atom::Int.into())
+                    });
                     base = outer.var.as_ref();
                 }
                 match base {
@@ -1068,16 +1075,16 @@ impl<'a> Flow<'a, '_> {
                                 || known.is(&Atom::String)
                                 || known.atoms().iter().all(Atom::is_object)
                         });
-                        // only an item written right into the local tells what it holds
-                        let built = matches!(fetch.var, Some(Node::ExprVariable(_)))
-                            .then(|| self.env.as_ref()?.built.get(name).cloned())
-                            .flatten();
+                        let built = self.env.as_ref().and_then(|env| env.built.get(name)).cloned();
                         self.write_bound(
                             name,
                             kept,
                             bound.filter(|known| known.atoms().iter().all(Atom::is_object)),
                         );
-                        self.build(name, built, key, value);
+                        match nested_key {
+                            Some(nested_key) => self.build(name, built, nested_key, Some(Atom::ARRAY.into())),
+                            None => self.build(name, built, key, value),
+                        }
                     }
                     Some(base) => {
                         let known = self.expression(base);
