@@ -97,7 +97,7 @@ impl AddPrivateMethodExactClassReturnType {
         returns: &[&StmtReturn<'_>],
         parameters: Option<&[Node<'_>]>,
         body: Body<'_, '_>,
-        scopes: &Scopes<'_, '_>,
+        reads: &Reads<'_, '_>,
         imports: &Imports,
         own_class: Option<&str>,
     ) -> Option<String> {
@@ -105,7 +105,7 @@ impl AddPrivateMethodExactClassReturnType {
         if body.contains_yield() {
             return None;
         }
-        let type_name = self.resolve_exact_class_return(returns, parameters, body, scopes, own_class)?;
+        let type_name = self.resolve_exact_class_return(returns, parameters, body, reads, own_class)?;
         if returns_parameter_of_type(returns, parameters, &type_name) {
             return Some(type_name);
         }
@@ -117,7 +117,7 @@ impl AddPrivateMethodExactClassReturnType {
         returns: &[&StmtReturn<'_>],
         parameters: Option<&[Node<'_>]>,
         body: Body<'_, '_>,
-        scopes: &Scopes<'_, '_>,
+        reads: &Reads<'_, '_>,
         own_class: Option<&str>,
     ) -> Option<String> {
         if !returns_created_variables_alike(returns, parameters, body) {
@@ -125,7 +125,7 @@ impl AddPrivateMethodExactClassReturnType {
         }
         let classes = returns
             .iter()
-            .map(|return_node| self.resolve_returned_class(return_node, body, scopes, own_class))
+            .map(|return_node| self.resolve_returned_class(return_node, body, reads, own_class))
             .collect::<Option<Vec<_>>>()?;
         let first = &classes.first()?.type_name;
         let type_name = if classes.iter().any(|returned| &returned.type_name != first) {
@@ -143,10 +143,16 @@ impl AddPrivateMethodExactClassReturnType {
         &self,
         return_node: &StmtReturn<'_>,
         body: Body<'_, '_>,
-        scopes: &Scopes<'_, '_>,
+        reads: &Reads<'_, '_>,
         own_class: Option<&str>,
     ) -> Option<ReturnedClass> {
         let expr = return_node.expr.as_ref()?;
+        // Rector reads the method through PHPStan's reflection of the parsed file, without the types added since
+        if let Node::ExprMethodCall(call) = expr
+            && identifier_name(call.method.as_ref()).is_some_and(|name| reads.added.contains(&name.to_lowercase()))
+        {
+            return None;
+        }
         if let Some(type_name) = self.resolve_self_or_static(expr) {
             // `self` is the enclosing class, so a union does not name it twice
             let qualified_name = own_class
@@ -175,7 +181,7 @@ impl AddPrivateMethodExactClassReturnType {
                 ..ReturnedClass::default()
             });
         }
-        let type_name = scopes.resolve_class(expr, return_node.position.as_ref())?;
+        let type_name = reads.scopes.resolve_class(expr, return_node.position.as_ref())?;
         let qualified_name = match expr {
             Node::ExprNew(new_expr) => new_expr
                 .class
@@ -257,7 +263,10 @@ impl AddPrivateMethodExactClassReturnType {
     fn type_functions<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let mut types: HashMap<usize, String> = HashMap::new();
         {
-            let scopes = typescope::collect(root);
+            let reads = Reads {
+                scopes: typescope::collect(root),
+                added: methods_typed_this_run(root),
+            };
             let imports = docclass::collect(root);
             inspect(root, &mut |node| {
                 let Node::StmtFunction(function) = node else {
@@ -276,7 +285,7 @@ impl AddPrivateMethodExactClassReturnType {
                     &returns,
                     function.params.as_deref(),
                     Body::Statements(statements),
-                    &scopes,
+                    &reads,
                     &imports,
                     None,
                 ) && type_name != "self"
@@ -323,7 +332,10 @@ impl Rule for AddPrivateMethodExactClassReturnType {
         }
 
         let types = {
-            let scopes = typescope::collect(root);
+            let reads = Reads {
+                scopes: typescope::collect(root),
+                added: methods_typed_this_run(root),
+            };
             let imports = docclass::collect(root);
             let own_registry;
             let class_registry = match &self.class_registry {
@@ -369,7 +381,7 @@ impl Rule for AddPrivateMethodExactClassReturnType {
                     &returns,
                     method.params.as_deref(),
                     Body::Statement(body),
-                    &scopes,
+                    &reads,
                     &imports,
                     own_classes.get(&node_id(node)).copied(),
                 ) && always_returns(body)
@@ -493,6 +505,29 @@ fn returns_created_variables_alike(
         created_count += 1;
     }
     created_count == 0 || created_count == returns.len()
+}
+
+/// What the returns are resolved with.
+struct Reads<'t, 'a> {
+    scopes: Scopes<'t, 'a>,
+    /// The lowercased names of the methods a rule gave a return type in this run, which Rector reads untyped.
+    added: HashSet<String>,
+}
+
+/// The lowercased names of the methods a rule gave a return type in this run.
+fn methods_typed_this_run(root: &Node<'_>) -> HashSet<String> {
+    let mut added = HashSet::new();
+    inspect(root, &mut |node| {
+        if let Node::StmtClassMethod(method) = node
+            && method.return_type.is_some()
+            && methodreturn::declared_return_type(method.return_type.as_ref()).is_none()
+            && let Some(name) = identifier_name(method.name.as_ref())
+        {
+            added.insert(name.to_lowercase());
+        }
+        true
+    });
+    added
 }
 
 fn variable_name<'a>(expr: Option<&Node<'a>>) -> Option<&'a str> {
@@ -629,8 +664,32 @@ mod tests {
     use php_parser::version::Version;
 
     use super::AddPrivateMethodExactClassReturnType;
+    use crate::add_private_method_ternary_return_type::AddPrivateMethodTernaryReturnType;
     use rustor_base::classresolver::Registry;
-    use rustor_base::testing::{assert_rule, with_root};
+    use rustor_base::rector::{Rector, Rule};
+    use rustor_base::testing::{assert_rule, print, with_root};
+
+    #[test]
+    fn skips_a_call_of_a_method_another_rule_typed_in_this_run() {
+        let source = "<?php\nclass Connector\n{\n    private function create($dsn)\n    {\n        return $dsn ? new \\PDO($dsn) : \\PDO::connect($dsn);\n    }\n\n    private function retry($dsn)\n    {\n        return $this->create($dsn);\n    }\n}";
+        let expected = source.replacen("create($dsn)\n", "create($dsn): \\PDO\n", 1);
+        let actual = with_root(source, |arena, root| {
+            let rules: Vec<Box<dyn Rule>> = vec![
+                Box::new(AddPrivateMethodTernaryReturnType::new()),
+                Box::new(AddPrivateMethodExactClassReturnType::new()),
+            ];
+            Rector::new(rules).process(arena, root);
+            print(root)
+        });
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn types_a_call_of_a_method_declaring_its_class() {
+        let source = "<?php\nclass Connector\n{\n    private function create($dsn): \\PDO\n    {\n        return new \\PDO($dsn);\n    }\n\n    private function retry($dsn)\n    {\n        return $this->create($dsn);\n    }\n}";
+        let expected = source.replacen("retry($dsn)\n", "retry($dsn): \\PDO\n", 1);
+        check(source, &expected);
+    }
 
     fn returns(body: &str) -> String {
         returns_typed(body, "")

@@ -599,6 +599,12 @@ mod tests {
     }
 
     #[test]
+    fn types_a_ternary_of_a_php84_native_static_method() {
+        let body = "return $number ? new \\PDO($other) : \\PDO::connect($other);";
+        check(&get_value("", body), &get_value(": \\PDO", body));
+    }
+
+    #[test]
     fn types_a_ternary_of_self_constants() {
         for body in [
             "return $number ? self::FIRST : self::SECOND;",
