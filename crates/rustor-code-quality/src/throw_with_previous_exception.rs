@@ -206,7 +206,11 @@ impl ThrowWithPreviousException {
         for statement in statements {
             nodewalk::inspect_mut(statement, &mut |child| {
                 let new = match child {
-                    Node::ExprClosure(_) | Node::StmtFunction(_) | Node::StmtClass(_) | Node::StmtCatch(_) => {
+                    Node::ExprClosure(_)
+                    | Node::ExprArrowFunction(_)
+                    | Node::StmtFunction(_)
+                    | Node::StmtClass(_)
+                    | Node::StmtCatch(_) => {
                         return false;
                     }
                     Node::StmtThrow(throw) => throw.expr.as_mut(),
@@ -611,6 +615,14 @@ mod tests {
         assert(
             "<?php\ntry {\n} catch (\\Throwable $e) {\n    $callback = function () {\n        throw new \\RuntimeException('ups');\n    };\n}",
             "<?php\ntry {\n} catch (\\Throwable $e) {\n    $callback = function () {\n        throw new \\RuntimeException('ups');\n    };\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_throw_inside_an_arrow_function() {
+        assert(
+            "<?php\ntry {\n} catch (\\Throwable $e) {\n    $callback = fn () => throw new \\RuntimeException('ups');\n}",
+            "<?php\ntry {\n} catch (\\Throwable $e) {\n    $callback = fn () => throw new \\RuntimeException('ups');\n}",
         );
     }
 
