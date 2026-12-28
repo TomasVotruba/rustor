@@ -4,11 +4,11 @@
 //! constructor, a static method or a closure (which may be rebound) are left
 //! alone, as are traits and classes with property hooks or a Doctrine-style
 //! mapping. Like Rector, an untyped property counts as the class its
-//! constructor assigns it - a `new Foo` or a parameter typed `Foo`. Rector
-//! reads `parent` as mixed, so a check against it on any typed or promoted
-//! property goes too.
+//! constructor assigns it - a `new Foo` or a parameter typed `Foo`. A
+//! check against `parent` counts as one against the extended class, on a
+//! declared type alone, as in Rector.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass, StmtIf};
@@ -45,6 +45,7 @@ impl RemoveTypedPropertyDeadInstanceOf {
         };
         let types = initialized_property_types(class_node, self.class_registry.as_deref());
         let typed = typed_or_promoted_properties(class);
+        let parent = class_name(class.extends.as_ref());
         if types.is_empty() && typed.is_empty() {
             return;
         }
@@ -65,7 +66,7 @@ impl RemoveTypedPropertyDeadInstanceOf {
             inspect(body, &mut |node| match node {
                 Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => false,
                 Node::StmtIf(if_node) => {
-                    let branch = self.branch(if_node, &types, &typed);
+                    let branch = self.branch(if_node, &types, &typed, parent.as_deref());
                     if branch != Branch::Keep {
                         dead.insert(address(if_node), branch);
                     }
@@ -77,7 +78,13 @@ impl RemoveTypedPropertyDeadInstanceOf {
     }
 
     /// Which part of an `if` without elseif or else survives.
-    fn branch(&self, if_node: &StmtIf<'_>, types: &HashMap<String, String>, typed: &HashSet<&str>) -> Branch {
+    fn branch(
+        &self,
+        if_node: &StmtIf<'_>,
+        types: &HashMap<String, String>,
+        typed: &HashMap<&str, String>,
+        parent: Option<&str>,
+    ) -> Branch {
         if if_node.else_if.as_ref().is_some_and(|else_if| !else_if.is_empty()) || if_node.r#else.is_some() {
             return Branch::Keep;
         }
@@ -87,9 +94,10 @@ impl RemoveTypedPropertyDeadInstanceOf {
         let Some(name) = propertyinit::this_property_name(instance_of.expr.as_ref()) else {
             return Branch::Keep;
         };
-        // Rector types the name `parent` as mixed, a supertype of anything
         let dead = if is_parent_name(instance_of.class.as_ref()) {
-            typed.contains(name)
+            parent
+                .zip(typed.get(name))
+                .is_some_and(|(parent, declared)| implies(declared, parent, self.class_registry.as_deref()))
         } else {
             class_name(instance_of.class.as_ref()).is_some_and(|checked| {
                 types
@@ -139,19 +147,20 @@ fn is_parent_name(name: Option<&Node<'_>>) -> bool {
     matches!(name.parts.as_deref(), Some([Node::NamePart(part)]) if text(part.value).eq_ignore_ascii_case("parent"))
 }
 
-/// The names of the non-static properties the class declares with a type, and of its promoted ones.
-fn typed_or_promoted_properties<'a>(class: &StmtClass<'a>) -> HashSet<&'a str> {
-    let mut names = HashSet::new();
+/// The class each non-static or promoted property is declared with, by property name.
+fn typed_or_promoted_properties<'a>(class: &StmtClass<'a>) -> HashMap<&'a str, String> {
+    let mut names = HashMap::new();
     for statement in class.stmts.iter().flatten() {
         match statement {
-            Node::StmtPropertyList(list)
-                if list.r#type.is_some() && !propertyinit::has_modifier(list.modifiers.as_deref(), "static") =>
-            {
+            Node::StmtPropertyList(list) if !propertyinit::has_modifier(list.modifiers.as_deref(), "static") => {
+                let Some(declared) = class_name(list.r#type.as_ref()) else {
+                    continue;
+                };
                 for property in list.props.iter().flatten() {
                     if let Node::StmtProperty(property) = property
                         && let Some(name) = propertyinit::variable_name(property.var.as_ref())
                     {
-                        names.insert(name);
+                        names.insert(name, declared.clone());
                     }
                 }
             }
@@ -163,8 +172,9 @@ fn typed_or_promoted_properties<'a>(class: &StmtClass<'a>) -> HashSet<&'a str> {
                             .as_ref()
                             .is_some_and(|modifiers| !modifiers.is_empty())
                         && let Some(name) = propertyinit::variable_name(parameter.var.as_ref())
+                        && let Some(declared) = class_name(parameter.r#type.as_ref())
                     {
-                        names.insert(name);
+                        names.insert(name, declared);
                     }
                 }
             }
@@ -340,7 +350,7 @@ final class SomeClass
     }
 
     #[test]
-    fn drops_a_check_against_parent_on_any_typed_property() {
+    fn drops_a_check_against_the_extended_class_as_parent() {
         check(
             r#"<?php
 namespace App;
@@ -349,20 +359,15 @@ class Command
 }
 final class LazyCommand extends Command
 {
-    private \Closure|\stdClass $command;
+    private Command $command;
+    private \Closure|Command $either;
     private int $count;
-    private $untyped;
-    public function __construct(\Closure $commandFactory)
-    {
-        $this->command = $commandFactory;
-        $this->count = 1;
-    }
     public function run(): void
     {
         if ($this->command instanceof parent) {
             echo 1;
         }
-        if ($this->untyped instanceof parent) {
+        if ($this->either instanceof parent) {
             echo 2;
         }
         if (!$this->count instanceof parent) {
@@ -377,19 +382,17 @@ class Command
 }
 final class LazyCommand extends Command
 {
-    private \Closure|\stdClass $command;
+    private Command $command;
+    private \Closure|Command $either;
     private int $count;
-    private $untyped;
-    public function __construct(\Closure $commandFactory)
-    {
-        $this->command = $commandFactory;
-        $this->count = 1;
-    }
     public function run(): void
     {
         echo 1;
-        if ($this->untyped instanceof parent) {
+        if ($this->either instanceof parent) {
             echo 2;
+        }
+        if (!$this->count instanceof parent) {
+            echo 3;
         }
     }
 }"#,
