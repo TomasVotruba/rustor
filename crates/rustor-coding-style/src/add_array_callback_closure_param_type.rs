@@ -3725,4 +3725,39 @@ final class Normalizer
             &expected,
         );
     }
+
+    #[test]
+    fn types_items_of_documented_arrays_passed_through_array_functions() {
+        let source = r#"<?php
+final class Repository
+{
+    public function __construct(
+        /** @var array<string> */
+        private readonly array $hosts,
+    ) {
+    }
+
+    /**
+     * @param array<int|string> $ids
+     * @param string[] $names
+     */
+    public function run(array $ids, array $names)
+    {
+        array_filter($this->hosts, fn ($host): bool => $host !== '');
+        array_map(function ($id): int { return (int) $id; }, array_unique($ids));
+        array_filter(array_unique(array_merge($names, $names)), fn ($name): bool => $name !== '');
+    }
+}"#;
+        let expected = source
+            .replace("fn ($host)", "fn (string $host)")
+            .replace("function ($id)", "function (int|string $id)")
+            .replace("fn ($name)", "fn (string $name)");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
 }

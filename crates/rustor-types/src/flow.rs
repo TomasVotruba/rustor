@@ -80,6 +80,9 @@ impl TypeMap {
             declared_call: None,
             declared_calls: HashMap::new(),
             closure_parameters: HashMap::new(),
+            callback_parameters: HashMap::new(),
+            literal_items: HashMap::new(),
+            captured: HashMap::new(),
             keep_exits: false,
             exits: None,
             kept_exits: Vec::new(),
@@ -172,7 +175,7 @@ struct Env<'a> {
     /// The expression a variable was assigned, by id.
     values: HashMap<&'a str, usize>,
     /// What calling the closure or arrow function each local holds returns, where it is known.
-    closures: HashMap<&'a str, Type>,
+    closures: HashMap<&'a str, ClosureReturn>,
     /// The array of each local built from array literals and item writes of known type, with its items: PHPStan
     /// knows them natively.
     built: HashMap<&'a str, Type>,
@@ -194,6 +197,14 @@ struct CheckedCall<'a> {
     known: Type,
 }
 
+/// What calling a closure or arrow function returns.
+#[derive(Clone, PartialEq)]
+struct ClosureReturn {
+    known: Type,
+    /// Whether that is the native type it declares, rather than one read from its body.
+    is_declared: bool,
+}
+
 /// The names, the documented types, the excluded types, the values, the closure returns and the built arrays of the
 /// variables of an [`Env`].
 type Held<'a> = (
@@ -201,7 +212,7 @@ type Held<'a> = (
     HashMap<&'a str, Type>,
     HashMap<&'a str, Vec<Atom>>,
     HashMap<&'a str, usize>,
-    HashMap<&'a str, Type>,
+    HashMap<&'a str, ClosureReturn>,
     HashMap<&'a str, Type>,
 );
 
@@ -311,7 +322,7 @@ struct Flow<'a, 's> {
     /// type or a `yield`.
     returns: Vec<Option<Type>>,
     /// What each closure and arrow function walked returns, by id, where it is known.
-    closure_returns: HashMap<usize, Type>,
+    closure_returns: HashMap<usize, ClosureReturn>,
     /// The closure, by address, a call binds next, with the object.
     binding: Option<(usize, Type)>,
     /// The type the method last called declares.
@@ -320,6 +331,13 @@ struct Flow<'a, 's> {
     declared_calls: HashMap<usize, Type>,
     /// The parameters of each closure and arrow function, by address: name, by reference, variadic.
     closure_parameters: HashMap<usize, Vec<(&'a str, bool, bool)>>,
+    /// The types a called method documents the parameters of a closure passed to it with, by parameter address.
+    callback_parameters: HashMap<usize, Type>,
+    /// The type of each item of the array literals assigned to a variable, by its key as written, by the id of the
+    /// literal.
+    literal_items: HashMap<usize, Vec<(String, Type)>>,
+    /// The array literal each variable the closure walked takes by value held, by id.
+    captured: HashMap<&'a str, usize>,
     /// Whether the next function walked keeps the paths leaving it, for the by-reference uses of a closure.
     keep_exits: bool,
     /// The paths leaving the function walked by a `return`, where kept.
@@ -364,7 +382,21 @@ impl<'a> Flow<'a, '_> {
     }
 
     fn read(&self, name: &str) -> Option<Type> {
-        self.env.as_ref()?.variable(name)
+        Some(self.normalized(self.env.as_ref()?.variable(name)?))
+    }
+
+    /// The type without the classes another class of the union is a parent of, as PHPStan writes it.
+    fn normalized(&self, known: Type) -> Type {
+        let is_class = |atom: &&Atom| matches!(atom, Atom::Class(_));
+        if known.atoms().iter().filter(is_class).count() < 2 {
+            return known;
+        }
+        known.keep(|atom| {
+            !known
+                .atoms()
+                .iter()
+                .any(|parent| parent != atom && self.is_instance(atom, parent) && !self.is_instance(parent, atom))
+        })
     }
 
     /// Writes a variable; None stops knowing its type.

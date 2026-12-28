@@ -34,6 +34,13 @@ impl<'a> Flow<'a, '_> {
             {
                 return self.call(Some(receiver), None, "__invoke", arguments);
             }
+            if !self.aside {
+                if self.calls_declared_closure(call.function.as_ref()) {
+                    self.natively_declared_calls.insert(node_id(expr));
+                } else {
+                    self.natively_declared_calls.remove(&node_id(expr));
+                }
+            }
             let returned = self
                 .held_name_call(call.function.as_ref())
                 .filter(|_| !is_first_class_callable(arguments.unwrap_or_default()));
@@ -79,6 +86,7 @@ impl<'a> Flow<'a, '_> {
             .or_else(|| self.array_keys(name, arguments))
             .or_else(|| self.flipped(name, arguments))
             .or_else(|| self.subset(name, arguments))
+            .or_else(|| self.merged(name, arguments))
             .or_else(|| mapped(expr))
             .or_else(|| nativefunction::documented_return_type(name).and_then(Type::parse));
         self.document(expr, documented);
@@ -266,6 +274,9 @@ impl<'a> Flow<'a, '_> {
             .as_ref()
             .zip(self.signatures)
             .and_then(|(receiver, signatures)| signatures.declared_method(&receiver.class_name, name));
+        if let (Some(receiver), Some(declared)) = (&receiver, declared) {
+            self.type_callbacks(receiver, declared, arguments);
+        }
         self.method_arguments(declared, name, arguments);
         if is_first_class_callable(arguments.unwrap_or_default()) {
             return Some(Atom::class("Closure").into());
@@ -353,7 +364,36 @@ impl<'a> Flow<'a, '_> {
         )
     }
 
-    /// The array a method documents in terms of its templates, each read as the class a `Foo::class` argument names
+    /// Types the parameters of the closures passed for a `Closure(static, int): T` parameter by what it documents.
+    fn type_callbacks(&mut self, receiver: &Receiver, declared: &Method, arguments: Option<&[Node<'a>]>) {
+        let Some((templated, arguments)) = declared
+            .doc_return_templated
+            .as_ref()
+            .filter(|templated| !templated.callbacks.is_empty())
+            .zip(positional_arguments(arguments.unwrap_or_default()))
+        else {
+            return;
+        };
+        for (_, position, types) in &templated.callbacks {
+            let parameters = match arguments.get(*position).and_then(|argument| argument.expr.as_ref()) {
+                Some(Node::ExprClosure(closure)) => closure.params.as_deref(),
+                Some(Node::ExprArrowFunction(function)) => function.params.as_deref(),
+                _ => None,
+            };
+            for (parameter, known) in parameters.unwrap_or_default().iter().zip(types) {
+                let known = match known.as_str() {
+                    "static" | "self" | "$this" => Some(Atom::class(&receiver.class_name).into()),
+                    known => Type::parse(known),
+                };
+                if let Some(known) = known {
+                    self.callback_parameters.insert(node_id(parameter), known);
+                }
+            }
+        }
+    }
+
+    /// The array a method documents in terms of its templates, each read as what the closure passed for a
+    /// `Closure(): T` parameter returns, as the class a `Foo::class` argument names
     /// for a `class-string<T>` parameter, else as its bound; a conditional on a parameter by whether it is null.
     fn templated_return(&self, templated: &TemplatedReturn, arguments: Option<&[Node<'a>]>) -> Option<Type> {
         let arguments = positional_arguments(arguments.unwrap_or_default())?;
@@ -375,6 +415,9 @@ impl<'a> Flow<'a, '_> {
             None => &templated.returned,
         };
         let replace = |name: &str| {
+            if let Some((_, position, _)) = templated.callbacks.iter().find(|(template, ..)| template == name) {
+                return Some(argument(*position).and_then(|closure| self.documented_closure_return(closure)));
+            }
             let (_, position, bound) = templated.templates.iter().find(|(template, ..)| template == name)?;
             let passed = position.and_then(argument).and_then(|expr| self.passed_class(expr));
             Some(match passed {
@@ -384,6 +427,51 @@ impl<'a> Flow<'a, '_> {
         };
         let array = Type::parse(returned)?.replace_classes(&replace)?;
         matches!(array.atoms(), [Atom::Array(Some(_))]).then_some(array)
+    }
+
+    /// What PHPStan reads the closure or arrow function walked as returning, its documented parameters followed.
+    fn documented_closure_return(&self, closure: &Node<'a>) -> Option<Type> {
+        if let Some(returned) = self.closure_returns.get(&node_id(closure)) {
+            return Some(returned.known.clone());
+        }
+        let known = |expr: &Node<'a>| {
+            let id = node_id(expr);
+            self.documented.get(&id).or_else(|| self.types.get(&id)).cloned()
+        };
+        match closure {
+            Node::ExprArrowFunction(function) => known(function.expr.as_ref()?),
+            // a single `return` on every path
+            Node::ExprClosure(closure) => match closure.stmts.as_deref()? {
+                [Node::StmtReturn(statement)] => known(statement.expr.as_ref()?),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// The native type the method of a documented object declares, as PHPStan reads a call on it.
+    pub(super) fn native_return(&self, object: &Type, method: Option<&Node<'_>>) -> Option<Type> {
+        let receiver = self.receiver(object)?;
+        let declared = self
+            .signatures?
+            .declared_method(&receiver.class_name, identifier_name(method)?)?;
+        if declared.returns_template || declared.doc_return_templated.is_some() {
+            return None;
+        }
+        let known = Type::parse(&declared.return_type.source)?;
+        let own = Atom::class(&receiver.class_name);
+        let atoms = known.atoms().iter();
+        Some(
+            atoms
+                .map(|atom| {
+                    if *atom == Atom::Static {
+                        own.clone()
+                    } else {
+                        atom.clone()
+                    }
+                })
+                .collect(),
+        )
     }
 
     /// The class a `class-string<T>` argument names: `Foo::class` or a value known to be one, None inside for a class

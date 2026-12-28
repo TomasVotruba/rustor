@@ -7,7 +7,7 @@ use php_parser::ast::{ExprArray, Node};
 use php_parser::visitor::nsresolver::resolved_name;
 
 use super::expressions::keep_math;
-use super::{Atom, Flow, Items, Type};
+use super::{Atom, Flow, Items, Place, Type};
 use crate::callarg::{is_first_class_callable, positional_arguments};
 use crate::funccall::single_name_part;
 use crate::nativefunction;
@@ -36,6 +36,11 @@ impl<'a> Flow<'a, '_> {
             .filter(|documented| self.types.get(&node_id(value)) != Some(documented))
             .or_else(|| is_empty.then(|| Atom::Array(Some(Rc::new(empty))).into()));
         let built = self.built_array(value);
+        if let Node::ExprArray(array) = value
+            && let Some(items) = self.literal_item_types(array)
+        {
+            self.literal_items.insert(node_id(value), items);
+        }
         match self.iterated_items(value) {
             Some(items) => self.iterated.insert(node_id(value), items),
             None => self.iterated.remove(&node_id(value)),
@@ -135,6 +140,70 @@ impl<'a> Flow<'a, '_> {
         }
     }
 
+    /// The type of each item of a walked array literal by its key as written, `0` for the first of a list; None with
+    /// a key that is no literal, a spread or an item of unknown type.
+    fn literal_item_types(&self, array: &ExprArray<'a>) -> Option<Vec<(String, Type)>> {
+        let mut items = Vec::new();
+        let mut next_index = 0;
+        for item in array.items.iter().flatten() {
+            let Node::ExprArrayItem(item) = item else {
+                return None;
+            };
+            // the slot after a trailing comma
+            let Some(value) = &item.val else {
+                continue;
+            };
+            if item.ellipsis_tkn.is_some() || item.ampersand_tkn.is_some() {
+                return None;
+            }
+            let key = match &item.key {
+                None => {
+                    next_index += 1;
+                    (next_index - 1).to_string()
+                }
+                Some(Node::ScalarLnumber(literal)) => {
+                    let index: usize = text(literal.value).parse().ok()?;
+                    next_index = next_index.max(index + 1);
+                    index.to_string()
+                }
+                Some(Node::ScalarString(literal)) => text(literal.value).to_string(),
+                Some(_) => return None,
+            };
+            items.push((key, self.types.get(&node_id(value))?.base()));
+        }
+        Some(items)
+    }
+
+    /// The type of an item a literal key reads of an array literal the closure walked took by value, `$expected[0]`,
+    /// as long as nothing changed it there.
+    pub(super) fn captured_item(&self, expr: &Node<'a>) -> Option<Type> {
+        let Some(Place::Item(variable, key)) = Place::item(expr) else {
+            return None;
+        };
+        let items = self.literal_items.get(self.captured.get(variable)?)?;
+        let built = self.env.as_ref()?.built.get(variable)?;
+        let [Atom::Array(Some(known))] = built.atoms() else {
+            return None;
+        };
+        let written = items
+            .iter()
+            .fold(Type::never(), |written, (_, item)| written.union(item));
+        if known.value.as_ref().map(Type::base) != Some(written) {
+            return None;
+        }
+        // the last of two items under one key wins
+        let (_, item) = items.iter().rev().find(|(item_key, _)| item_key == key)?;
+        Some(item.clone())
+    }
+
+    /// What PHPStan reads the items of a walked array as by its docblock, for a `foreach` over it.
+    pub(super) fn documented_item(&self, expr: &Node<'a>) -> Option<Type> {
+        match self.documented_value(expr)?.atoms() {
+            [Atom::Array(Some(items))] => items.value.clone().filter(|value| !value.is_never()),
+            _ => None,
+        }
+    }
+
     /// The type of an item a non-literal key reads of a local built from literals, none of an empty one.
     pub(super) fn built_item(&self, array: Option<&Node<'a>>, key: Option<&Node<'a>>) -> Option<Type> {
         let (Some(Node::ExprVariable(variable)), Some(key)) = (array, key) else {
@@ -206,7 +275,7 @@ impl<'a> Flow<'a, '_> {
         };
         let name = identifier_name(variable.name.as_ref())?;
         if let Some(returned) = self.env.as_ref()?.closures.get(name) {
-            return Some(returned.clone());
+            return Some(returned.known.clone());
         }
         let names = self.env.as_ref()?.names.get(name)?;
         let mut returned = names.iter().map(|name| {
@@ -217,6 +286,17 @@ impl<'a> Flow<'a, '_> {
         });
         let first = returned.next()??;
         returned.all(|other| other == Some(first)).then(|| Type::parse(first))?
+    }
+
+    /// Whether a call of a variable is typed by the native return type of the closure it holds.
+    pub(super) fn calls_declared_closure(&self, function: Option<&Node<'a>>) -> bool {
+        let name = match function {
+            Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()),
+            _ => None,
+        };
+        name.zip(self.env.as_ref())
+            .and_then(|(name, env)| env.closures.get(name))
+            .is_some_and(|returned| returned.is_declared)
     }
 
     /// The classes `new` makes of a class name the expression gives: a literal, or a variable each path assigned one.
@@ -321,16 +401,33 @@ impl<'a> Flow<'a, '_> {
         Some(Atom::Array(Some(Rc::new(items))).into())
     }
 
-    /// What PHPStan reads `array_diff()` and alike as with the items of the first array known: those items, under
-    /// the same keys.
+    /// What PHPStan reads `array_merge()` as with the items of every array known: the items of all.
+    pub(super) fn merged(&self, name: &str, arguments: Option<&[Node<'a>]>) -> Option<Type> {
+        if !name.trim_start_matches('\\').eq_ignore_ascii_case("array_merge") {
+            return None;
+        }
+        let arrays = positional_arguments(arguments?)?
+            .iter()
+            .map(|argument| {
+                let array = self.documented_value(argument.expr.as_ref()?)?;
+                matches!(array.atoms(), [Atom::Array(Some(_))]).then_some(array)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        arrays.into_iter().reduce(|merged, array| merged.union(&array))
+    }
+
+    /// What PHPStan reads `array_unique()`, `array_diff()` and alike as with the items of the first array known: those
+    /// items, under the same keys.
     pub(super) fn subset(&self, name: &str, arguments: Option<&[Node<'a>]>) -> Option<Type> {
         let name = name.trim_start_matches('\\').to_ascii_lowercase();
         if !SUBSET_FUNCTIONS.contains(&name.as_str()) {
             return None;
         }
         let arguments = positional_arguments(arguments?)?;
-        let [array, _, ..] = arguments.as_slice() else {
-            return None;
+        let array = match arguments.as_slice() {
+            [array] if name == "array_unique" => array,
+            [array, _, ..] => array,
+            _ => return None,
         };
         let array = self.documented_value(array.expr.as_ref()?)?;
         matches!(array.atoms(), [Atom::Array(Some(_))]).then_some(array)
@@ -404,6 +501,7 @@ const SUBSET_FUNCTIONS: &[&str] = &[
     "array_diff_key",
     "array_intersect",
     "array_intersect_key",
+    "array_unique",
 ];
 
 /// The names a string literal, a `Foo::class` of a named class, or a ternary of them, gives.

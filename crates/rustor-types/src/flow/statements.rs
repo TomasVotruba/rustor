@@ -6,6 +6,7 @@ use std::rc::Rc;
 use php_parser::ast::{Node, StmtClassConstList, StmtForeach, StmtSwitch, StmtTry};
 use php_parser::visitor::nsresolver::resolved_name;
 
+use super::expressions::variable_name;
 use super::facts::Facts;
 use super::{Atom, ClassScope, Env, Flow, Items, Jump, Place, Type, join};
 use crate::boolexpr;
@@ -287,6 +288,12 @@ impl<'a> Flow<'a, '_> {
         let item = iterated.filter(|known| known.is(&Atom::class("DirectoryIterator")));
         // a reference may be written through
         let item = item.or_else(|| value.filter(|_| foreach.ampersand_tkn.is_none()));
+        let documented = foreach
+            .expr
+            .as_ref()
+            .filter(|_| item.is_none() && foreach.ampersand_tkn.is_none())
+            .and_then(|expr| self.documented_item(expr))
+            .zip(variable_name(foreach.var.as_ref()).filter(|name| self.facts.tracks(name)));
         self.repeat(
             |flow| {
                 let leave = flow.env.clone();
@@ -296,6 +303,9 @@ impl<'a> Flow<'a, '_> {
                 if let Some(target) = &foreach.var {
                     // a directory iterator hands out itself
                     flow.assign(target, item.clone(), None);
+                }
+                if let (Some((documented, name)), Some(env)) = (&documented, &mut flow.env) {
+                    env.documented.insert(name, documented.clone());
                 }
                 (flow.env.take(), leave)
             },
@@ -707,6 +717,13 @@ impl<'a> Flow<'a, '_> {
                 }
                 declared = Some(Atom::ARRAY.into());
             }
+            if declared.is_none()
+                && parameter.r#type.is_none()
+                && parameter.ampersand_tkn.is_none()
+                && let Some(documented) = self.callback_parameters.get(&node_id(node))
+            {
+                env.documented.insert(name, documented.clone());
+            }
             env.maybe_undefined.remove(name);
             if let Some(target) = &parameter.var {
                 self.record_bound(target, declared.clone());
@@ -780,7 +797,7 @@ fn property_name(variable: Option<&Node<'_>>) -> Option<String> {
     )
 }
 
-fn declared_type(node: Option<&Node<'_>>, class: &ClassScope) -> Option<Type> {
+pub(super) fn declared_type(node: Option<&Node<'_>>, class: &ClassScope) -> Option<Type> {
     let (node, nullable) = match node? {
         Node::Nullable(nullable) => (nullable.expr.as_ref()?, true),
         node => (node, false),

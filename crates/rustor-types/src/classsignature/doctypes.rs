@@ -128,6 +128,41 @@ fn templated_return(
         return None;
     }
     let parsed = crate::docblock::parse(doc);
+    let callbacks = templates
+        .iter()
+        .filter_map(|(name, _)| {
+            tags.iter().filter(|tag| tag.name.ends_with("param")).find_map(|tag| {
+                // `callable(int): T $callback` or without the space
+                let (callable, rest) = tag.r#type.rsplit_once(':')?;
+                let (returned, variable) = match rest {
+                    "" => tag.description.split_once(' ')?,
+                    returned => (returned, tag.variable.as_str()),
+                };
+                let variable = variable.split_whitespace().next()?;
+                let taken = callable.trim_end().strip_suffix(')')?;
+                let (base, taken) = taken.split_once('(')?;
+                let is_callable = matches!(
+                    base.trim_start_matches('\\').to_lowercase().as_str(),
+                    "closure" | "callable"
+                );
+                if !is_callable || returned.trim() != *name {
+                    return None;
+                }
+                let taken = split_top_level(taken, ',')
+                    .into_iter()
+                    .map(|known| match known.trim() {
+                        relative @ ("static" | "self" | "$this") => relative.to_string(),
+                        known => read(known).unwrap_or_default(),
+                    })
+                    .collect();
+                Some((
+                    name.to_string(),
+                    position(variable.trim_start_matches(['&', '.']))?,
+                    taken,
+                ))
+            })
+        })
+        .collect();
     let templates = templates
         .iter()
         .map(|(name, bound)| {
@@ -153,6 +188,7 @@ fn templated_return(
         returned,
         when_null,
         templates,
+        callbacks,
     })
 }
 
@@ -505,8 +541,8 @@ pub(super) fn extends_arguments(class_doc: &str, parent: &str, imports: &Imports
         .collect()
 }
 
-/// Records the constructor's `@param` type of each property it promotes without hooks, as the flow pass reads it,
-/// generics kept, class names fully qualified.
+/// Records the type of each property the constructor promotes without hooks, by a `@var` above it or else the `@param`
+/// of the constructor, as the flow pass reads it, generics kept, class names fully qualified.
 pub(super) fn record_promoted_var_types(
     var_types: &mut HashMap<String, String>,
     constructor: &StmtClassMethod<'_>,
@@ -516,9 +552,6 @@ pub(super) fn record_promoted_var_types(
     let carrier = first_carrier(constructor.attr_groups.as_deref(), constructor.modifiers.as_deref())
         .or(constructor.function_tkn);
     let doc = last_doc_comment(carrier);
-    if doc.is_empty() {
-        return;
-    }
     let resolve = |name: &str| match name.strip_prefix('\\') {
         Some(rest) => rest.to_string(),
         None => imports.resolve(name).unwrap_or_else(|| name.to_string()),
@@ -542,6 +575,15 @@ pub(super) fn record_promoted_var_types(
         let Some(name) = identifier_name(variable.name.as_ref()) else {
             continue;
         };
+        let own_doc = last_doc_comment(first_carrier(
+            parameter.attr_groups.as_deref(),
+            parameter.modifiers.as_deref(),
+        ));
+        let own = ["@phpstan-var", "@psalm-var", "@var"]
+            .iter()
+            .find_map(|tag| tag_type_text(own_doc, tag))
+            .and_then(|type_text| bound_templates(type_text, &templates))
+            .and_then(|type_text| flow::Type::parse_doc(&type_text, &resolve));
         let tags: Vec<_> = doc.split('\n').filter_map(crate::docblock::parse_tag_line).collect();
         let documented = ["@phpstan-param", "@psalm-param", "@param"]
             .iter()
@@ -553,7 +595,7 @@ pub(super) fn record_promoted_var_types(
                     .and_then(|tag| bound_templates(&tag.r#type, &templates))
                     .and_then(|type_text| flow::Type::parse_doc(&type_text, &resolve))
             });
-        if let Some(documented) = documented {
+        if let Some(documented) = own.or(documented) {
             var_types.insert(
                 name.strip_prefix('$').unwrap_or(name).to_string(),
                 documented.members().join("|"),
