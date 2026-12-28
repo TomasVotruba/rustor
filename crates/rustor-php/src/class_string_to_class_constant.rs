@@ -11,7 +11,8 @@
 //!
 //! A known class named inside a longer string is cut out too, so `'Call
 //! "App\Order::run()"'` becomes `'Call "' . \App\Order::class . '::run()"'`,
-//! wherever a concatenation reads the same as the string.
+//! wherever a concatenation reads the same as the string. A text passed to
+//! `__()` stays whole, as its translation is found by the literal string.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -29,7 +30,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope;
 use rustor_base::rule::internal::enumcollector::EnumCollector;
 use rustor_base::rule::internal::fnmatch::fnmatch;
-use rustor_base::rule::internal::nodeutil::{identifier, node_id, text};
+use rustor_base::rule::internal::nodeutil::{identifier, identifier_name, node_id, text};
 use rustor_base::rule::internal::nodewalk::{bracketed, inspect, replace};
 use rustor_base::rule::internal::tokens::{self, Trivia};
 
@@ -134,7 +135,7 @@ impl ClassStringToClassConstant {
     ) {
         if let (Node::ScalarString(string), Some(parent)) = (node, parent) {
             let key = node_id(node);
-            if !facts.is_a_arguments.contains(&key) {
+            if !facts.is_a_arguments.contains(&key) && !facts.translated_texts.contains(&key) {
                 let enclosing = facts.enclosing_classes.get(&key).copied().unwrap_or_default();
                 if let Some(plan) = self.member_reference(node, string, parent, enclosing, &facts.known_names) {
                     plans.insert(key, plan);
@@ -271,6 +272,7 @@ impl Rule for ClassStringToClassConstant {
             let facts = Facts {
                 known_names: collect_known_names(root),
                 is_a_arguments: collect_is_a_arguments(root),
+                translated_texts: collect_translated_texts(root),
                 enclosing_classes: collect_enclosing_classes(root),
             };
             let mut plans = HashMap::new();
@@ -340,6 +342,7 @@ impl Rule for ClassStringToClassConstant {
 struct Facts<'n> {
     known_names: KnownNames,
     is_a_arguments: HashSet<usize>,
+    translated_texts: HashSet<usize>,
     enclosing_classes: HashMap<usize, &'n str>,
 }
 
@@ -550,6 +553,51 @@ fn collect_is_a_arguments(root: &Node<'_>) -> HashSet<usize> {
 
 /// The last part of a called function's name, or "" for a call through a
 /// variable or a closure.
+/// The strings of the text passed to `__()`, a function or a method, which must
+/// stay literal, as the whole text is the key of its translation.
+fn collect_translated_texts(root: &Node<'_>) -> HashSet<usize> {
+    let mut texts = HashSet::new();
+    inspect(root, &mut |node| {
+        let (name, args) = match node {
+            Node::ExprFunctionCall(call) => (last_name_part(call.function.as_ref()), &call.args),
+            Node::ExprMethodCall(call) => (identifier_name(call.method.as_ref()).unwrap_or_default(), &call.args),
+            Node::ExprNullsafeMethodCall(call) => {
+                (identifier_name(call.method.as_ref()).unwrap_or_default(), &call.args)
+            }
+            Node::ExprStaticCall(call) => (identifier_name(call.call.as_ref()).unwrap_or_default(), &call.args),
+            _ => return true,
+        };
+        if name == "__"
+            && let Some(Node::Argument(argument)) = args.iter().flatten().next()
+            && let Some(text) = argument.expr.as_ref()
+        {
+            collect_joined_strings(text, &mut texts);
+        }
+        true
+    });
+    texts
+}
+
+/// Adds the string itself, or every string of a concatenation.
+fn collect_joined_strings(node: &Node<'_>, strings: &mut HashSet<usize>) {
+    match node {
+        Node::ScalarString(_) => {
+            strings.insert(node_id(node));
+        }
+        Node::ExprBinaryConcat(concat) => {
+            for operand in [concat.left.as_ref(), concat.right.as_ref()].into_iter().flatten() {
+                collect_joined_strings(operand, strings);
+            }
+        }
+        Node::ExprBrackets(brackets) => {
+            if let Some(expr) = brackets.expr.as_ref() {
+                collect_joined_strings(expr, strings);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn last_name_part<'a>(node: Option<&Node<'a>>) -> &'a str {
     let parts = match node {
         Some(Node::Name(name)) => name.parts.as_deref(),
@@ -1166,6 +1214,21 @@ mod tests {
     fn leaves_an_is_a_argument_as_rector_does() {
         let source = "<?php use App\\Order; $isOrder = is_a($value, 'App\\Order', true);";
         check(source, source);
+    }
+
+    /// MahoCommerce/maho `Mage/Core/Model/Config/Data.php`: the translation is found by the whole text.
+    #[test]
+    fn leaves_a_translated_text() {
+        let source = r#"<?php use App\Order; __('Not an App\Order'); $this->__('Not an "\App\Order".'); $this?->__('App\Order'); Mage::helper('core')->__('Not ' . ('an ' . 'App\Order::run')); Helper::__('App\Order::' . $name);"#;
+        check(source, source);
+    }
+
+    #[test]
+    fn cuts_a_class_out_of_a_value_put_into_a_translated_text() {
+        check(
+            r#"<?php use App\Order; $this->__('Missing %s', 'the App\Order', $this->get('App\Order'));"#,
+            r#"<?php use App\Order; $this->__('Missing %s', 'the ' . \App\Order::class, $this->get(\App\Order::class));"#,
+        );
     }
 
     #[test]
