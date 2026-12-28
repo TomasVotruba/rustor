@@ -34,6 +34,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::arraydoc::class_name;
 use rustor_base::rule::internal::boolexpr;
 use rustor_base::rule::internal::callarg::is_first_class_callable;
+use rustor_base::rule::internal::doctrine::doc_comment;
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::methodreturn::{
@@ -112,9 +113,9 @@ impl Rule for AddArrowFunctionReturnType {
         let captured = captured_variables(root);
         let items = array_map_items(root);
         let replacement_callbacks = replacement_callbacks(root);
-        let passed = passed_arrow_functions(root);
         let no_scope = Scope::default();
         let flow = context.types(root, self.collector.as_deref());
+        let passed = passed_callbacks(root, &flow);
 
         let mut types = HashMap::new();
         inspect(root, &mut |node| {
@@ -395,7 +396,7 @@ impl MappedItems {
 
 /// Whether the expression is `str_replace()` or `str_ireplace()` on an untyped parameter, which PHPStan reads as
 /// mixed and types the call as it declares, `array|string`.
-fn replaces_in_mixed(expr: &Node<'_>, resolver: &TypeResolver<'_>) -> bool {
+pub(crate) fn replaces_in_mixed(expr: &Node<'_>, resolver: &TypeResolver<'_>) -> bool {
     let Node::ExprFunctionCall(call) = expr else {
         return false;
     };
@@ -408,18 +409,81 @@ fn replaces_in_mixed(expr: &Node<'_>, resolver: &TypeResolver<'_>) -> bool {
         && subject(call, 2).is_some_and(|subject| resolver.is_untyped_parameter(subject))
 }
 
-/// The arrow functions, by address, passed to a call as an argument.
-fn passed_arrow_functions(root: &Node<'_>) -> HashSet<usize> {
+/// The arrow functions and closures, by address, passed to a call as an argument, whose parameters PHPStan may type
+/// by the call. Not the callback of `array_map()` over an array parameter of unknown items, which PHPStan reads as
+/// mixed.
+pub(crate) fn passed_callbacks(root: &Node<'_>, flow: &TypeMap) -> HashSet<usize> {
     let mut passed = HashSet::new();
     inspect(root, &mut |node| {
         if let Node::Argument(argument) = node
-            && let Some(Node::ExprArrowFunction(arrow_function)) = &argument.expr
+            && let Some(address) = argument.expr.as_ref().and_then(callback_address)
         {
-            passed.insert(std::ptr::from_ref::<ExprArrowFunction<'_>>(arrow_function) as usize);
+            passed.insert(address);
+        }
+        true
+    });
+    inspect(root, &mut |node| {
+        let (params, statements) = match node {
+            Node::StmtFunction(function) => (function.params.as_deref(), function.stmts.as_deref()),
+            Node::StmtClassMethod(method) => match &method.stmt {
+                Some(Node::StmtStmtList(body)) => (method.params.as_deref(), body.stmts.as_deref()),
+                _ => return true,
+            },
+            _ => return true,
+        };
+        let statements = statements.unwrap_or_default();
+        let documented = doc_comment(node);
+        let written = |name: &str| statements.iter().any(|statement| is_written(statement, name));
+        let arrays: HashSet<String> = parameter_types(params.unwrap_or_default(), &written)
+            .into_iter()
+            .filter(|(name, type_name)| type_name == "array" && documents_plain_array(documented, name))
+            .map(|(name, _)| name)
+            .collect();
+        if arrays.is_empty() {
+            return true;
+        }
+        for statement in statements {
+            inspect(statement, &mut |node| {
+                if let Some(call) = funccall::named(node, "array_map", 2)
+                    && let Some(address) = subject(call, 0).and_then(callback_address)
+                    && let Some(items @ Node::ExprVariable(variable)) = subject(call, 1)
+                    && identifier_name(variable.name.as_ref()).is_some_and(|name| arrays.contains(name))
+                    && flow
+                        .documented(items)
+                        .is_some_and(|known| known.atoms() == [Atom::ARRAY])
+                {
+                    passed.remove(&address);
+                }
+                !matches!(
+                    node,
+                    Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_)
+                ) || std::ptr::eq(node, statement)
+            });
         }
         true
     });
     passed
+}
+
+/// Whether every `@param` tag of the doc comment naming the parameter, with its `$`, types it as a plain `array`.
+fn documents_plain_array(doc_comment: &str, name: &str) -> bool {
+    doc_comment.lines().all(|line| {
+        let mut words = line.trim_start().trim_start_matches(['/', '*']).split_whitespace();
+        let (Some(tag), Some(type_name)) = (words.next(), words.next()) else {
+            return true;
+        };
+        !(tag.starts_with('@') && tag.ends_with("param") && line.split_whitespace().any(|word| word == name))
+            || type_name.eq_ignore_ascii_case("array")
+    })
+}
+
+/// The address of an arrow function or a closure.
+fn callback_address(expr: &Node<'_>) -> Option<usize> {
+    match expr {
+        Node::ExprArrowFunction(callback) => Some(std::ptr::from_ref::<ExprArrowFunction<'_>>(callback) as usize),
+        Node::ExprClosure(callback) => Some(std::ptr::from_ref::<ExprClosure<'_>>(callback) as usize),
+        _ => None,
+    }
 }
 
 /// The arrow functions, by address, passed to `preg_replace_callback()` or in the array of
@@ -2888,5 +2952,58 @@ class NodeBuilder implements NodeParentInterface
             "<?php\n$c = array_map(static fn ($line) => $line ? '    '.$line : $line, explode(\"\\n\", $c));\n$p = array_map(fn ($p) => $p, preg_split('/,/', $c));",
             "<?php\n$c = array_map(static fn ($line): string => $line ? '    '.$line : $line, explode(\"\\n\", $c));\n$p = array_map(fn ($p) => $p, preg_split('/,/', $c));",
         );
+    }
+
+    #[test]
+    fn types_a_replacement_in_a_mixed_parameter_as_declared() {
+        // laravel/framework src/Illuminate/Validation/Validator.php: PHPStan reads `$field` as mixed; over a
+        // documented or known array it reads the items, which the rule leaves alone
+        let source = r#"<?php
+final class Validator
+{
+    public function replace(array $parameters)
+    {
+        $a = fn ($field) => str_replace('a', 'b', $field);
+        $b = array_map(fn ($field) => str_replace('a', 'b', $field), $parameters);
+    }
+
+    /**
+     * @param string[] $parameters
+     */
+    public function documented(array $parameters)
+    {
+        $c = array_map(fn ($field) => str_replace('a', 'b', $field), $parameters);
+    }
+
+    public function exploded(array $parameters)
+    {
+        $parameters = explode(',', 'a,b');
+        $d = array_map(fn ($field) => str_replace('a', 'b', $field), $parameters);
+    }
+}"#;
+        let expected = r#"<?php
+final class Validator
+{
+    public function replace(array $parameters)
+    {
+        $a = fn ($field): array|string => str_replace('a', 'b', $field);
+        $b = array_map(fn ($field): array|string => str_replace('a', 'b', $field), $parameters);
+    }
+
+    /**
+     * @param string[] $parameters
+     */
+    public function documented(array $parameters)
+    {
+        $c = array_map(fn ($field) => str_replace('a', 'b', $field), $parameters);
+    }
+
+    public function exploded(array $parameters)
+    {
+        $parameters = explode(',', 'a,b');
+        $d = array_map(fn ($field) => str_replace('a', 'b', $field), $parameters);
+    }
+}"#;
+        assert_rule(&AddArrowFunctionReturnType::new(None), source, expected);
     }
 }

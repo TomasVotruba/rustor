@@ -23,7 +23,8 @@
 //! return types, `null`, a property of a variable a ternary narrows with
 //! instanceof, on PHP 8.2+ also through an interface's
 //! `@phpstan-require-extends` class, else the type the flow pass proves - joined in the order they appear, as Rector
-//! does; never `mixed`. Every path must return. Requires PHP 7.0+; the `object` type
+//! does; never `mixed`. `str_replace()` on a parameter PHPStan reads as mixed is `array|string`.
+//! Every path must return. Requires PHP 7.0+; the `object` type
 //! needs 7.2+.
 
 use std::collections::{HashMap, HashSet};
@@ -60,7 +61,7 @@ use rustor_base::rule::internal::variablescope::has_hidden_access;
 use crate::add_arrow_function_return_type::{
     Members, Php, Scope, TypeResolver, array_map_items, arrow_function_scopes, declared_members, function_call_type,
     is_json_encode_throwing_branch, is_never_null, object_cast_type, object_parameter_types, parameter_types,
-    proven_members as flow_members, render, untyped_parameters,
+    passed_callbacks, proven_members as flow_members, render, replaces_in_mixed, untyped_parameters,
 };
 
 /// Types closures returning one syntax-fixed type.
@@ -141,6 +142,7 @@ impl Rule for AddClosureReturnType {
         };
         let match_callbacks = match_callbacks(root);
         let mapped_items = array_map_items(root);
+        let passed = passed_callbacks(root, &flow);
         let no_properties = PropertyTypes::new();
         let by_ref_variables = ByRefVariables::collect(root);
         let var_tagged = var_tagged_variables(root);
@@ -246,6 +248,13 @@ impl Rule for AddClosureReturnType {
                 && returns
                     .iter()
                     .all(|node| node.expr.as_ref().is_some_and(boolexpr::is_true));
+            // `str_replace()` on a parameter PHPStan reads as mixed is typed as declared
+            let replaces_mixed = !passed.contains(&address)
+                && returns.iter().all(|node| {
+                    node.expr
+                        .as_ref()
+                        .is_some_and(|expr| replaces_in_mixed(expr, &resolver))
+                });
             // every return an `(object)` cast: the one class the flow pass reads, or none
             let object_casts: Option<Vec<Option<String>>> = returns
                 .iter()
@@ -254,6 +263,7 @@ impl Rule for AddClosureReturnType {
             let type_name = match narrowed {
                 Some(narrowed) => narrowed,
                 None if only_true => Some("true".to_string()),
+                None if replaces_mixed => Some("array|string".to_string()),
                 None if object_casts.is_some() => object_casts
                     .unwrap_or_default()
                     .into_iter()
@@ -2556,7 +2566,7 @@ class Tree
     fn types_native_calls_php_narrows_by_an_argument() {
         check(
             "<?php\n$clean = function ($val) {\n    return str_replace([\"\\r\", \"\\n\"], '', $val);\n};\n$sum = function (...$args) {\n    return array_sum($args);\n};\n$keys = array_map(function (int|string $field) {\n    return preg_replace('/(\\.\\d+)+$/', '', (string)$field);\n}, $fields);\n$import = function (\\DOMNode $node) {\n    return simplexml_import_dom($node);\n};",
-            "<?php\n$clean = function ($val) {\n    return str_replace([\"\\r\", \"\\n\"], '', $val);\n};\n$sum = function (...$args): int|float {\n    return array_sum($args);\n};\n$keys = array_map(function (int|string $field): ?string {\n    return preg_replace('/(\\.\\d+)+$/', '', (string)$field);\n}, $fields);\n$import = function (\\DOMNode $node): ?\\SimpleXMLElement {\n    return simplexml_import_dom($node);\n};",
+            "<?php\n$clean = function ($val): array|string {\n    return str_replace([\"\\r\", \"\\n\"], '', $val);\n};\n$sum = function (...$args): int|float {\n    return array_sum($args);\n};\n$keys = array_map(function (int|string $field): ?string {\n    return preg_replace('/(\\.\\d+)+$/', '', (string)$field);\n}, $fields);\n$import = function (\\DOMNode $node): ?\\SimpleXMLElement {\n    return simplexml_import_dom($node);\n};",
         );
         check_on(
             Some(Version::new(7, 4)),
@@ -4218,5 +4228,74 @@ final class QueryMixin
             "<?php\n$f = function ($item) {\n    $item = implode('.', ['a']);\n    return ! empty($item) ? $item : null;\n};\n$g = function (string $item) {\n    return $item ? $item : null;\n};",
             "<?php\n$f = function ($item): ?string {\n    $item = implode('.', ['a']);\n    return ! empty($item) ? $item : null;\n};\n$g = function (string $item): ?string {\n    return $item ? $item : null;\n};",
         );
+    }
+
+    #[test]
+    fn types_a_replacement_in_a_mixed_parameter_as_declared() {
+        // laravel/framework src/Illuminate/Validation/Validator.php: PHPStan reads `$field` as mixed; over a
+        // documented or known array it reads the items, which the rule leaves alone
+        let source = r#"<?php
+final class Validator
+{
+    public function replace(array $parameters)
+    {
+        $a = function ($field) {
+            return str_replace('a', 'b', $field);
+        };
+        $b = array_map(function ($field) {
+            return str_replace('a', 'b', $field);
+        }, $parameters);
+    }
+
+    /**
+     * @param string[] $parameters
+     */
+    public function documented(array $parameters)
+    {
+        $c = array_map(function ($field) {
+            return str_replace('a', 'b', $field);
+        }, $parameters);
+    }
+
+    public function exploded(array $parameters)
+    {
+        $parameters = explode(',', 'a,b');
+        $d = array_map(function ($field) {
+            return str_replace('a', 'b', $field);
+        }, $parameters);
+    }
+}"#;
+        let expected = r#"<?php
+final class Validator
+{
+    public function replace(array $parameters)
+    {
+        $a = function ($field): array|string {
+            return str_replace('a', 'b', $field);
+        };
+        $b = array_map(function ($field): array|string {
+            return str_replace('a', 'b', $field);
+        }, $parameters);
+    }
+
+    /**
+     * @param string[] $parameters
+     */
+    public function documented(array $parameters)
+    {
+        $c = array_map(function ($field) {
+            return str_replace('a', 'b', $field);
+        }, $parameters);
+    }
+
+    public function exploded(array $parameters)
+    {
+        $parameters = explode(',', 'a,b');
+        $d = array_map(function ($field) {
+            return str_replace('a', 'b', $field);
+        }, $parameters);
+    }
+}"#;
+        check(source, expected);
     }
 }
