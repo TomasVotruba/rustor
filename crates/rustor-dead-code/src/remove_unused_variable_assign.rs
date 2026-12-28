@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use php_parser::ast::{Arena, IntoNode, Node, StmtExpression, Vec as ArenaVec};
 use php_parser::token::Token;
-use php_parser::visitor::nsresolver::resolved_name;
+use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
@@ -104,6 +104,11 @@ impl Rule for RemoveUnusedVariableAssign {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let remover = Remover {
             test_case_methods: test_case_methods(root),
+            silent_clone_methods: self
+                .signatures
+                .as_deref()
+                .map(|signatures| silent_clone_methods(root, signatures))
+                .unwrap_or_default(),
             has_no_discard: has_no_discard_attribute(root),
             has_destructor: declares_destructor(root),
             destructible: self
@@ -154,6 +159,8 @@ impl Rule for RemoveUnusedVariableAssign {
 
 struct Remover<'s> {
     test_case_methods: HashSet<usize>,
+    /// The methods whose `$this` clones without running code.
+    silent_clone_methods: HashSet<usize>,
     has_no_discard: bool,
     has_destructor: bool,
     /// The signatures and the types of the file, to find a value whose class has a destructor.
@@ -197,7 +204,7 @@ impl Remover<'_> {
                 continue;
             }
             let only_mention = variablescope::count_variable(function, name) == 1;
-            if is_pure_value(value) || value.is_some_and(is_closure) {
+            if value.is_none_or(|value| self.is_unused_value(value, function)) || value.is_some_and(is_closure) {
                 let droppable = if only_mention {
                     nodewalk::comment_text(statement).is_empty()
                 } else {
@@ -254,6 +261,54 @@ impl Remover<'_> {
             }
         }
         (dropped, replaced)
+    }
+
+    /// Whether a value can go with its assignment: a pure one, a clone of an object of a class without `__clone()` for
+    /// sure, or an array spreading a value that is an array for sure, not an iterator.
+    fn is_unused_value(&self, value: &Node<'_>, function: &Node<'_>) -> bool {
+        match value {
+            Node::ExprClone(clone) => clone
+                .expr
+                .as_ref()
+                .is_some_and(|object| sideeffect::pure(Some(object)) && self.clones_silently(object, function)),
+            Node::ExprArray(array) => array.items.iter().flatten().all(|item| {
+                let Node::ExprArrayItem(item) = item else {
+                    return true;
+                };
+                item.ampersand_tkn.is_none()
+                    && is_pure_value(item.key.as_ref())
+                    && item.val.as_ref().is_none_or(|value| {
+                        if item.ellipsis_tkn.is_some() {
+                            sideeffect::pure(Some(value)) && self.is_array(value)
+                        } else {
+                            self.is_unused_value(value, function)
+                        }
+                    })
+            }),
+            _ => is_pure_value(Some(value)),
+        }
+    }
+
+    /// Whether the object is of a final class without `__clone()`; a subclass could declare it.
+    fn clones_silently(&self, object: &Node<'_>, function: &Node<'_>) -> bool {
+        if variable_name(Some(object)) == Some("$this") {
+            return self.silent_clone_methods.contains(&node_id(function));
+        }
+        let Some((signatures, types)) = &self.destructible else {
+            return false;
+        };
+        let Some([Atom::Class(class)]) = types.get(object).map(|known| known.atoms()) else {
+            return false;
+        };
+        has_no_clone_method(signatures, class)
+    }
+
+    fn is_array(&self, value: &Node<'_>) -> bool {
+        self.destructible.as_ref().is_some_and(|(_, types)| {
+            types
+                .get(value)
+                .is_some_and(|known| !known.is_never() && known.atoms().iter().all(Atom::is_array))
+        })
     }
 
     /// Whether the value is an object of a single class declaring or inheriting `__destruct()`, which the variable
@@ -623,6 +678,30 @@ fn test_case_methods(root: &Node<'_>) -> HashSet<usize> {
         true
     });
     methods
+}
+
+/// The methods of the final classes without `__clone()`.
+fn silent_clone_methods(root: &Node<'_>, signatures: &Collector) -> HashSet<usize> {
+    let mut methods = HashSet::new();
+    nodewalk::inspect(root, &mut |node| {
+        if let Node::StmtClass(class) = node
+            && attributes_resolved_name(&class.attributes).is_some_and(|name| has_no_clone_method(signatures, name))
+        {
+            let statements = class.stmts.iter().flatten();
+            methods.extend(
+                statements
+                    .filter(|statement| matches!(statement, Node::StmtClassMethod(_)))
+                    .map(node_id),
+            );
+        }
+        true
+    });
+    methods
+}
+
+/// Whether the class is final and has no `__clone()` for sure; a subclass could declare it.
+fn has_no_clone_method(signatures: &Collector, class_fqn: &str) -> bool {
+    signatures.is_final_class(class_fqn) && signatures.declares_or_inherits_method(class_fqn, "__clone") == Some(false)
 }
 
 /// Whether the file marks anything `#[\NoDiscard]`.
@@ -1904,5 +1983,26 @@ final class ClosureWithAssign
             "<?php\nclass X\n{\n    public function f($object)\n    {\n        $var = $object->a() . $object->b();\n    }\n}",
             "<?php\nclass X\n{\n    public function f($object)\n    {\n        $object->a() . $object->b();\n    }\n}",
         );
+    }
+
+    #[test]
+    fn drops_a_silent_clone_and_an_unpacked_array() {
+        let source = "<?php\nfinal class Plain\n{\n    public function run(array $items): void\n    {\n        $copy = clone $this;\n        $all = [...$items];\n        echo 1;\n    }\n}";
+        check_with_signatures(
+            "<?php",
+            source,
+            "<?php\nfinal class Plain\n{\n    public function run(array $items): void\n    {\n        echo 1;\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_clone_or_an_unpacked_value_that_may_run_code() {
+        for source in [
+            "<?php\nfinal class Cloned\n{\n    public function __clone() { echo 1; }\n    public function run(): void\n    {\n        $copy = clone $this;\n    }\n}",
+            "<?php\nclass Extended\n{\n    public function run(): void\n    {\n        $copy = clone $this;\n    }\n}",
+            "<?php\nfinal class Rows\n{\n    public function run(iterable $rows, $object): void\n    {\n        $all = [...$rows];\n        $copy = clone $object;\n    }\n}",
+        ] {
+            check_with_signatures("<?php", source, source);
+        }
     }
 }
