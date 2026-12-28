@@ -21,6 +21,8 @@ use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::types::{self, FileTypes, Types};
 use rustor_base::rule::internal::{classscope, nodeutil, nodewalk, paramremove, sideeffect};
 
+use crate::remove_unused_private_method::is_nette_hook;
+
 /// Picks the parameters of a method to drop: their positions and names.
 pub(crate) type ParamSelector = fn(&StmtClassMethod<'_>) -> (Vec<usize>, HashSet<String>);
 
@@ -52,11 +54,19 @@ impl Rule for RemoveUnusedPrivateMethodParam {
             {
                 return true;
             }
-            changed |= remove_private_method_params(arena, node, &imports, paramremove::unused_params);
+            changed |= remove_private_method_params(arena, node, &imports, unused_params);
             true
         });
         changed
     }
+}
+
+/// The unused parameters, none for a nette/di hook.
+fn unused_params(method: &StmtClassMethod<'_>) -> (Vec<usize>, HashSet<String>) {
+    if is_nette_hook(method) {
+        return (Vec::new(), HashSet::new());
+    }
+    paramremove::unused_params(method)
 }
 
 /// Runs [`remove_params`] for every private method of the class, one after
@@ -531,6 +541,20 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         assert_rule(&RemoveUnusedPrivateMethodParam, source, expected);
+    }
+
+    #[test]
+    fn keeps_the_parameters_of_a_nette_hook() {
+        let source = "<?php\nuse Nette\\DI\\Attributes\\Hook;\nfinal class SomeExtension\n{\n    #[Hook(Phase::Discover)]\n    private function discoverServices(ContainerBuilder $builder, string $phase): void\n    {\n        echo $phase;\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn removes_a_parameter_of_a_method_with_another_attribute() {
+        check(
+            "<?php\nfinal class SomeClass\n{\n    #[\\Deprecated]\n    private function run(int $unused, string $phase): void\n    {\n        echo $phase;\n    }\n}",
+            "<?php\nfinal class SomeClass\n{\n    #[\\Deprecated]\n    private function run(string $phase): void\n    {\n        echo $phase;\n    }\n}",
+        );
     }
 
     #[test]
