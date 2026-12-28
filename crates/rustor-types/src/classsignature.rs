@@ -169,6 +169,9 @@ pub struct TemplatedReturn {
     /// Each template: its name, the position of the parameter documented `class-string<T>`, and its bound, empty for
     /// mixed.
     pub templates: Vec<(String, Option<usize>, String)>,
+    /// Each template a parameter documented `Closure(A, B): T` returns: its name, the position of that parameter and
+    /// the types the closure takes.
+    pub callbacks: Vec<(String, usize, Vec<String>)>,
 }
 
 /// A method as an ancestor declares it, with the lowercased fully qualified
@@ -796,8 +799,8 @@ impl Collector {
     /// own declaration, else for a class the first one walking up its parents,
     /// for an interface the one of the interfaces it extends, as
     /// [`Collector::object_interface_method`] finds it.
-    /// None when a class on the way is unknown, declared twice or uses a trait,
-    /// or when nothing declares it.
+    /// None when a class or a trait on the way is unknown or declared twice, or
+    /// when nothing declares it.
     pub fn declared_method(&self, class_fqn: &str, method_name: &str) -> Option<&Method> {
         let current = self.class(&normalize(class_fqn))?;
         if current.ambiguous {
@@ -816,6 +819,27 @@ impl Collector {
             return Some(method);
         }
         self.parent_method(class_fqn, method_name)
+            .or_else(|| self.parent_trait_method(current, &method_name.to_lowercase()))
+    }
+
+    /// The method a trait of the nearest parent class declaring it brings in; None when a class on the way is unknown
+    /// or declared twice, or the method is private.
+    fn parent_trait_method(&self, class: &Class, method_key: &str) -> Option<&Method> {
+        let mut seen = HashSet::new();
+        let mut parent = class.parent.as_str();
+        while !parent.is_empty() && seen.insert(parent) {
+            let declaration = self.class(parent).filter(|class| !class.ambiguous)?;
+            if declaration.methods.contains_key(method_key) {
+                return None;
+            }
+            if declaration.uses_traits
+                && let Some(method) = self.used_trait_method(declaration, method_key)?
+            {
+                return (method.visibility != "private").then_some(method);
+            }
+            parent = &declaration.parent;
+        }
+        None
     }
 
     /// Whether the class uses traits, each known and declared once, that do not declare the method, nor do the
@@ -3528,6 +3552,24 @@ interface Unknown extends \Vendor\Missing {}"#]);
         // two interfaces disagreeing on the return type, an unknown one may declare it
         assert_eq!(returned(r"App\Both"), None);
         assert_eq!(returned(r"App\Unknown"), None);
+    }
+
+    #[test]
+    fn declared_method_of_a_trait_a_parent_uses() {
+        let collector = collect(&[r"<?php
+trait Mails { public static function getMails(): array {} private function hidden(): int {} }
+class Base { use Mails; }
+class Child extends Base {}
+class Broken extends Base2 {}
+class Base2 { use Unknown; }"]);
+        let returned = |class: &str, method: &str| {
+            collector
+                .declared_method(class, method)
+                .map(|method| method.return_type.source.as_str())
+        };
+        assert_eq!(returned("Child", "getMails"), Some("array"));
+        assert_eq!(returned("Child", "hidden"), None);
+        assert_eq!(returned("Broken", "getMails"), None);
     }
 
     #[test]

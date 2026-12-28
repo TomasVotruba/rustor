@@ -1,5 +1,6 @@
 //! Types the expressions and applies what they write.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use php_parser::ast::{ExprArray, ExprClosure, ExprConstFetch, ExprInstanceOf, Node};
@@ -7,7 +8,8 @@ use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::for_each_child;
 
 use super::facts::Facts;
-use super::{Atom, Env, Flow, Items, Place, Type, join};
+use super::statements::declared_type;
+use super::{Atom, ClosureReturn, Env, Flow, Items, Place, Type, join};
 use crate::callarg::is_first_class_callable;
 use crate::classsignature::{ConstantScalar, literal_of};
 use crate::funccall::single_name_part;
@@ -212,7 +214,9 @@ impl<'a> Flow<'a, '_> {
                     "false" => Atom::False,
                     "null" => Atom::Null,
                     _ => {
-                        let known = self.constant(fetch)?;
+                        let Some(known) = self.constant(fetch) else {
+                            return Type::parse(nativefunction::constant_type(name)?);
+                        };
                         if known.is_non_numeric_string {
                             self.non_numeric.insert(node_id(expr));
                         }
@@ -491,7 +495,7 @@ impl<'a> Flow<'a, '_> {
                 self.note_parameters(expr, closure.params.as_deref());
                 let bound = self.enter_bound(expr);
                 let returned = self.closure(closure);
-                self.note_closure_return(expr, returned);
+                self.note_closure_return(expr, returned, closure.return_type.as_ref());
                 if let Some(outer) = bound {
                     self.this = outer;
                 }
@@ -512,7 +516,7 @@ impl<'a> Flow<'a, '_> {
                         returned = None;
                     }
                 });
-                self.note_closure_return(expr, returned);
+                self.note_closure_return(expr, returned, function.return_type.as_ref());
                 if let Some(outer) = bound {
                     self.this = outer;
                 }
@@ -608,6 +612,11 @@ impl<'a> Flow<'a, '_> {
                     .or(object);
                 let documented =
                     self.documented_return(documented_object.as_ref(), call.method.as_ref(), call.args.as_deref());
+                let documented = documented.or_else(|| {
+                    returned
+                        .is_none()
+                        .then(|| self.native_return(documented_object.as_ref()?, call.method.as_ref()))?
+                });
                 self.document(expr, documented);
                 returned
             }
@@ -662,6 +671,10 @@ impl<'a> Flow<'a, '_> {
             }
             Node::ExprArrayDimFetch(fetch) if self.built_item(fetch.var.as_ref(), fetch.dim.as_ref()).is_some() => {
                 let item = self.built_item(fetch.var.as_ref(), fetch.dim.as_ref())?;
+                self.children(expr, item)
+            }
+            Node::ExprArrayDimFetch(_) if self.captured_item(expr).is_some() => {
+                let item = self.captured_item(expr)?;
                 self.children(expr, item)
             }
             Node::ExprArrayDimFetch(_) if self.narrowed_item(expr).is_some() => {
@@ -1216,8 +1229,14 @@ impl<'a> Flow<'a, '_> {
         self.closure_parameters.insert(node_id(expr), parameters.collect());
     }
 
-    /// Notes what a walked closure or arrow function returns, as PHPStan infers it from the body.
-    fn note_closure_return(&mut self, expr: &Node<'a>, returned: Option<Type>) {
+    /// Notes what a walked closure or arrow function returns, as PHPStan infers it from the body, else as declared.
+    fn note_closure_return(&mut self, expr: &Node<'a>, returned: Option<Type>, return_type: Option<&Node<'a>>) {
+        let declared = declared_type(return_type, &self.class).filter(|declared| !declared.is_never());
+        let is_declared = declared.is_some()
+            && returned
+                .as_ref()
+                .is_none_or(|returned| Some(returned) == declared.as_ref());
+        let returned = returned.or(declared).map(|known| ClosureReturn { known, is_declared });
         match returned.filter(|_| !self.aside) {
             Some(returned) => self.closure_returns.insert(node_id(expr), returned),
             None => self.closure_returns.remove(&node_id(expr)),
@@ -1225,12 +1244,20 @@ impl<'a> Flow<'a, '_> {
     }
 
     fn closure(&mut self, closure: &ExprClosure<'a>) -> Option<Type> {
+        let outer = self.captured.clone();
+        let returned = self.closure_body(closure);
+        self.captured = outer;
+        returned
+    }
+
+    fn closure_body(&mut self, closure: &ExprClosure<'a>) -> Option<Type> {
         let mut env = Env::default();
         if let Some(outer) = &self.env {
             // the closure may run once they changed
             let own = outer.properties.keys().filter(|(object, _)| *object == "$this");
             env.properties = own.map(|place| (*place, None)).collect();
         }
+        let mut captured = HashMap::new();
         for used in closure.uses.iter().flatten() {
             if let Node::ExprClosureUse(used) = used
                 && let Some(Node::ExprVariable(variable)) = &used.var
@@ -1244,11 +1271,22 @@ impl<'a> Flow<'a, '_> {
                 {
                     env.closures.insert(name, returned.clone());
                 }
+                if used.ampersand_tkn.is_none() {
+                    if let Some(documented) = outer.documented.get(name) {
+                        env.documented.insert(name, documented.clone());
+                    }
+                    if let Some(built) = outer.built.get(name) {
+                        env.built.insert(name, built.clone());
+                        let literal = outer.values.get(name).or_else(|| self.captured.get(name));
+                        captured.extend(literal.map(|literal| (name, *literal)));
+                    }
+                }
                 if self.env.as_ref().is_some_and(|env| env.maybe_undefined.contains(name)) {
                     env.maybe_undefined.insert(name);
                 }
             }
         }
+        self.captured = captured;
         let parameters = closure.params.as_deref().unwrap_or_default();
         let uses = closure.uses.as_deref().unwrap_or_default();
         let body = closure.stmts.as_deref().unwrap_or_default();
@@ -1351,7 +1389,7 @@ fn writes_or_calls(expr: &Node<'_>) -> bool {
     )
 }
 
-fn variable_name<'a>(expr: Option<&Node<'a>>) -> Option<&'a str> {
+pub(super) fn variable_name<'a>(expr: Option<&Node<'a>>) -> Option<&'a str> {
     match expr {
         Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()),
         _ => None,

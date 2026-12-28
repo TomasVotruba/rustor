@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use std::cell::OnceCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use php_parser::ast::{Node, StmtClassMethod, StmtReturn};
 use php_parser::version::Version;
@@ -35,7 +35,7 @@ use rustor_base::rule::internal::replacecall::returned_replacement_types;
 use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::variablescope::{count_variable, has_hidden_access};
 
-use crate::add_closure_return_type::{proven_scalar, reads_var_tagged, var_tagged_variables};
+use crate::add_closure_return_type::{VarTagged, proven_scalar, reads_var_tagged, var_tagged_variables};
 
 /// Types methods returning null or one other syntax-fixed type.
 #[derive(Default)]
@@ -237,7 +237,7 @@ fn is_null_short_ternary(expr: &Node<'_>) -> bool {
 }
 
 /// The one scalar or array type `$value ?: null` or `$value ?? null` holds besides null, as the flow pass proves it.
-fn short_ternary_scalar(expr: &Node<'_>, flow: &TypeMap, var_tagged: &HashSet<String>) -> Option<&'static str> {
+fn short_ternary_scalar(expr: &Node<'_>, flow: &TypeMap, var_tagged: &VarTagged) -> Option<&'static str> {
     if !is_null_short_ternary(expr) || reads_var_tagged(expr, var_tagged) {
         return None;
     }

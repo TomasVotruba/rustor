@@ -1561,3 +1561,138 @@ fn makes_an_object_of_the_class_string_a_subclass_check_proves() {
         ["\\Countable", "null"]
     );
 }
+
+/// What PHPStan reads each returned expression as in source order, `-` for one the pass does not know.
+fn documented(source: &str) -> Vec<String> {
+    with_root(&format!("<?php\n{source}"), |_, root| {
+        let mut signatures = Collector::new();
+        signatures.collect(root);
+        let types = TypeMap::of(root, Some(&signatures));
+        let mut found = Vec::new();
+        inspect(root, &mut |node| {
+            if let Node::StmtReturn(statement) = node
+                && let Some(expr) = &statement.expr
+            {
+                let known = types.documented(expr);
+                found.push(known.map_or("-".to_string(), |known| known.members().join("|")));
+            }
+            true
+        });
+        found
+    })
+}
+
+#[test]
+fn reads_an_item_of_a_captured_array_literal() {
+    assert_eq!(
+        returned(
+            "function run() { $items = [[1], 'two', 'key' => 3]; $run = function () use ($items) { log_it(); \
+             if (a()) { return $items[0]; } if (b()) { return $items['key']; } return $items[5]; }; }"
+        ),
+        ["array", "int", "-"]
+    );
+    assert_eq!(
+        returned(
+            "function run() { $items = [[1]]; $run = function () use ($items) { $items[0] = 1; return $items[0]; }; }"
+        ),
+        ["-"]
+    );
+    assert_eq!(
+        returned("function run() { $items = [[1]]; $run = function () use (&$items) { return $items[0]; }; }"),
+        ["-"]
+    );
+}
+
+#[test]
+fn types_a_call_of_a_captured_closure_by_its_declared_return_type() {
+    assert_eq!(
+        returned(
+            "function run() { $replace = function ($value): ?string { return $value; }; \
+             return function ($value) use ($replace) { return $replace($value); }; }"
+        ),
+        ["-", "Closure", "string|null"].map(|known| known.replace("Closure", "\\Closure"))
+    );
+}
+
+#[test]
+fn reads_a_foreach_value_by_the_documented_items() {
+    let classes = "class Item { public function getName(): ?string {} } \
+                   class Box { /** @return Item[] */ public function getItems(): array {} }";
+    assert_eq!(
+        documented(&format!(
+            "{classes} function run(Box $box) {{ foreach ($box->getItems() as $item) {{ \
+             $run = function () use ($item) {{ return $item; }}; }} }}"
+        )),
+        ["\\Item"]
+    );
+}
+
+#[test]
+fn documents_array_unique_and_array_merge() {
+    let class = |body: &str| {
+        format!(
+            "class Foo {{ /** @param array<int|string> $ids @param string[] $names */ function run(array $ids, array $names) {{ {body} }} }}"
+        )
+    };
+    assert_eq!(documented(&class("return array_unique($ids);")), ["array<int|string>"]);
+    assert_eq!(
+        documented(&class("return array_merge($names, $names);")),
+        ["array<string>"]
+    );
+    assert_eq!(documented(&class("return array_merge($names, $other);")), ["array"]);
+}
+
+#[test]
+fn reads_the_var_tag_of_a_promoted_property() {
+    assert_eq!(
+        documented(
+            "class Foo { public function __construct(/** @var array<string> */ #[Bar] private readonly array $items) {} \
+             function run() { return $this->items; } }"
+        ),
+        ["array<string>"]
+    );
+}
+
+#[test]
+fn reads_a_template_by_what_the_passed_closure_returns() {
+    let class = "class Crawler { public function attr(string $name): ?string {} \
+                 /**\n * @template R of mixed\n * @param \\Closure(static, int):R $closure\n * @return list<R>\n */ \
+                 public function each(\\Closure $closure): array {} }";
+    assert_eq!(
+        documented(&format!(
+            "{class} function run(Crawler $crawler) {{ return $crawler->each(function ($node) {{ return $node->attr('value'); }}); }}"
+        )),
+        ["array<int, string|null>", "string|null"]
+    );
+    let spaced = class.replace("int):R", "int): R");
+    assert_eq!(
+        documented(&format!(
+            "{spaced} function run(Crawler $crawler) {{ return $crawler->each(fn ($node) => $node->attr('value')); }}"
+        )),
+        ["array<int, string|null>"]
+    );
+    assert_eq!(
+        documented(&format!(
+            "{class} function run(Crawler $crawler, $callback) {{ return $crawler->each($callback); }}"
+        )),
+        ["array"]
+    );
+}
+
+#[test]
+fn keeps_a_union_after_instanceof_of_a_class_below_one_member() {
+    let classes = "abstract class Shape {} class Circle extends Shape {} class Color {}";
+    assert_eq!(
+        returned(&format!(
+            "{classes} function run(Shape|Color $value) {{ if ($value instanceof Circle) {{ paint(); }} return $value; }}"
+        )),
+        ["\\Shape|\\Color"]
+    );
+    // an object may be both
+    assert_eq!(
+        returned(
+            "interface Shape {} interface Color {} function run(Shape $value) { if ($value instanceof Color) { paint(); } return $value; }"
+        ),
+        ["-"]
+    );
+}

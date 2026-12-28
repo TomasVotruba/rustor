@@ -212,7 +212,7 @@ impl<'a> Flow<'a, '_> {
                 left.push(atom.clone());
             } else if *atom == Atom::Object || self.is_instance(target, atom) {
                 left.push(target.clone());
-            } else {
+            } else if !self.are_unrelated_classes(atom, target) {
                 return None;
             }
         }
@@ -226,6 +226,12 @@ impl<'a> Flow<'a, '_> {
             }
         }
         Some(left.into_iter().collect())
+    }
+
+    /// Whether both are classes, no interface, neither below the other, so no object is of both.
+    fn are_unrelated_classes(&self, atom: &Atom, target: &Atom) -> bool {
+        let is_class = |atom: &Atom| matches!(atom, Atom::Class(name) if self.signatures.is_some_and(|signatures| signatures.is_class(name)));
+        is_class(atom) && is_class(target)
     }
 
     pub(super) fn is_instance(&self, atom: &Atom, target: &Atom) -> bool {

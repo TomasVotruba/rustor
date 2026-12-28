@@ -65,7 +65,8 @@ impl Rule for CreateStubOverCreateMockArg {
 
     /// Renames a createMock() argument when the callee is found and its
     /// parameter takes no MockObject - unless the callee is a method of the
-    /// test itself while the class configures a mock with expects(); an array
+    /// test itself that configures the parameter with expects(), keeps it or
+    /// hands it on; an array
     /// item only in a test method of a class that configures no mock with
     /// expects(); and a test method's `$mock = $this->createMock(...)` when the
     /// variable is never called on, passed on to a MockObject or unknown
@@ -85,7 +86,8 @@ impl Rule for CreateStubOverCreateMockArg {
         test_classes.each(tree, &mut |class| {
             let usage = MockUsage::new(class, tree)
                 .with_test_case(true)
-                .with_signatures(self.signatures.as_deref());
+                .with_signatures(self.signatures.as_deref())
+                .with_types(Rc::clone(callables.types()));
             let has_expects = class_has_expects_call(class);
             for method in methods(class) {
                 let is_test = is_test_method(method);
@@ -97,14 +99,10 @@ impl Rule for CreateStubOverCreateMockArg {
                         // an anonymous class has its own createMock(), if any
                         Node::StmtClass(_) => return false,
                         Node::ExprMethodCall(call) => {
-                            if !has_expects || !is_own_call(call.var.as_ref()) {
-                                rename_arguments(&usage, node, call.args.as_deref(), &mut renames);
-                            }
+                            rename_arguments(&usage, node, call.args.as_deref(), &mut renames);
                         }
                         Node::ExprStaticCall(call) => {
-                            if !has_expects || !is_own_call(call.class.as_ref()) {
-                                rename_arguments(&usage, node, call.args.as_deref(), &mut renames);
-                            }
+                            rename_arguments(&usage, node, call.args.as_deref(), &mut renames);
                         }
                         Node::ExprFunctionCall(call) => callables.rename_arguments(class, method, call, &mut renames),
                         Node::ExprNew(new) => rename_arguments(&usage, node, new.args.as_deref(), &mut renames),
@@ -185,11 +183,18 @@ struct Callables<'t, 'a> {
     root: &'t Node<'a>,
     context: &'t FileContext<'a>,
     signatures: Option<&'t Collector>,
-    /// The flow pass, asked on the first createMock() passed to a callable
+    /// The flow pass, asked on the first test class
     types: OnceCell<Rc<TypeMap>>,
 }
 
 impl<'t, 'a> Callables<'t, 'a> {
+    fn types(&self) -> &Rc<TypeMap> {
+        self.types.get_or_init(|| match self.signatures {
+            Some(_) => self.context.types(self.root, self.signatures),
+            None => self.context.file_types_alone(self.root),
+        })
+    }
+
     fn rename_arguments(
         &self,
         class: &StmtClass<'a>,
@@ -218,10 +223,7 @@ impl<'t, 'a> Callables<'t, 'a> {
     /// Whether the callee is proven a callable that documents no MockObject. A closure of the test itself may
     /// configure the mock, so only one a call returned counts.
     fn takes_stub(&self, class: &StmtClass<'a>, method: &StmtClassMethod<'a>, callee: &Node<'a>) -> bool {
-        let types = self.types.get_or_init(|| match self.signatures {
-            Some(_) => self.context.types(self.root, self.signatures),
-            None => self.context.file_types_alone(self.root),
-        });
+        let types = self.types();
         let Some(callee_type) = types.get(callee).filter(|callee_type| !callee_type.is_never()) else {
             return false;
         };
@@ -1056,5 +1058,68 @@ final class SkipReturnValueOnly extends TestCase
     }
 }"#;
         assert_rule(&CreateStubOverCreateMockArg::new(), source, source);
+    }
+
+    #[test]
+    fn renames_mocks_a_configured_method_returns_and_receivers_of_a_proven_class() {
+        let source = r#"<?php
+use PHPUnit\Framework\TestCase;
+
+final class Request
+{
+    public function setSession(\stdClass $session): void {}
+}
+
+final class SomeTest extends TestCase
+{
+    public function test()
+    {
+        $user = $this->createMock(\ArrayObject::class);
+        $token = $this->createMock(\DateTime::class);
+        $token->expects($this->once())->method('getUser')->willReturn($user);
+        $token->expects($this->once())->method('format')->willReturn($this->createMock(\stdClass::class));
+
+        $request = $this->makeRequest();
+        $request->setSession($this->createMock(\stdClass::class));
+
+        $passedOn = new Request();
+        $passedOn->setSession($this->createMock(\stdClass::class));
+        $this->handle($passedOn, $this->createMock(\stdClass::class));
+        $this->keepOn($this->createMock(\SplStack::class));
+        $this->storeOn(item: $this->createMock(\SplQueue::class));
+    }
+
+    private function makeRequest(): Request
+    {
+        return new Request();
+    }
+
+    private function handle(Request $request, \stdClass $session): void
+    {
+        $request->setSession($session);
+    }
+
+    private function keepOn(\SplStack $stack): void
+    {
+        $this->configure($stack);
+    }
+
+    private function storeOn($name = null, $item = null): void
+    {
+        $this->item = $item ?? new \SplQueue();
+    }
+
+    private function configure(\SplStack $stack): void
+    {
+        $stack->expects($this->once())->method('push');
+    }
+}"#;
+        let expected = source
+            .replace("createMock(\\ArrayObject", "createStub(\\ArrayObject")
+            .replace("createMock(\\stdClass", "createStub(\\stdClass");
+        let mut signatures = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| signatures.collect(root));
+        let rule = CreateStubOverCreateMockArg::with_collector(Arc::new(signatures));
+        assert_rule(&rule, source, &expected);
     }
 }
