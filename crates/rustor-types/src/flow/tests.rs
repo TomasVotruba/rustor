@@ -1450,3 +1450,33 @@ fn leaves_the_items_of_a_list_written_since() {
         ["-", "-", "-", "-", "-", "-", "-"]
     );
 }
+
+#[test]
+fn reads_the_file_scope_after_a_leading_include() {
+    let closure = "function () use ($value) { return $value; };";
+    for leading in [
+        "require __DIR__ . '/vendor/autoload.php';",
+        "namespace App; use Some\\Name; ini_set('a', '1'); require_once 'a.php';",
+        "if (is_file('a.php')) { include 'a.php'; }",
+    ] {
+        assert_eq!(
+            returned(&format!("{leading} $value = 'one'; $run = {closure}")),
+            ["string"],
+            "{leading}"
+        );
+    }
+}
+
+#[test]
+fn skips_the_file_scope_an_include_may_write() {
+    for code in [
+        "$value = 'one'; require 'a.php'; $run = function () use ($value) { return $value; };",
+        "$value = 'one'; $run = function () use ($value) { return $value; }; require 'a.php';",
+        "require $path; $value = 'one'; $run = function () use ($value) { return $value; };",
+        "require 'a.php'; $run = function () use ($value) { return $value; };",
+        "require 'a.php'; if (run()) { $value = 'one'; } $run = function () use ($value) { return $value; };",
+        "require 'a.php'; $value = 'one'; extract([]); $run = function () use ($value) { return $value; };",
+    ] {
+        assert_eq!(returned(code), ["-"], "{code}");
+    }
+}

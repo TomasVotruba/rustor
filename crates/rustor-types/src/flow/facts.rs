@@ -47,6 +47,29 @@ impl<'a> Facts<'a> {
         facts
     }
 
+    /// The facts of the file scope. An include ahead of the first variable named, as of `vendor/autoload.php`, has
+    /// nothing to retype yet.
+    pub fn of_file(root: &Node<'a>) -> Self {
+        let mut facts = Facts::default();
+        facts.read_file(root);
+        facts
+    }
+
+    fn read_file(&mut self, node: &Node<'a>) {
+        let statements = match node {
+            Node::Root(file) => file.stmts.as_deref(),
+            Node::StmtNamespace(namespace) => namespace.stmts.as_deref(),
+            _ => {
+                walk(node, &mut |node| self.read(node));
+                self.opaque |= !self.variables.is_empty() && has_hidden_access(node);
+                return;
+            }
+        };
+        for statement in statements.unwrap_or_default() {
+            self.read_file(statement);
+        }
+    }
+
     pub fn tracks(&self, variable: &str) -> bool {
         self.tracks_bound(variable) && !self.in_finally.contains(variable)
     }
