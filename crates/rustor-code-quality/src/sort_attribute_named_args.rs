@@ -13,7 +13,6 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::attributeconstructor;
 use rustor_base::rule::internal::nodeutil::{identifier_name, node_id};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia, token_comments};
-use rustor_base::rule::internal::tokens::with_trivia;
 
 /// Sorts named attribute arguments into constructor parameter order.
 #[derive(Default)]
@@ -72,7 +71,8 @@ impl Rule for SortAttributeNamedArgs {
                 return true;
             };
             if let Node::Attribute(attribute) = node {
-                changed |= sort_named_arguments(context.arena, attribute, names);
+                changed |= !has_comment_behind_argument(context.arena, attribute)
+                    && sort_named_arguments(context.arena, attribute, names);
             }
             true
         });
@@ -86,29 +86,24 @@ fn has_named_argument(arguments: &[Node<'_>]) -> bool {
         .any(|argument| matches!(argument, Node::Argument(argument) if argument.name.is_some()))
 }
 
-/// The trivia between two arguments, or between the last one and the closing parenthesis.
+/// The trivia before an argument.
 struct Gap<'a> {
-    /// The comments closing the line of the argument before.
-    trailing: &'a [Token<'a>],
     /// The whitespace, which stays in its slot.
     space: &'a [Token<'a>],
-    /// The comments above the argument after, up to the argument.
+    /// The comments above the argument, up to it.
     above: &'a [Token<'a>],
 }
 
 impl<'a> Gap<'a> {
     fn new(arena: &'a Arena, token: Option<&Token<'a>>) -> Self {
-        let trivia = token.and_then(|token| token.free_floating).unwrap_or_default();
-        let trivia = split_line_breaks(arena, trivia);
-        let line_break = trivia.iter().position(breaks_line).unwrap_or_default();
-        let (trailing, rest) = if trivia[..line_break].iter().any(is_comment) {
-            trivia.split_at(line_break)
-        } else {
-            trivia.split_at(0)
-        };
-        let (space, above) = rest.split_at(rest.iter().position(is_comment).unwrap_or(rest.len()));
-        Gap { trailing, space, above }
+        let trivia = split_line_breaks(arena, trivia(token));
+        let (space, above) = trivia.split_at(trivia.iter().position(is_comment).unwrap_or(trivia.len()));
+        Gap { space, above }
     }
+}
+
+fn trivia<'a>(token: Option<&Token<'a>>) -> &'a [Token<'a>] {
+    token.and_then(|token| token.free_floating).unwrap_or_default()
 }
 
 /// The trivia with the line break a line comment carries as whitespace of its own.
@@ -142,18 +137,27 @@ fn breaks_line(trivia: &Token<'_>) -> bool {
     trivia.id == TokenId::T_WHITESPACE && trivia.bytes().contains(&b'\n')
 }
 
-/// Whether every comment closing a line can follow another argument: each slot after the first has to break the line,
-/// or a line comment would swallow the code next to it.
-fn can_move_comments(gaps: &[Gap<'_>]) -> bool {
-    let Some((closing, between)) = gaps.split_last() else {
-        return false;
-    };
-    // a comment before `)` on the same line
-    if !closing.above.is_empty() && !closing.space.iter().any(breaks_line) {
-        return false;
+/// Whether a comment stands behind an argument or the opening parenthesis: it would end up next to another argument.
+fn has_comment_behind_argument<'a>(arena: &'a Arena, attribute: &Attribute<'a>) -> bool {
+    // a comment between an argument and its comma
+    let mut separators = attribute.separator_tkns.iter().flatten();
+    if separators.any(|separator| !token_comments(Some(separator)).is_empty()) {
+        return true;
     }
-    let after_first = || between.iter().skip(1).chain([closing]);
-    after_first().all(|gap| gap.trailing.is_empty()) || after_first().all(|gap| gap.space.iter().any(breaks_line))
+    let first_comment_and_break = |token: Option<&Token<'a>>| {
+        let trivia = split_line_breaks(arena, trivia(token));
+        (trivia.iter().position(is_comment), trivia.iter().position(breaks_line))
+    };
+    let mut arguments = attribute.args.iter().flatten();
+    if arguments.any(|argument| {
+        matches!(first_comment_and_break(leading_token(argument)), (Some(comment), Some(line_break)) if comment < line_break)
+    }) {
+        return true;
+    }
+    match first_comment_and_break(attribute.close_parenthesis_tkn) {
+        (Some(comment), Some(line_break)) => comment < line_break,
+        (comment, _) => comment.is_some(),
+    }
 }
 
 /// Stably sorts the named arguments that follow the positional ones into parameter order. Each slot keeps its own
@@ -200,35 +204,19 @@ fn sort_named_arguments<'a>(arena: &'a Arena, attribute: &mut Attribute<'a>, par
         return false;
     }
 
-    // a comment between an argument and its comma
-    let mut separators = attribute.separator_tkns.iter().flatten();
-    if separators.any(|separator| !token_comments(Some(separator)).is_empty()) {
-        return false;
-    }
     let gaps: Vec<Gap<'a>> = arguments[first_named..]
         .iter()
         .map(leading_token)
-        .chain([attribute.close_parenthesis_tkn])
         .map(|token| Gap::new(arena, token))
         .collect();
-    if !can_move_comments(&gaps) {
-        return false;
-    }
 
-    // the comments closing the line of the argument that lands before the slot
-    let mut trailing = gaps[0].trailing;
     let mut named: Vec<Option<Node<'a>>> = arguments.split_off(first_named).into_iter().map(Some).collect();
     for (slot, index) in sorted.into_iter().enumerate() {
         if let Some(mut argument) = named[index].take() {
-            let trivia = [trailing, gaps[slot].space, gaps[index].above].concat();
+            let trivia = [gaps[slot].space, gaps[index].above].concat();
             set_leading_trivia(arena, &mut argument, Some(arena.alloc_slice_copy(&trivia)));
             arguments.push(argument);
-            trailing = gaps[index + 1].trailing;
         }
-    }
-    if let (Some(token), Some(closing)) = (attribute.close_parenthesis_tkn, gaps.last()) {
-        let trivia = [trailing, closing.space, closing.above].concat();
-        attribute.close_parenthesis_tkn = Some(with_trivia(arena, token, Some(arena.alloc_slice_copy(&trivia))));
     }
     true
 }
@@ -313,18 +301,6 @@ mod tests {
     }
 
     #[test]
-    fn moves_a_comment_closing_the_line_of_an_argument_with_it() {
-        check_attribute(
-            "#[MyAttribute(\n    baz: 1, // baz note\n    // above foo\n    foo: 2,\n    bar: 3, # bar note\n)]",
-            "#[MyAttribute(\n    // above foo\n    foo: 2,\n    bar: 3, # bar note\n    baz: 1, // baz note\n)]",
-        );
-        check_attribute(
-            "#[MyAttribute(\n    bar: 1,\n    foo: 2 // foo note\n)]",
-            "#[MyAttribute(\n    foo: 2, // foo note\n    bar: 1\n)]",
-        );
-    }
-
-    #[test]
     fn moves_a_comment_inside_an_argument_with_it() {
         check_attribute(
             "#[MyAttribute(\n    bar: [\n        1, // one\n    ],\n    foo: 2,\n)]",
@@ -333,21 +309,13 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_comment_after_the_opening_parenthesis_or_a_positional_argument() {
-        check_attribute(
-            "#[MyAttribute( // attribute note\n    bar: 1,\n    foo: 2,\n)]",
-            "#[MyAttribute( // attribute note\n    foo: 2,\n    bar: 1,\n)]",
-        );
-        check_attribute(
-            "#[MyAttribute(\n    1, // positional note\n    baz: 2,\n    bar: 3,\n)]",
-            "#[MyAttribute(\n    1, // positional note\n    bar: 3,\n    baz: 2,\n)]",
-        );
-    }
-
-    #[test]
-    fn keeps_arguments_with_a_comment_that_has_no_safe_place() {
+    fn keeps_arguments_with_a_comment_behind_one() {
         for attribute in [
-            // the line comment would swallow the argument next to it
+            "#[MyAttribute(\n    baz: 1, // baz note\n    // above foo\n    foo: 2,\n    bar: 3, # bar note\n)]",
+            "#[MyAttribute(\n    bar: 1,\n    foo: 2 // foo note\n)]",
+            "#[MyAttribute(\n    bar: 1,\n    foo: 2, /* foo note */\n)]",
+            "#[MyAttribute( // attribute note\n    bar: 1,\n    foo: 2,\n)]",
+            "#[MyAttribute(\n    1, // positional note\n    baz: 2,\n    bar: 3,\n)]",
             "#[MyAttribute(bar: 1, // bar note\n    foo: 2)]",
             "#[MyAttribute(bar: 1, foo: 2 /* foo note */)]",
             "#[MyAttribute(\n    bar: 1 /* bar note */,\n    foo: 2,\n)]",
