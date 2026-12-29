@@ -10,7 +10,6 @@
 //! proven; as in Rector, an override in a subclass holds nothing back. Functions are typed alike.
 
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtReturn};
@@ -20,7 +19,6 @@ use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::{Atom, Kind as NativeKind, TypeMap};
-use rustor_base::rule::internal::localvalue::Values;
 use rustor_base::rule::internal::methodreturn::{
     always_returns, collect_returns, contains_yield, file_registry, is_written, method_parameter_types,
     scalar_parameter_types, type_identifier, type_overridable_methods,
@@ -85,7 +83,7 @@ impl Rule for AddMethodStrictStringReturnType {
         }
         let parameter_types = method_parameter_types(root);
         let types = context.types(root, self.signatures.as_deref());
-        let (mut native_strings, array_concats) = native_strings(root, &types);
+        let mut native_strings = native_strings(root, &types);
         native_strings.extend(
             returned_replacement_types(root, context, self.signatures.as_deref(), Some(&types))
                 .into_iter()
@@ -108,13 +106,7 @@ impl Rule for AddMethodStrictStringReturnType {
             let types = parameter_types
                 .get(&std::ptr::from_ref(method_body))
                 .unwrap_or(&no_types);
-            let typed = returns_strings(
-                returns,
-                types,
-                &|name| is_written(method_body, name),
-                &native_strings,
-                &array_concats,
-            );
+            let typed = returns_strings(returns, types, &|name| is_written(method_body, name), &native_strings);
             changed |= typed;
             typed.then(|| "string".to_string())
         });
@@ -134,7 +126,7 @@ impl Rule for AddMethodStrictStringReturnType {
             let returns: Vec<_> = statements.iter().flat_map(collect_returns).collect();
             let types = scalar_parameter_types(function.params.as_deref());
             let written = |name: &str| statements.iter().any(|statement| is_written(statement, name));
-            if !returns.is_empty() && returns_strings(&returns, &types, &written, &native_strings, &array_concats) {
+            if !returns.is_empty() && returns_strings(&returns, &types, &written, &native_strings) {
                 functions.insert(node_id(node));
             }
             true
@@ -161,7 +153,6 @@ fn returns_strings(
     parameter_types: &HashMap<String, String>,
     is_written: &dyn Fn(&str) -> bool,
     native_strings: &HashSet<usize>,
-    array_concats: &HashSet<usize>,
 ) -> bool {
     let mut kinds = HashSet::new();
     for return_node in returns {
@@ -169,9 +160,6 @@ fn returns_strings(
             return false;
         };
         let address = std::ptr::from_ref(expr).addr();
-        if array_concats.contains(&address) {
-            return false;
-        }
         let kind = classify(expr, parameter_types, is_written)
             .or_else(|| native_strings.contains(&address).then_some(Kind::Operation));
         let Some(kind) = kind else {
@@ -184,21 +172,15 @@ fn returns_strings(
 }
 
 /// The returned expressions, by address, whose native type is `string`, as
-/// PHPStan reads it with the PHP 8 signatures of native functions; and the
-/// returned concatenations of a value that may be an array, which PHPStan
-/// does not type as string.
-fn native_strings(root: &Node<'_>, types: &Rc<TypeMap>) -> (HashSet<usize>, HashSet<usize>) {
-    let resolver = Values::of(root, Rc::clone(types));
+/// PHPStan reads it with the PHP 8 signatures of native functions.
+fn native_strings(root: &Node<'_>, types: &TypeMap) -> HashSet<usize> {
     let mut strings = HashSet::new();
-    let mut array_concats = HashSet::new();
     inspect(root, &mut |node| {
         if let Node::StmtReturn(statement) = node
             && let Some(expr) = &statement.expr
         {
             let is_flow_string = types.get(expr).is_some_and(|known| known.is(&Atom::String));
-            if concats_array(expr, &resolver, types) {
-                array_concats.insert(std::ptr::from_ref(expr).addr());
-            } else if is_flow_string
+            if is_flow_string
                 || (!matches!(expr, Node::ExprVariable(_))
                     && (types.kind(expr) == NativeKind::String
                         || nativefunction::call_return_type(expr) == Some("string")))
@@ -208,49 +190,7 @@ fn native_strings(root: &Node<'_>, types: &Rc<TypeMap>) -> (HashSet<usize>, Hash
         }
         true
     });
-    (strings, array_concats)
-}
-
-/// Whether a concatenation joins a value that may be an array: an array
-/// itself, a call of a native function that may return one, or a local
-/// holding either. Only its own two operands count, PHPStan reads a nested
-/// concatenation of an array as mixed, which joins into a string.
-fn concats_array(expr: &Node<'_>, resolver: &Values<'_, '_>, types: &TypeMap) -> bool {
-    match expr {
-        Node::ExprBrackets(node) => node
-            .expr
-            .as_ref()
-            .is_some_and(|inner| concats_array(inner, resolver, types)),
-        Node::ExprBinaryConcat(node) => [&node.left, &node.right].into_iter().flatten().any(|operand| {
-            may_be_array(operand, resolver, types, 0)
-                || types
-                    .get(operand)
-                    .is_some_and(|known| known.atoms().iter().any(Atom::is_array))
-        }),
-        _ => false,
-    }
-}
-
-fn may_be_array(expr: &Node<'_>, resolver: &Values<'_, '_>, types: &TypeMap, depth: usize) -> bool {
-    if depth > 8 {
-        return false;
-    }
-    match expr {
-        Node::ExprBrackets(node) => node
-            .expr
-            .as_ref()
-            .is_some_and(|inner| may_be_array(inner, resolver, types, depth + 1)),
-        Node::ExprBinaryConcat(_) => false,
-        Node::ExprArray(_) | Node::ExprCastArray(_) => true,
-        Node::ExprFunctionCall(_) => nativefunction::returns_string_or_array(expr),
-        Node::ExprVariable(_) => {
-            types.kind(expr) == NativeKind::Array
-                || resolver
-                    .get(expr)
-                    .is_some_and(|value| may_be_array(value, resolver, types, depth + 1))
-        }
-        _ => false,
-    }
+    strings
 }
 
 /// Which kind of string an expression is, or none when its syntax does not
@@ -347,7 +287,7 @@ mod tests {
                 method("public ", "$value", "", "return (string) $value;"),
                 method("public ", "$value", "", "return (string) $value;"),
             ),
-            // leaves the concatenation of a preg_split() item, a string or an array, untouched
+            // types string from the concatenation of a preg_split() item, a string or an array
             (
                 method(
                     "public ",
@@ -358,7 +298,7 @@ mod tests {
                 method(
                     "public ",
                     "$value",
-                    "",
+                    ": string",
                     "foreach (preg_split('/,/', $value) as $part) { return 'x' . $part; }\n        return '';",
                 ),
             ),
@@ -467,7 +407,7 @@ mod tests {
                 method("public ", "", "", "return static::NAME;"),
                 method("public ", "", "", "return static::NAME;"),
             ),
-            // leaves a concatenation of a call that may return an array untouched
+            // types string from a concatenation of a call that may return an array
             (
                 method(
                     "public ",
@@ -478,11 +418,11 @@ mod tests {
                 method(
                     "public ",
                     "$topic",
-                    "",
+                    ": string",
                     "if ($topic) { return self::NAME . ' - ' . str_replace('_', ' ', $topic); }\n        return self::NAME;",
                 ),
             ),
-            // leaves a concatenation of a local that may hold an array untouched
+            // types string from a concatenation of a local that may hold an array
             (
                 method(
                     "private ",
@@ -493,7 +433,7 @@ mod tests {
                 method(
                     "private ",
                     "$url",
-                    "",
+                    ": string",
                     "$scheme = parse_url($url, PHP_URL_SCHEME);\n        return $scheme . '://';",
                 ),
             ),
@@ -758,12 +698,14 @@ class SpecialRepository extends Repository
     }
 
     #[test]
-    fn types_a_concatenation_whose_nested_concatenation_may_join_an_array() {
+    fn types_a_concatenation_that_may_join_an_array() {
         let bodies = [
             "return self::NAME . ' - ' . str_replace('_', ' ', $value) . '.';",
             "$scheme = parse_url($value, PHP_URL_SCHEME);\n        return 'x' . $scheme . '://';",
             "$text = 'a' . str_replace('_', ' ', $value);\n        return $text . 'b';",
             "return 'a' . ('b' . preg_replace('/a/', 'b', $value));",
+            "if ($value) { $value = rtrim($value, '/') . '/'; }\n        return $value . 'x';",
+            "return [] . 'x';",
         ];
         for body in bodies {
             assert_rule(
