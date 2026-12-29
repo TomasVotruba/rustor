@@ -282,26 +282,48 @@ fn set_bare_returns<'a>(arena: &'a Arena, body: &mut Node<'a>, bare_returns: &Ha
 }
 
 fn cast_to_string<'a>(arena: &'a Arena, statement: &mut StmtReturn<'a>) {
-    let Some(mut expr) = statement.expr.take() else {
-        return;
-    };
+    if let Some(expr) = statement.expr.take() {
+        statement.expr = Some(string_cast(arena, expr));
+    }
+}
+
+/// Casts the expression as Rector's printer does: inside the parentheses around it, and without new ones
+/// around a prefix operation such as an assignment or `!`, which takes in all that follows it. An `instanceof`
+/// keeps them, as the cast would bind tighter.
+fn string_cast<'a>(arena: &'a Arena, mut expr: Node<'a>) -> Node<'a> {
+    if let Node::ExprBrackets(brackets) = &mut expr
+        && let Some(inner) = brackets.expr.take()
+    {
+        brackets.expr = Some(string_cast(arena, inner));
+        return expr;
+    }
     let mut cast_token = tokens::token(arena, TokenId::T_STRING_CAST, "(string)");
     if let Some(leading) = leading_token(&expr) {
         cast_token = tokens::with_trivia(arena, cast_token, leading.free_floating);
         set_leading_trivia(arena, &mut expr, tokens::whitespace(arena, " "));
     }
-    if precedence::level(&expr) < precedence::UNARY {
+    let level = precedence::level(&expr);
+    let is_prefix_operation = matches!(
+        level,
+        precedence::THROW
+            | precedence::ARROW_FUNCTION
+            | precedence::INCLUDE
+            | precedence::PRINT
+            | precedence::YIELD
+            | precedence::YIELD_FROM
+            | precedence::ASSIGN
+            | precedence::BOOLEAN_NOT
+    );
+    if level < precedence::UNARY && !is_prefix_operation {
         expr = precedence::wrap(arena, expr);
         set_leading_trivia(arena, &mut expr, tokens::whitespace(arena, " "));
     }
-    statement.expr = Some(
-        ExprCastString {
-            cast_tkn: Some(cast_token),
-            expr: Some(expr),
-            ..Default::default()
-        }
-        .node(arena),
-    );
+    ExprCastString {
+        cast_tkn: Some(cast_token),
+        expr: Some(expr),
+        ..Default::default()
+    }
+    .node(arena)
 }
 
 /// Whether a value is known to be a string: a string literal, cast, concatenation or typed variable, or a
@@ -880,6 +902,59 @@ mod tests {
         check(
             r"<?php class A { public function __toString() { return $this->a ?? $this->b; } }",
             r"<?php class A implements \Stringable { public function __toString(): string { return (string) ($this->a ?? $this->b); } }",
+        );
+    }
+
+    #[test]
+    fn casts_a_prefix_operation_without_parentheses() {
+        check(
+            r"<?php class A { private $v; public function __toString() { return $this->v = ($this->v)(); } }",
+            r"<?php class A implements \Stringable { private $v; public function __toString(): string { return (string) $this->v = ($this->v)(); } }",
+        );
+        check(
+            r"<?php class A { private $v; public function __toString() { return !$this->v; } }",
+            r"<?php class A implements \Stringable { private $v; public function __toString(): string { return (string) !$this->v; } }",
+        );
+        check(
+            r"<?php class A { private $v; public function __toString() { return $this->v ??= foo(); } }",
+            r"<?php class A implements \Stringable { private $v; public function __toString(): string { return (string) $this->v ??= foo(); } }",
+        );
+        check(
+            r"<?php class A { public function __toString() { return include 'x.php'; } }",
+            r"<?php class A implements \Stringable { public function __toString(): string { return (string) include 'x.php'; } }",
+        );
+        check(
+            r"<?php class A { public function __toString() { return print 'x'; } }",
+            r"<?php class A implements \Stringable { public function __toString(): string { return (string) print 'x'; } }",
+        );
+    }
+
+    #[test]
+    fn casts_inside_the_parentheses_around_the_value() {
+        check(
+            r"<?php class A { private $v; public function __toString() { return ($this->v = ($this->v)()); } }",
+            r"<?php class A implements \Stringable { private $v; public function __toString(): string { return ((string) $this->v = ($this->v)()); } }",
+        );
+        check(
+            r"<?php class A { private $v; public function __toString() { return ($this->v ?: 'x'); } }",
+            r"<?php class A implements \Stringable { private $v; public function __toString(): string { return ((string) ($this->v ?: 'x')); } }",
+        );
+        check(
+            r"<?php class A { private $v; public function __toString() { return ((($this->v = 1))); } }",
+            r"<?php class A implements \Stringable { private $v; public function __toString(): string { return ((((string) $this->v = 1))); } }",
+        );
+        check(
+            r"<?php class A { private $v; public function __toString() { return ( $this->v ); } }",
+            r"<?php class A implements \Stringable { private $v; public function __toString(): string { return ( (string) $this->v ); } }",
+        );
+    }
+
+    #[test]
+    fn keeps_an_instanceof_check_in_parentheses() {
+        // Rector prints `(string) $this->v instanceof Foo`, which checks the string
+        check(
+            r"<?php class A { private $v; public function __toString() { return $this->v instanceof Foo; } }",
+            r"<?php class A implements \Stringable { private $v; public function __toString(): string { return (string) ($this->v instanceof Foo); } }",
         );
     }
 
