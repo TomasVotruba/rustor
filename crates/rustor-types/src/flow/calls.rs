@@ -128,6 +128,9 @@ impl<'a> Flow<'a, '_> {
         {
             return self.called(name, Type::parse("string|false")?);
         }
+        if let Some(checked) = self.resource_check(name, arguments) {
+            return Some(checked);
+        }
         let known = nativefunction::return_type(expr)
             .or_else(|| nativefunction::printing_type(expr))
             .or_else(|| nativefunction::union_return_type(expr))
@@ -156,6 +159,22 @@ impl<'a> Flow<'a, '_> {
                     .iter()
                     .any(|atom| matches!(atom, Atom::Array(_) | Atom::Iterable(_)))
         })
+    }
+
+    /// What `is_resource($value)` gives of a value an earlier `is_resource()` check proved a resource: `true`. PHPStan
+    /// reads other type checks of a known value, such as `is_string()`, as `bool` still.
+    fn resource_check(&self, name: &str, arguments: Option<&[Node<'a>]>) -> Option<Type> {
+        if !name.trim_start_matches('\\').eq_ignore_ascii_case("is_resource") {
+            return None;
+        }
+        let [Node::Argument(argument)] = arguments? else {
+            return None;
+        };
+        if argument.name.is_some() || argument.variadic_tkn.is_some() {
+            return None;
+        }
+        let known = self.types.get(&node_id(argument.expr.as_ref()?))?;
+        known.is(&Atom::Resource).then(|| Atom::True.into())
     }
 
     /// The parameters of the closure or arrow function a call calls, written there or assigned to the variable called.

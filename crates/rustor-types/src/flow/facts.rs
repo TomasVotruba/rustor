@@ -20,8 +20,6 @@ pub struct Facts<'a> {
     /// PHPStan widens the variable by what the closure leaves it once it is created, and the pass does too. Calling
     /// a closure held in a variable widens it again, which the pass does not follow.
     passed_uses: HashSet<usize>,
-    /// Variables read in a `finally`, which may run from anywhere in its `try`.
-    in_finally: HashSet<&'a str>,
     /// Every variable named, nested functions included.
     variables: HashSet<&'a str>,
     /// Properties bound by reference, by name.
@@ -75,7 +73,7 @@ impl<'a> Facts<'a> {
     }
 
     pub fn tracks(&self, variable: &str) -> bool {
-        self.tracks_bound(variable) && !self.in_finally.contains(variable)
+        self.tracks_bound(variable)
     }
 
     /// Whether what is written to a variable bounds what it holds.
@@ -160,12 +158,10 @@ impl<'a> Facts<'a> {
             Node::StmtStaticVar(variable) => self.untrack(variable.var.as_ref()),
             Node::StmtFinally(finally) => {
                 for statement in finally.stmts.iter().flatten() {
-                    walk(statement, &mut |node| match node {
-                        Node::ExprVariable(variable) => {
-                            self.in_finally.extend(identifier_name(variable.name.as_ref()));
+                    walk(statement, &mut |node| {
+                        if let Node::ExprAssign(assign) = node {
+                            self.untrack(assign.var.as_ref());
                         }
-                        Node::ExprAssign(assign) => self.untrack(assign.var.as_ref()),
-                        _ => {}
                     });
                 }
             }

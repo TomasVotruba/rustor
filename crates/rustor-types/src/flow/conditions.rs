@@ -505,6 +505,7 @@ impl<'a> Flow<'a, '_> {
                 "is_null" => Atom::Null.into(),
                 "is_scalar" => Type::parse("int|float|string|bool")?,
                 "is_object" => Atom::Object.into(),
+                "is_resource" => Atom::Resource.into(),
                 // a class-string on success, any value still on failure
                 "class_exists" | "interface_exists" | "trait_exists" | "enum_exists" => Atom::String.into(),
                 _ => return None,

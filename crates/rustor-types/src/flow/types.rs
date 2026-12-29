@@ -19,6 +19,8 @@ pub enum Atom {
     Array(Option<Rc<Items>>),
     Iterable(Option<Rc<Items>>),
     Callable,
+    /// A `resource`, which PHPStan reads only from an `is_resource()` check.
+    Resource,
     Object,
     Static,
     /// A fully qualified class name without the leading backslash.
@@ -416,6 +418,7 @@ impl Type {
                 Atom::String => "string",
                 Atom::Array(None) => "array",
                 Atom::Iterable(None) => "iterable",
+                Atom::Resource => "resource",
                 Atom::IntRange(low, high) => {
                     let bound =
                         |bound: &Option<i64>, open: &str| bound.map_or(open.to_string(), |bound| bound.to_string());

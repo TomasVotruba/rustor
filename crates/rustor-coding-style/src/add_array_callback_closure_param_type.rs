@@ -1897,6 +1897,10 @@ fn returned_types(
             let [member] = &types.get(expr)?.members()[..] else {
                 return None;
             };
+            // PHP has no `resource` type to declare
+            if member == "resource" {
+                return None;
+            }
             member.clone()
         }
         expr => expression_type(expr)?.to_string(),

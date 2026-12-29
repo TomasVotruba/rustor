@@ -685,7 +685,13 @@ impl<'t, 'a> Provider<'t, 'a> {
 /// The types the flow pass proves for a row value, as of a constant, a concatenation or a local written again.
 fn flow_types(expr: &Node<'_>, types: &TypeMap) -> Option<Vec<String>> {
     let known = types.get_defined(expr)?.base();
-    if known.is_never() || known.atoms().contains(&Atom::Static) {
+    // PHP has no `resource` type to declare
+    if known.is_never()
+        || known
+            .atoms()
+            .iter()
+            .any(|atom| matches!(atom, Atom::Static | Atom::Resource))
+    {
         return None;
     }
     // an anonymous class has no name to write
