@@ -512,6 +512,13 @@ impl ClosureTyper {
                     {
                         continue;
                     }
+                    // a null item read null safe works, so only arrays the flow pass proves are typed then
+                    let null_safe = parameter_name(parameter)
+                        .and_then(|name| offset_read(callback_body(callback), name))
+                        .unwrap_or_default();
+                    if null_safe && !self.flow_holds_arrays(arguments[definition.array_index]) {
+                        continue;
+                    }
                     if matches!(state, Resolution::Unknown | Resolution::Mixed)
                         || (state == Resolution::Typed && type_name == "array")
                     {
@@ -791,6 +798,19 @@ impl ClosureTyper {
             })
     }
 
+    /// Whether the flow pass proves the array holds arrays only.
+    fn flow_holds_arrays(&self, array_expr: &Node<'_>) -> bool {
+        self.types.documented(array_expr).is_some_and(|known| {
+            known.atoms().iter().all(|atom| match atom {
+                Atom::Array(Some(items)) => items
+                    .value
+                    .as_ref()
+                    .is_some_and(|value| value.atoms().iter().all(Atom::is_array)),
+                _ => false,
+            })
+        })
+    }
+
     /// Whether the rule's mode may change the item parameter.
     fn is_eligible(&self, parameter: &Parameter<'_>, callback: &Node<'_>) -> bool {
         match self.mode {
@@ -803,7 +823,7 @@ impl ClosureTyper {
             Mode::DimFetch => {
                 is_typeable_item(parameter)
                     && parameter_name(parameter)
-                        .is_some_and(|name| reads_offset_unguarded(callback_body(callback), name))
+                        .is_some_and(|name| offset_read(callback_body(callback), name).is_some())
             }
             Mode::Fill => is_typeable_item(parameter),
         }
@@ -1275,16 +1295,15 @@ fn callback_body<'t, 'a>(callback: &'t Node<'a>) -> &'t [Node<'a>] {
     }
 }
 
-/// Whether the callback body reads an offset of the variable, `$item['key']`,
-/// never checks it with is_array() or instanceof, never reads an offset null
-/// safe with `??`, `??=`, isset() or empty(), as a null item then works, and
-/// uses it nowhere else, e.g. as an argument or an assigned variable. Nested
-/// functions and classes are their own scope.
-fn reads_offset_unguarded(body: &[Node<'_>], name: &str) -> bool {
+/// Whether the callback body reads an offset of the variable, `$item['key']`, and
+/// never checks it with is_array() or instanceof, as Rector reads it, nor
+/// reassigns it: `Some(true)` when it reads an offset null safe with `??`, `??=`,
+/// isset() or empty(), as a null item then works. Nested functions and classes are
+/// their own scope.
+fn offset_read(body: &[Node<'_>], name: &str) -> Option<bool> {
     let mut reads_offset = false;
     let mut guarded = false;
-    let mut offset_reads = 0;
-    let mut uses = 0;
+    let mut null_safe = false;
     let is_variable =
         |expr: Option<&Node<'_>>| matches!(expr, Some(Node::ExprVariable(variable)) if is_named(variable, name));
     for statement in body {
@@ -1293,16 +1312,13 @@ fn reads_offset_unguarded(body: &[Node<'_>], name: &str) -> bool {
                 Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => {
                     return false;
                 }
-                Node::ExprArrayDimFetch(fetch) if is_variable(fetch.var.as_ref()) => {
-                    reads_offset = true;
-                    offset_reads += 1;
-                }
+                Node::ExprArrayDimFetch(fetch) if is_variable(fetch.var.as_ref()) => reads_offset = true,
                 Node::ExprInstanceOf(instance_of) => guarded |= is_variable(instance_of.expr.as_ref()),
-                Node::ExprBinaryCoalesce(coalesce) => guarded |= reads_offset_of(coalesce.left.as_ref(), name),
-                Node::ExprAssignCoalesce(assign) => guarded |= reads_offset_of(assign.var.as_ref(), name),
-                Node::ExprEmpty(empty) => guarded |= reads_offset_of(empty.expr.as_ref(), name),
+                Node::ExprBinaryCoalesce(coalesce) => null_safe |= reads_offset_of(coalesce.left.as_ref(), name),
+                Node::ExprAssignCoalesce(assign) => null_safe |= reads_offset_of(assign.var.as_ref(), name),
+                Node::ExprEmpty(empty) => null_safe |= reads_offset_of(empty.expr.as_ref(), name),
                 Node::ExprIsset(isset) => {
-                    guarded |= isset
+                    null_safe |= isset
                         .vars
                         .as_deref()
                         .unwrap_or_default()
@@ -1322,16 +1338,9 @@ fn reads_offset_unguarded(body: &[Node<'_>], name: &str) -> bool {
             }
             true
         });
-        inspect(statement, &mut |node| {
-            if let Node::ExprVariable(variable) = node
-                && is_named(variable, name)
-            {
-                uses += 1;
-            }
-            true
-        });
     }
-    reads_offset && !guarded && uses == offset_reads
+    let reassigned = body.iter().any(|statement| is_written(statement, name));
+    (reads_offset && !guarded && !reassigned).then_some(null_safe)
 }
 
 /// Whether the expression reads an offset of the variable, `$item['a']['b']`.
@@ -3554,6 +3563,42 @@ final class Models
                 function("return array_map(fn ($choice) => $choice['label'], $choices);"),
                 function("return array_map(fn (array $choice) => $choice['label'], $choices);"),
             )],
+        );
+    }
+
+    /// Laravel DevListCommand and Exception: Rector types a parameter also passed on whole, and one read null
+    /// safe when the items are proven arrays.
+    #[test]
+    fn dim_fetch_types_parameters_used_whole_or_read_null_safe_over_arrays() {
+        let rule = AddArrayCallbackClosureParamType::dim_fetch(None);
+        let items = "$items = [['file' => 'a'], ['file' => 'b']];\n    ";
+        check_all(
+            &rule,
+            &[
+                (
+                    "types a parameter also passed as an argument",
+                    function("return array_map(fn ($c) => array_merge($c, ['s' => $c['source']]), $commands);"),
+                    function("return array_map(fn (array $c) => array_merge($c, ['s' => $c['source']]), $commands);"),
+                ),
+                (
+                    "types a parameter read with isset() over arrays",
+                    function(&format!(
+                        "{items}return array_filter($items, fn ($t) => isset($t['file']));"
+                    )),
+                    function(&format!(
+                        "{items}return array_filter($items, fn (array $t) => isset($t['file']));"
+                    )),
+                ),
+                (
+                    "types a parameter read with ?? over arrays",
+                    function(&format!(
+                        "{items}return array_filter($items, fn ($t) => $t['file'] ?? null);"
+                    )),
+                    function(&format!(
+                        "{items}return array_filter($items, fn (array $t) => $t['file'] ?? null);"
+                    )),
+                ),
+            ],
         );
     }
 
