@@ -18,7 +18,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock::{self, method_leading_token, method_leading_token_mut};
-use rustor_base::rule::internal::docclass::{ClassHierarchy, is_class_name};
+use rustor_base::rule::internal::docclass::{self, ClassHierarchy, Imports, is_class_name};
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::methodreturn::{add_type, file_registry};
 use rustor_base::rule::internal::narrowreturn::methods_with_return_docblock;
@@ -84,12 +84,13 @@ impl Rule for NarrowObjectReturnType {
         let types = context.types(root, class_registry.signatures());
         let mut narrowings: HashMap<usize, Narrowing> = HashMap::new();
         let final_methods = final_class_methods(root);
+        let imports = docclass::collect(root);
         methods_with_return_docblock(root, &mut |node, method, returns| {
             // as Rector, a private method of a class that can be extended stays
             if !final_methods.contains(&node_id(node)) && !has_modifier(method, "final") {
                 return;
             }
-            if let Some(narrowing) = narrowing(method, returns, class_registry, &types) {
+            if let Some(narrowing) = narrowing(method, returns, class_registry, &types, &imports) {
                 narrowings.insert(node_id(node), narrowing);
             }
         });
@@ -120,6 +121,7 @@ fn narrowing(
     returns: &[Option<&Node<'_>>],
     class_registry: &Registry,
     types: &TypeMap,
+    imports: &Imports,
 ) -> Option<Narrowing> {
     let return_type = method.return_type.as_ref()?;
     let declared = class_name(return_type)?;
@@ -163,6 +165,7 @@ fn narrowing(
             declared,
             &created,
             &written,
+            imports,
         )?);
     }
     Some(Narrowing {
@@ -174,7 +177,8 @@ fn narrowing(
 /// Reconciles a method's `@return` tag with the narrowed type: none when the
 /// method may not be narrowed, else the rewritten docblock if the tag changes.
 /// A tag already naming the created class stays; a tag restating the declared
-/// type is rewritten to the created class. Any other tag - a generic, a union,
+/// type is rewritten to the created class. A tag is read through the file's imports, as Rector maps it to its class.
+/// Any other tag - a generic, a union,
 /// another class, an analyser-specific variant or a second return tag - may
 /// say more than the native type.
 fn narrow_return_tag(
@@ -183,6 +187,7 @@ fn narrow_return_tag(
     declared: &str,
     created: &str,
     written: &str,
+    imports: &Imports,
 ) -> Option<Option<(usize, String)>> {
     let (doc_index, comment) = docblock::doc_comment(method_leading_token(method))?;
 
@@ -207,7 +212,10 @@ fn narrow_return_tag(
 
     let tag_name = return_tag.r#type.strip_prefix('\\').unwrap_or(&return_tag.r#type);
     let trim = |name: &str| name.strip_prefix('\\').unwrap_or(name).to_string();
-    if tag_name.eq_ignore_ascii_case(&trim(written)) || tag_name.eq_ignore_ascii_case(created) {
+    let names_created = imports
+        .resolve(&return_tag.r#type)
+        .is_some_and(|resolved| resolved.eq_ignore_ascii_case(created));
+    if tag_name.eq_ignore_ascii_case(&trim(written)) || tag_name.eq_ignore_ascii_case(created) || names_created {
         return Some(None);
     }
     if tag_name.eq_ignore_ascii_case(&trim(declared_written)) || tag_name.eq_ignore_ascii_case(declared) {
@@ -524,6 +532,25 @@ mod tests {
                 "return new SelfValidatingPassport(1);",
             ),
         );
+    }
+
+    #[test]
+    fn keeps_a_short_return_tag_naming_the_class_a_static_call_returns() {
+        // symfony/symfony src/Symfony/Component/JsonStreamer/Transformer/UuidValueObjectTransformer.php
+        let source = |declared: &str| {
+            format!(
+                "<?php\nnamespace App;\n\nclass Uuid\n{{\n    public static function fromString(string $value): static\n    {{\n        return new static();\n    }}\n}}\n\nfinal class Transformer\n{{\n    /**\n     * @return Uuid\n     */\n    public function reverse(string $value): {declared}\n    {{\n        return Uuid::fromString($value);\n    }}\n}}"
+            )
+        };
+        let mut signatures = rustor_base::classsignature::Collector::new();
+        let mut registry = rustor_base::classresolver::Registry::new();
+        rustor_base::testing::with_root(&source("object"), |_, root| {
+            signatures.collect(root);
+            registry.collect(root);
+        });
+        registry.set_signatures(std::sync::Arc::new(signatures));
+        let rule = NarrowObjectReturnType::with_registry(None, Some(std::sync::Arc::new(registry)));
+        assert_rule(&rule, &source("object"), &source("\\App\\Uuid"));
     }
 
     #[test]
