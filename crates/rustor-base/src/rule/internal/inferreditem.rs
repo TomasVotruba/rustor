@@ -160,6 +160,10 @@ impl<'t, 'a> Scope<'t, 'a, '_> {
     /// The items of the array the called method documents with `@return`.
     fn documented_items(&self, class_fqn: &str, method: Option<&Node<'_>>) -> Option<Members> {
         let method = self.collector?.declared_method(class_fqn, identifier_name(method)?)?;
+        // Rector reads a non-empty array as an array of mixed
+        if method.doc_return_non_empty {
+            return None;
+        }
         let items = method.doc_return_array_items.as_str();
         let (core, nullable) = match items.strip_prefix('?') {
             Some(core) => (core, true),

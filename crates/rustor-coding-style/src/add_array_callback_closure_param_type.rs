@@ -545,9 +545,11 @@ impl ClosureTyper {
                 .is_some_and(|found| found.kind() == flow::Kind::Array)
     }
 
-    /// Whether the array is an explode() call, or a local holding one, that PHPStan proves returns a non-empty list.
+    /// Whether the array is an explode() call, or a local holding one, that PHPStan proves returns a non-empty list,
+    /// or one the flow pass proves non-empty.
     fn is_non_empty_list(&self, array_expr: &Node<'_>) -> bool {
-        self.explode_calls.contains(&node_id(array_expr))
+        self.types.is_non_empty_array(array_expr)
+            || self.explode_calls.contains(&node_id(array_expr))
             || self
                 .types
                 .value_id(array_expr)
@@ -859,7 +861,7 @@ impl ClosureTyper {
                     for member in value.members() {
                         let member = if member.starts_with("class-string") {
                             "string".to_string()
-                        } else if member.starts_with("array") {
+                        } else if member.starts_with("array") || member.starts_with("non-empty-array") {
                             "array".to_string()
                         } else {
                             member
@@ -3982,6 +3984,82 @@ final class Extractor
     }
 }"#;
         let expected = source.replace("static fn ($field)", "static fn (string $field)");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
+
+    /// symfony/symfony: Application filters the alternatives of `if ($alternatives = ...)`, a non-empty array Rector
+    /// reads as an array of mixed.
+    #[test]
+    fn leaves_items_of_an_array_proven_non_empty() {
+        let source = r#"<?php
+final class Finder
+{
+    /** @var non-empty-array<string> */
+    private readonly array $sources;
+
+    /** @param string[] $sources */
+    public function __construct(array $sources)
+    {
+        $this->sources = $sources;
+    }
+
+    /** @return string[] */
+    private function all(): array
+    {
+        return [];
+    }
+
+    /** @return non-empty-list<string> */
+    private function some(): array
+    {
+        return ['a'];
+    }
+
+    /**
+     * @param string[] $names
+     * @param non-empty-list<string> $required
+     */
+    public function run(array $names, array $required)
+    {
+        if ($found = $this->all()) {
+            array_filter($found, fn ($name): bool => $name !== '');
+        }
+        if ($names) {
+            array_map(fn ($name) => $name, $names);
+        }
+        if ($names !== []) {
+            array_map(fn ($name) => $name, $names);
+        }
+        if (count($names) > 0) {
+            array_map(fn ($name) => $name, $names);
+        }
+        if (empty($names)) {
+            return;
+        }
+        array_map(fn ($name) => $name, $required);
+        array_map(fn ($name) => $name, $this->some());
+        array_map(fn ($source) => $source, $this->sources);
+    }
+
+    /** @param string[] $names */
+    public function plain(array $names)
+    {
+        array_map(fn ($name) => $name, $names);
+        array_map(fn ($name) => $name, $this->all());
+    }
+}"#;
+        let (head, tail) = source.split_at(source.find("public function plain").unwrap_or_default());
+        let expected = format!(
+            "{}{}",
+            head.replace("fn ($source)", "fn (string $source)"),
+            tail.replace("fn ($name)", "fn (string $name)")
+        );
         let mut collector = Collector::new();
         rustor_base::testing::with_root(source, |_, root| collector.collect(root));
         assert_rule(
