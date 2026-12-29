@@ -12,13 +12,13 @@ use php_parser::ast::{
     Arena, ExprBinaryEqual, ExprBinaryIdentical, ExprBrackets, IntoNode, Node, ScalarLnumber, StmtBreak, StmtIf,
     StmtStmtList, StmtSwitch, Vec as ArenaVec,
 };
-use php_parser::token::TokenId;
+use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::Type;
 use rustor_base::rule::internal::nodeutil::{node_id, text};
 use rustor_base::rule::internal::types::Types;
-use rustor_base::rule::internal::{blankline, nodewalk, sideeffect, tokens};
+use rustor_base::rule::internal::{blankline, ifunwrap, keptcomments, nodewalk, sideeffect, tokens};
 
 /// Turns a single-case switch into an if.
 pub struct SingularSwitchToIf;
@@ -100,16 +100,21 @@ fn decide(types: &Types<'_>, node: &Node<'_>) -> Option<bool> {
         Node::StmtDefault(branch) => (branch.stmts.as_deref().unwrap_or_default(), None),
         _ => return None,
     };
-    let body = reachable(body);
+    let all = body;
+    let body = reachable(all);
     if has_loop_control(body) {
         return None;
     }
 
-    // every comment must sit ahead of the switch or inside a kept statement
+    // every comment must sit ahead of the switch, its branch or the dropped break, or inside a kept statement
     let mut kept_comments = nodewalk::token_comments(switch.switch_tkn);
+    kept_comments.push_str(&nodewalk::token_comments(nodewalk::leading_token(branch)));
     for kept in body {
         kept_comments.push_str(&nodewalk::comment_text(kept));
     }
+    kept_comments.push_str(&nodewalk::token_comments(
+        all.get(body.len()).and_then(nodewalk::leading_token),
+    ));
     if nodewalk::comment_text(node) != kept_comments {
         return None;
     }
@@ -138,6 +143,7 @@ fn replace<'a>(arena: &'a Arena, mut statement: Node<'a>, strict: bool) -> Vec<N
     let Some(mut branch) = switch.cases.as_mut().and_then(|cases| cases.pop()) else {
         return Vec::new();
     };
+    let branch_comments = keptcomments::leading(arena, &[&branch], &switch_indent);
     let (statements, case_cond) = match &mut branch {
         Node::StmtCase(branch) => (branch.stmts.take(), branch.cond.take()),
         Node::StmtDefault(branch) => (branch.stmts.take(), None),
@@ -145,7 +151,13 @@ fn replace<'a>(arena: &'a Arena, mut statement: Node<'a>, strict: bool) -> Vec<N
     };
     let mut body: Vec<Node<'a>> = statements.into_iter().flatten().collect();
     let kept = reachable(body.as_slice()).len();
+    let break_comment = body
+        .get(kept)
+        .and_then(nodewalk::leading_token)
+        .filter(|token| !nodewalk::token_comments(Some(token)).is_empty())
+        .map(|token| ifunwrap::comment_statement(arena, token, true).0);
     body.truncate(kept);
+    body.extend(break_comment);
     for statement in &mut body {
         if let Node::StmtBreak(break_statement) = statement
             && let Some(levels) = break_levels(break_statement)
@@ -162,17 +174,22 @@ fn replace<'a>(arena: &'a Arena, mut statement: Node<'a>, strict: bool) -> Vec<N
         }
     }
     match case_cond {
-        None => unwrap_default(arena, switch, body, &switch_indent),
-        Some(case_cond) => vec![build_if(arena, switch, case_cond, body, &switch_indent, strict)],
+        None => unwrap_default(arena, switch, body, &branch_comments, &switch_indent),
+        Some(case_cond) => {
+            let mut if_statement = build_if(arena, switch, case_cond, body, &switch_indent, strict);
+            keptcomments::append(arena, &mut if_statement, &branch_comments);
+            vec![if_statement]
+        }
     }
 }
 
 /// Lifts the statements of a lone default into the list the switch stood in,
-/// the first one taking over the switch's leading trivia.
+/// the first one taking over the leading trivia of the switch and the comments of the branch.
 fn unwrap_default<'a>(
     arena: &'a Arena,
     switch: &StmtSwitch<'a>,
     mut body: Vec<Node<'a>>,
+    branch_comments: &[Token<'a>],
     switch_indent: &str,
 ) -> Vec<Node<'a>> {
     let Some(first) = body.first() else {
@@ -188,11 +205,15 @@ fn unwrap_default<'a>(
             .and_then(|token| token.free_floating)
             .unwrap_or_default()
             .to_vec();
+        for comment in branch_comments {
+            trivia.push(*comment);
+            trivia.extend_from_slice(tokens::whitespace(arena, &format!("\n{switch_indent}")).unwrap_or_default());
+        }
         let own = nodewalk::leading_token(first)
             .and_then(|leading| leading.free_floating)
             .unwrap_or_default();
         trivia.extend_from_slice(own.get(1..).unwrap_or_default());
-        let trivia: &'a [php_parser::token::Token<'a>] = arena.alloc_slice_copy(&trivia);
+        let trivia: &'a [Token<'a>] = arena.alloc_slice_copy(&trivia);
         nodewalk::set_leading_trivia(arena, first, Some(trivia));
     }
     body
@@ -617,10 +638,21 @@ function run($value)
     }
 
     #[test]
-    fn keeps_a_comment_on_the_case() {
+    fn moves_the_comments_of_the_branch_and_the_break() {
         assert(
-            "<?php\nswitch ($a) {\n    // the only one\n    case 1:\n        echo 1;\n}",
-            "<?php\nswitch ($a) {\n    // the only one\n    case 1:\n        echo 1;\n}",
+            "<?php\n// check\nswitch ($a) {\n    // the only one\n    case 1:\n        // body\n        echo 1;\n        // done\n        break;\n}",
+            "<?php\n// check\n// the only one\nif ($a == 1) {\n    // body\n    echo 1;\n    // done\n}",
         );
+        assert(
+            "<?php\n$b = 1;\n// check\nswitch ($a) {\n    // always\n    default:\n        // body\n        echo 1;\n        // done\n        break;\n}\n\necho 2;",
+            "<?php\n$b = 1;\n// check\n// always\n// body\necho 1;\n// done\n\necho 2;",
+        );
+    }
+
+    #[test]
+    fn keeps_a_comment_elsewhere() {
+        let source =
+            "<?php\nswitch ($a) {\n    case 1: // the only one\n        echo 1;\n        break;\n    // last\n}";
+        assert(source, source);
     }
 }
