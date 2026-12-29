@@ -299,7 +299,7 @@ fn arrow_function_type(
     known: &KnownVariables<'_>,
     collector: Option<&Collector>,
 ) -> Option<String> {
-    if arrow_function.return_type.is_some() || arrow_function.ampersand_tkn.is_some() {
+    if arrow_function.return_type.is_some() {
         return None;
     }
     let expr = arrow_function.expr.as_ref()?;
@@ -2675,8 +2675,8 @@ class NodeBuilder implements NodeParentInterface
             ),
             // leaves an already typed arrow function
             ("fn (): ?array => []", "fn (): ?array => []"),
-            // leaves a by-reference arrow function
-            ("fn &() => []", "fn &() => []"),
+            // types a by-reference arrow function, as Rector does
+            ("fn &() => []", "fn &(): array => []"),
             // types nested arrow functions independently
             ("fn () => fn () => []", "fn (): \\Closure => fn (): array => []"),
             (
@@ -2953,6 +2953,24 @@ class NodeBuilder implements NodeParentInterface
             &AddArrowFunctionReturnType::with_collector(None, Some(Arc::new(collector))),
             &source([""; 4]),
             &source([": \\ReflectionFunction", ": \\ReflectionFunction", "", ""]),
+        );
+    }
+
+    #[test]
+    fn types_an_arrow_function_returning_by_reference() {
+        // symfony/symfony src/Symfony/Component/DependencyInjection/Kernel/KernelTrait.php
+        let source = |types: [&str; 6]| {
+            format!(
+                "<?php\nclass FileLoader\n{{\n    protected array $instanceof = [];\n}}\nclass Kernel\n{{\n    private ?string $name = null;\n    private $untyped;\n    public function run(FileLoader $loader, $value): void\n    {{\n        $instanceof = &\\Closure::bind(fn &(){} => $this->instanceof, $loader, $loader)();\n        $a = fn &(){} => $this->name;\n        $b = static fn &(int $x){} => $x;\n        $c = fn &(){} => throw new \\Exception();\n        $d = fn &(){} => fn &(){} => 'a';\n        $e = fn &() => $this->untyped;\n        $f = fn &($x) => $x;\n    }}\n}}",
+                types[0], types[1], types[2], types[3], types[4], types[5]
+            )
+        };
+        let mut collector = Collector::new();
+        with_root(&source([""; 6]), |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrowFunctionReturnType::with_collector(None, Some(Arc::new(collector))),
+            &source([""; 6]),
+            &source([": array", ": ?string", ": int", ": never", ": \\Closure", ": string"]),
         );
     }
 
