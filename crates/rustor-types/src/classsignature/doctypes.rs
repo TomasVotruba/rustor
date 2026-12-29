@@ -606,7 +606,7 @@ pub(super) fn record_promoted_var_types(
 
 /// The `@template` names a class-like's docblock declares, each with the bound PHPStan reads it as inside the
 /// class-like: `mixed` without one.
-fn template_bounds(class_doc: &str) -> Vec<(String, Option<String>)> {
+pub(super) fn template_bounds(class_doc: &str) -> Vec<(String, Option<String>)> {
     class_doc
         .split('\n')
         .filter_map(crate::docblock::parse_tag_line)
@@ -635,7 +635,7 @@ fn template_bounds(class_doc: &str) -> Vec<(String, Option<String>)> {
 
 /// A type with each template it names written as the type given; None for a template without one, or where a union
 /// would not read as one, as in `?T` or `T[]`.
-fn bound_templates(type_text: &str, templates: &[(String, Option<String>)]) -> Option<String> {
+pub(super) fn bound_templates(type_text: &str, templates: &[(String, Option<String>)]) -> Option<String> {
     let is_word = |character: char| character.is_alphanumeric() || "_\\-".contains(character) || !character.is_ascii();
     let mut bound = String::new();
     let mut rest = type_text;

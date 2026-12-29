@@ -3884,4 +3884,49 @@ final class Keys
             &expected,
         );
     }
+
+    /// symfony/symfony: EnumRequirement maps the cases of `@param class-string<T>|list<T>`, a template of the method
+    /// PHPStan reads as its bound.
+    #[test]
+    fn types_items_of_a_method_template_by_its_bound() {
+        let source = r#"<?php
+final class Requirement
+{
+    /**
+     * @template T of \BackedEnum
+     *
+     * @param class-string<T>|list<T> $cases
+     */
+    public function bounded(string|array $cases)
+    {
+        if (\is_string($cases)) {
+            $cases = $cases::cases();
+        }
+
+        return array_map(static fn ($case) => $case->value, $cases);
+    }
+
+    /**
+     * @template T
+     *
+     * @param list<T> $items
+     */
+    public function unbounded(array $items)
+    {
+        if ($items === []) {
+            $items = [];
+        }
+
+        return array_map(static fn ($item) => $item, $items);
+    }
+}"#;
+        let expected = source.replace("static fn ($case)", "static fn (\\BackedEnum $case)");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
 }

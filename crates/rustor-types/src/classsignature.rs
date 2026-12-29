@@ -517,6 +517,8 @@ impl Collector {
                     None => imports.resolve(name).unwrap_or_else(|| name.to_string()),
                 };
                 let doc_texts = param_doc_texts(doc);
+                // PHPStan reads a template of the method as its bound
+                let templates = doctypes::template_bounds(doc);
                 for parameter in signature.params.iter_mut() {
                     let Some(type_text) = doc_texts.get(parameter.name.as_str()) else {
                         continue;
@@ -524,7 +526,8 @@ impl Collector {
                     if parameter.r#type.text.is_empty() {
                         parameter.doc_type = resolve_doc_type(type_text, imports).unwrap_or_default();
                     }
-                    parameter.flow_doc_type = crate::flow::Type::parse_doc(type_text, &resolve)
+                    parameter.flow_doc_type = doctypes::bound_templates(type_text, &templates)
+                        .and_then(|type_text| crate::flow::Type::parse_doc(&type_text, &resolve))
                         .map(|documented| documented.members().join("|"))
                         .unwrap_or_default();
                 }
