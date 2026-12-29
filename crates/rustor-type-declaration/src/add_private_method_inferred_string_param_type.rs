@@ -258,4 +258,31 @@ class MediaLibraryBridge
 }";
         check(source, source);
     }
+
+    /// symfony/symfony: FileProfilerStorage::createProfileFromData() passes the items of a foreach that overwrites
+    /// its `string $token` parameter.
+    #[test]
+    fn skips_a_parameter_a_foreach_overwrites() {
+        let source = r"<?php
+final class Storage
+{
+    public function read(string $token)
+    {
+        return $this->doRead($token);
+    }
+
+    protected function create(string $token, array $data)
+    {
+        foreach ($data['children'] as $token) {
+            $this->doRead($token);
+        }
+    }
+
+    private function doRead($token)
+    {
+        return $token;
+    }
+}";
+        check(source, source);
+    }
 }
