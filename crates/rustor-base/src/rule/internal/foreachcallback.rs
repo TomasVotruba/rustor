@@ -16,8 +16,8 @@ use php_parser::token::TokenId;
 
 use super::flow::{Atom, TypeMap};
 use super::nodeutil::{identifier_name, node_id, text};
-use super::nodewalk::{self, comment_text, indentation, leading_token, set_leading_trivia, token_comments};
-use super::{arrayvariable, blankline, funccall, methodreturn, nativefunction, tokens, variablescope};
+use super::nodewalk::{self, indentation, leading_token, set_leading_trivia};
+use super::{arrayvariable, blankline, funccall, keptcomments, methodreturn, nativefunction, tokens, variablescope};
 
 /// What the loop assigns to the result variable before breaking.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -81,8 +81,8 @@ pub fn rewrite<'a>(arena: &'a Arena, root: &mut Node<'a>, types: &TypeMap, shape
                     let is_first = statements.len() == 1;
                     if let Some(mut initial) = statements.pop() {
                         if fold_assign(arena, &mut initial, &mut statement, shape) {
-                            // Rector removes the two statements and adds the fold, without their comments
-                            blankline::place_added(arena, &mut initial, is_first, false);
+                            // Rector removes the two statements and adds the fold
+                            blankline::place_added(arena, &mut initial, is_first, true);
                             close_up_next = is_first;
                             statements.push(initial);
                         } else {
@@ -96,9 +96,9 @@ pub fn rewrite<'a>(arena: &'a Arena, root: &mut Node<'a>, types: &TypeMap, shape
                 Some(Pattern::Return) => match all.next() {
                     Some(mut next) => {
                         if fold_return(arena, &mut statement, &mut next, shape) {
-                            // Rector removes the loop and the return and adds the fold, without their comments
+                            // Rector removes the loop and the return and adds the fold
                             let is_first = statements.is_empty();
-                            blankline::place_added(arena, &mut next, is_first, false);
+                            blankline::place_added(arena, &mut next, is_first, true);
                             close_up_next = is_first;
                             statements.push(next);
                         } else {
@@ -193,22 +193,31 @@ struct Loop<'t, 'a> {
     foreach: &'t StmtForeach<'a>,
     value_name: &'a str,
     key_name: Option<&'a str>,
+    if_statement: &'t Node<'a>,
     if_node: &'t StmtIf<'a>,
     body: &'t [Node<'a>],
 }
 
-impl Loop<'_, '_> {
+impl<'t, 'a> Loop<'t, 'a> {
+    /// The nodes whose leading comments go above the fold, in print order.
+    fn commented(&self) -> Vec<&'t Node<'a>> {
+        let mut nodes = vec![self.foreach_node, self.if_statement];
+        nodes.extend(self.if_node.cond.as_ref());
+        nodes.extend(self.body);
+        nodes
+    }
+
     fn is_loop_variable(&self, name: &str) -> bool {
         name == self.value_name || self.key_name == Some(name)
     }
 }
 
-/// A loop by reference too: Rector does not check, and the arrow function takes the item by value.
+/// A loop by reference is left alone: the condition can write the item, which an arrow function takes by value.
 fn read_loop<'t, 'a>(foreach_node: &'t Node<'a>) -> Option<Loop<'t, 'a>> {
     let Node::StmtForeach(foreach) = foreach_node else {
         return None;
     };
-    if foreach.colon_tkn.is_some() {
+    if foreach.colon_tkn.is_some() || foreach.ampersand_tkn.is_some() {
         return None;
     }
     let value_name = variable_name(foreach.var.as_ref())?;
@@ -223,7 +232,8 @@ fn read_loop<'t, 'a>(foreach_node: &'t Node<'a>) -> Option<Loop<'t, 'a>> {
         None => None,
     };
 
-    let Some(Node::StmtIf(if_node)) = only_statement(foreach.stmt.as_ref()) else {
+    let if_statement = only_statement(foreach.stmt.as_ref())?;
+    let Node::StmtIf(if_node) = if_statement else {
         return None;
     };
     if if_node.colon_tkn.is_some()
@@ -242,13 +252,14 @@ fn read_loop<'t, 'a>(foreach_node: &'t Node<'a>) -> Option<Loop<'t, 'a>> {
         foreach,
         value_name,
         key_name,
+        if_statement,
         if_node,
         body,
     })
 }
 
 /// Matches `$result = INITIAL; foreach (...) { if (cond) { $result = FOUND; break; } }`.
-fn assign_pattern(previous: &Node<'_>, foreach_node: &Node<'_>, function: &Node<'_>, checks: &Checks<'_>) -> bool {
+fn assign_pattern<'a>(previous: &Node<'a>, foreach_node: &Node<'a>, function: &Node<'_>, checks: &Checks<'_>) -> bool {
     let shape = checks.shape;
     let Node::StmtExpression(initial_statement) = previous else {
         return false;
@@ -299,11 +310,13 @@ fn assign_pattern(previous: &Node<'_>, foreach_node: &Node<'_>, function: &Node<
     if !can_fold(&parts, function, checks.types, true) {
         return false;
     }
-    comment_text(foreach_node).is_empty() && comment_text(previous) == token_comments(leading_token(previous))
+    let mut merged = parts.commented();
+    merged.insert(0, previous);
+    keptcomments::all_lead(&[previous, foreach_node], &merged)
 }
 
 /// Matches `foreach (...) { if (cond) { return X; } } return !X;`.
-fn return_pattern(foreach_node: &Node<'_>, next: &Node<'_>, function: &Node<'_>, checks: &Checks<'_>) -> bool {
+fn return_pattern<'a>(foreach_node: &Node<'a>, next: &Node<'a>, function: &Node<'_>, checks: &Checks<'_>) -> bool {
     let shape = checks.shape;
     let Node::StmtReturn(final_return) = next else {
         return false;
@@ -336,7 +349,9 @@ fn return_pattern(foreach_node: &Node<'_>, next: &Node<'_>, function: &Node<'_>,
     if !can_fold(&parts, function, checks.types, false) {
         return false;
     }
-    comment_text(foreach_node) == token_comments(parts.foreach.foreach_tkn) && comment_text(next).is_empty()
+    let mut merged = parts.commented();
+    merged.push(next);
+    keptcomments::all_lead(&[foreach_node, next], &merged)
 }
 
 fn is_found(expr: Option<&Node<'_>>, parts: &Loop<'_, '_>, found: Found) -> bool {
@@ -644,6 +659,10 @@ fn bound_by_reference(function: &Node<'_>, name: &str, folded: Option<usize>) ->
 
 /// Puts the folded call in place of the initial value of `$result = INITIAL;`.
 fn fold_assign<'a>(arena: &'a Arena, initial: &mut Node<'a>, foreach_node: &mut Node<'a>, shape: &Shape) -> bool {
+    let comments = read_loop(foreach_node)
+        .map(|parts| keptcomments::leading(arena, &parts.commented(), &indentation(initial)))
+        .unwrap_or_default();
+    let loop_names = loop_names(foreach_node);
     let Node::StmtExpression(initial_statement) = initial else {
         return false;
     };
@@ -659,11 +678,19 @@ fn fold_assign<'a>(arena: &'a Arena, initial: &mut Node<'a>, foreach_node: &mut 
     };
     set_leading_trivia(arena, &mut call, trivia);
     initial_assign.expr = Some(call);
+    keptcomments::append(arena, initial, &comments);
+    drop_loop_variable_docs(arena, initial, &loop_names);
     true
 }
 
 /// Puts the folded call in the final `return`, which takes over the loop's leading trivia.
 fn fold_return<'a>(arena: &'a Arena, foreach_node: &mut Node<'a>, next: &mut Node<'a>, shape: &Shape) -> bool {
+    let indent = indentation(foreach_node);
+    let mut comments = read_loop(foreach_node)
+        .map(|parts| keptcomments::leading(arena, &parts.commented()[1..], &indent))
+        .unwrap_or_default();
+    comments.extend(keptcomments::leading(arena, &[&*next], &indent));
+    let loop_names = loop_names(foreach_node);
     let Node::StmtForeach(foreach) = &*foreach_node else {
         return false;
     };
@@ -680,7 +707,37 @@ fn fold_return<'a>(arena: &'a Arena, foreach_node: &mut Node<'a>, next: &mut Nod
     final_return.return_tkn = Some(tokens::with_trivia(arena, return_tkn, trivia));
     set_leading_trivia(arena, &mut call, tokens::whitespace(arena, " "));
     final_return.expr = Some(call);
+    keptcomments::append(arena, next, &comments);
+    drop_loop_variable_docs(arena, next, &loop_names);
     true
+}
+
+/// The key and value variables of the loop.
+fn loop_names<'a>(foreach_node: &Node<'a>) -> Vec<&'a str> {
+    read_loop(foreach_node)
+        .map(|parts| parts.key_name.into_iter().chain([parts.value_name]).collect())
+        .unwrap_or_default()
+}
+
+/// Drops a lone `/** @var Type $item */` naming a loop variable, which does not exist outside the arrow function. One
+/// with a description stays.
+fn drop_loop_variable_docs<'a>(arena: &'a Arena, statement: &mut Node<'a>, loop_names: &[&str]) {
+    keptcomments::drop_docs(arena, statement, &|doc| {
+        let Some(inner) = doc.strip_prefix("/**").and_then(|doc| doc.strip_suffix("*/")) else {
+            return false;
+        };
+        let inner = inner.trim_matches(|character: char| character.is_whitespace() || character == '*');
+        let Some(tag) = inner
+            .strip_prefix("@var")
+            .filter(|tag| tag.starts_with(char::is_whitespace))
+        else {
+            return false;
+        };
+        !tag.contains(['@', '\n'])
+            && tag
+                .rsplit_once(char::is_whitespace)
+                .is_some_and(|(type_text, name)| !type_text.trim().is_empty() && loop_names.contains(&name))
+    });
 }
 
 /// Turns the loop into `function($items, fn($value[, $key]) => cond)`.

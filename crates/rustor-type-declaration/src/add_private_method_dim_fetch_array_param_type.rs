@@ -362,7 +362,8 @@ impl<'t, 'a> Analysis<'t, 'a, '_> {
             ) {
                 return false;
             }
-            if should_stop(node, name) {
+            // a later offset is read on the new value, not on the passed one
+            if should_stop(node, name) || !accessed && is_reassigned_without_reading(node, name) {
                 stopped = true;
                 return false;
             }
@@ -673,6 +674,10 @@ fn should_stop(node: &Node<'_>, name: &str) -> bool {
         return true;
     }
 
+    if is_checked_in_condition(node, name) {
+        return true;
+    }
+
     match node {
         Node::ExprEmpty(empty) => is_variable(empty.expr.as_ref(), name),
         Node::StmtEcho(echo) => echo.exprs.iter().flatten().any(|expr| is_variable(Some(expr), name)),
@@ -715,6 +720,43 @@ fn is_compared_with_non_array(left: Option<&Node<'_>>, right: Option<&Node<'_>>,
 
 fn is_fetch_on(fetched_on: Option<&Node<'_>>, name: &str) -> bool {
     matches!(fetched_on, Some(Node::ExprArrayDimFetch(fetch)) if is_variable(fetch.var.as_ref(), name))
+}
+
+/// Whether a condition reads the bare parameter, so it can be null or false.
+fn is_checked_in_condition(node: &Node<'_>, name: &str) -> bool {
+    let is_param = |expr: &Option<Node<'_>>| is_variable(expr.as_ref(), name);
+    match node {
+        Node::StmtIf(typed) => is_param(&typed.cond),
+        Node::StmtElseIf(typed) => is_param(&typed.cond),
+        Node::ExprTernary(typed) => is_param(&typed.cond),
+        Node::StmtWhile(typed) => is_param(&typed.cond),
+        Node::StmtDo(typed) => is_param(&typed.cond),
+        Node::StmtFor(typed) => typed.cond.iter().flatten().any(|expr| is_variable(Some(expr), name)),
+        Node::ExprBooleanNot(typed) => is_param(&typed.expr),
+        Node::ExprBinaryBooleanAnd(typed) => is_param(&typed.left) || is_param(&typed.right),
+        Node::ExprBinaryBooleanOr(typed) => is_param(&typed.left) || is_param(&typed.right),
+        Node::ExprBinaryLogicalAnd(typed) => is_param(&typed.left) || is_param(&typed.right),
+        Node::ExprBinaryLogicalOr(typed) => is_param(&typed.left) || is_param(&typed.right),
+        _ => false,
+    }
+}
+
+/// Whether the node assigns the parameter a value that does not read it.
+fn is_reassigned_without_reading(node: &Node<'_>, name: &str) -> bool {
+    let Node::ExprAssign(assign) = node else {
+        return false;
+    };
+    if !is_variable(assign.var.as_ref(), name) {
+        return false;
+    }
+    let mut reads = false;
+    if let Some(expr) = &assign.expr {
+        inspect(expr, &mut |child| {
+            reads |= is_variable(Some(child), name);
+            !reads
+        });
+    }
+    !reads
 }
 
 fn is_reassign_and_use_as_arg(assign: &ExprAssign<'_>, name: &str) -> bool {
@@ -1359,6 +1401,28 @@ $definition = [
 $container['cache'] = function ($c) {
     return $c['cache_factory'];
 };";
+        check(source, source);
+    }
+
+    #[test]
+    fn leaves_a_parameter_checked_in_a_condition() {
+        for body in [
+            "if ($item) { return $item['name']; }",
+            "if (! $item) { return ''; } return $item['name'];",
+            "return $item ? $item['name'] : '';",
+            "return $item && $item['name'];",
+            "$item and print $item['name'];",
+            "while ($item) { echo $item['name']; $item = $this->next(); }",
+            "for (; $item;) { echo $item['name']; }",
+        ] {
+            let source = format!("<?php\nfinal class Some\n{{\n    private function run($item) {{ {body} }}\n}}");
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn leaves_a_parameter_reassigned_before_the_offset_read() {
+        let source = "<?php\nfinal class Some\n{\n    private function run($path) { $path = []; $path['a'] = 1; return $path['a']; }\n}";
         check(source, source);
     }
 }

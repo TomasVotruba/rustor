@@ -19,7 +19,7 @@ use rustor_base::rule::internal::methodvoid::{
     is_overridable_hook, is_public, override_keeps_void, type_methods, unresolved_trait_may_declare,
 };
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name};
-use rustor_base::rule::internal::nodewalk::{inspect, token_comments};
+use rustor_base::rule::internal::nodewalk::inspect;
 
 /// Types public methods returning no value `void`.
 #[derive(Default)]
@@ -162,10 +162,9 @@ fn override_safe(
         })
 }
 
-/// A body holding a comment is not empty, as Rector reads it.
+/// Whether the body holds no statement; a comment alone leaves it empty, as Rector reads it.
 fn is_empty_body(method: &StmtClassMethod<'_>) -> bool {
-    matches!(&method.stmt, Some(Node::StmtStmtList(body)) if body.stmts.as_ref().is_none_or(|stmts| stmts.is_empty())
-        && token_comments(body.close_curly_bracket_tkn).is_empty())
+    matches!(&method.stmt, Some(Node::StmtStmtList(body)) if body.stmts.as_ref().is_none_or(|stmts| stmts.is_empty()))
 }
 
 #[cfg(test)]
@@ -908,7 +907,7 @@ trait LoggerTrait
     }
 }"#,
             ),
-            // types a trait method holding only a comment
+            // leaves a trait method holding only a comment alone, as an empty one
             (
                 r#"<?php
 trait LoggerTrait
@@ -921,7 +920,7 @@ trait LoggerTrait
                 r#"<?php
 trait LoggerTrait
 {
-    public function flush(): void
+    public function flush()
     {
         //
     }
@@ -944,7 +943,7 @@ class Importer
     }
 }"#,
             ),
-            // types a public method of an extendable class holding only a comment
+            // leaves a public method of an extendable class holding only a comment alone, as an empty one
             (
                 r#"<?php
 class DatabaseSeeder
@@ -957,7 +956,7 @@ class DatabaseSeeder
                 r#"<?php
 class DatabaseSeeder
 {
-    public function run(): void
+    public function run()
     {
         // User::factory(10)->create();
     }

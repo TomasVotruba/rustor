@@ -253,7 +253,7 @@ function run(array $numbers)
 
     #[test]
     fn prints_an_early_return_fold_as_rector_adds_it() {
-        // below a statement: on the next line, the loop's comment gone
+        // below a statement: on the next line, below the loop's comment
         check(
             r"<?php
 function run(array $numbers)
@@ -273,6 +273,7 @@ function run(array $numbers)
 function run(array $numbers)
 {
     $a = 1;
+    // search
     return array_any($numbers, fn($number) => $number > $a);
 }",
         );
@@ -377,15 +378,19 @@ class Zoo
     }
 
     #[test]
-    fn drops_the_comment_above_the_initial_assignment_as_rector_does() {
+    fn keeps_the_comments_of_the_assignment_and_the_loop() {
         check(
             r"<?php
 function run(array $animals)
 {
     // look for a cat
     $found = false;
+    // one by one
     foreach ($animals as $animal) {
+        // cats only
         if ($animal === 'cat') {
+            /* found
+               it */
             $found = true;
             break;
         }
@@ -395,6 +400,11 @@ function run(array $animals)
             r"<?php
 function run(array $animals)
 {
+    // look for a cat
+    // one by one
+    // cats only
+    /* found
+       it */
     $found = array_any($animals, fn($animal) => $animal === 'cat');
     return $found;
 }",
@@ -713,9 +723,8 @@ function run(array $animals)
     }
 
     #[test]
-    fn folds_a_by_reference_loop_returning_early() {
-        check(
-            r"<?php
+    fn leaves_a_by_reference_loop_returning_early() {
+        let source = r"<?php
 function run(array $animals)
 {
     foreach ($animals as &$animal) {
@@ -724,19 +733,13 @@ function run(array $animals)
         }
     }
     return false;
-}",
-            r"<?php
-function run(array $animals)
-{
-    return array_any($animals, fn($animal) => $animal === 'cat');
-}",
-        );
+}";
+        check(source, source);
     }
 
     #[test]
-    fn folds_a_by_reference_loop_setting_a_flag() {
-        check(
-            r"<?php
+    fn leaves_a_by_reference_loop_setting_a_flag() {
+        let source = r"<?php
 function run(array $animals)
 {
     $found = false;
@@ -747,14 +750,8 @@ function run(array $animals)
         }
     }
     return $found;
-}",
-            r"<?php
-function run(array $animals)
-{
-    $found = array_any($animals, fn($animal) => $animal === 'cat');
-    return $found;
-}",
-        );
+}";
+        check(source, source);
     }
 
     #[test]
@@ -815,19 +812,88 @@ function run(array $animals)
     }
 
     #[test]
-    fn leaves_a_commented_loop_untouched() {
+    fn keeps_the_comments_of_a_loop_returning_early() {
+        check(
+            r"<?php
+function run(array $animals)
+{
+    // look for a cat
+    foreach ($animals as $animal) {
+        if (
+            // cats only
+            $animal === 'cat'
+        ) {
+            return true;
+        }
+    }
+
+    // nothing found
+    return false;
+}",
+            r"<?php
+function run(array $animals)
+{
+    // look for a cat
+    // cats only
+    // nothing found
+    return array_any($animals, fn($animal) => $animal === 'cat');
+}",
+        );
+    }
+
+    #[test]
+    fn leaves_a_loop_with_a_comment_elsewhere_untouched() {
         let source = r"<?php
 function run(array $animals)
 {
     foreach ($animals as $animal) {
-        // cats only
+        if ($animal === 'cat') {
+            return true;
+        }
+        // not a cat
+    }
+    return false;
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn drops_only_a_lone_var_tag_of_a_loop_variable() {
+        check(
+            r"<?php
+function run(array $animals)
+{
+    /** @var string $animal */
+    foreach ($animals as $animal) {
         if ($animal === 'cat') {
             return true;
         }
     }
     return false;
-}";
-        check(source, source);
+}
+
+function described(array $animals)
+{
+    /** @var string $animal the name */
+    foreach ($animals as $animal) {
+        if ($animal === 'cat') {
+            return true;
+        }
+    }
+    return false;
+}",
+            r"<?php
+function run(array $animals)
+{
+    return array_any($animals, fn($animal) => $animal === 'cat');
+}
+
+function described(array $animals)
+{
+    /** @var string $animal the name */
+    return array_any($animals, fn($animal) => $animal === 'cat');
+}",
+        );
     }
 
     #[test]

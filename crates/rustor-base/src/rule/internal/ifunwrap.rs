@@ -236,7 +236,7 @@ fn move_out<'a>(
 /// The whitespace after the last comment stays with the brace. After moved
 /// statements, php-parser inserts the comment without its line break; the
 /// statement or brace after it brings its own.
-fn comment_statement<'a>(arena: &'a Arena, closing: &'a Token<'a>, trim_line_break: bool) -> (Node<'a>, String) {
+pub fn comment_statement<'a>(arena: &'a Arena, closing: &'a Token<'a>, trim_line_break: bool) -> (Node<'a>, String) {
     let trivia = closing.free_floating.unwrap_or_default();
     let last = trivia
         .iter()

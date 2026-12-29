@@ -2,22 +2,23 @@
 //! comparing the subject with `==`, the loose comparison the switch made -
 //! unless one side is an int literal and the other provably an int, where `===`
 //! compares alike. A lone `default` is unwrapped into the surrounding
-//! statements when the dropped subject has no side effect. A trailing `break;`
-//! goes; any other `break` or `continue` in the branch keeps the switch.
+//! statements when the dropped subject has no side effect. A `break;` directly
+//! in the branch goes with the unreachable statements after it, and `break 2;`
+//! becomes `break;`; a nested `break` or `continue` keeps the switch.
 
 use std::collections::HashMap;
 
 use php_parser::ast::{
-    Arena, ExprBinaryEqual, ExprBinaryIdentical, ExprBrackets, IntoNode, Node, StmtIf, StmtStmtList, StmtSwitch,
-    Vec as ArenaVec,
+    Arena, ExprBinaryEqual, ExprBinaryIdentical, ExprBrackets, IntoNode, Node, ScalarLnumber, StmtBreak, StmtIf,
+    StmtStmtList, StmtSwitch, Vec as ArenaVec,
 };
-use php_parser::token::TokenId;
+use php_parser::token::{Token, TokenId};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::Type;
 use rustor_base::rule::internal::nodeutil::{node_id, text};
 use rustor_base::rule::internal::types::Types;
-use rustor_base::rule::internal::{nodewalk, sideeffect, tokens};
+use rustor_base::rule::internal::{blankline, ifunwrap, keptcomments, nodewalk, sideeffect, tokens};
 
 /// Turns a single-case switch into an if.
 pub struct SingularSwitchToIf;
@@ -43,11 +44,27 @@ impl Rule for SingularSwitchToIf {
             }
             changed = true;
             let all = std::mem::replace(statements, ArenaVec::new_in(arena));
-            for statement in all {
-                match plans.get(&node_id(&statement)) {
-                    Some(&strict) => statements.extend(replace(arena, statement, strict)),
-                    None => statements.push(statement),
+            let mut close_up_next = false;
+            for mut statement in all {
+                if std::mem::take(&mut close_up_next) {
+                    blankline::close_up(arena, &mut statement);
                 }
+                let Some(&strict) = plans.get(&node_id(&statement)) else {
+                    statements.push(statement);
+                    continue;
+                };
+                let mut replacements = replace(arena, statement, strict);
+                // Rector removes the switch and adds its several statements
+                if let [first, others @ ..] = replacements.as_mut_slice()
+                    && !others.is_empty()
+                {
+                    close_up_next = statements.is_empty();
+                    blankline::place_added(arena, first, statements.is_empty(), true);
+                    for other in others {
+                        blankline::collapse_before(arena, other);
+                    }
+                }
+                statements.extend(replacements);
             }
         });
         changed
@@ -83,16 +100,21 @@ fn decide(types: &Types<'_>, node: &Node<'_>) -> Option<bool> {
         Node::StmtDefault(branch) => (branch.stmts.as_deref().unwrap_or_default(), None),
         _ => return None,
     };
-    let body = without_trailing_break(body);
+    let all = body;
+    let body = reachable(all);
     if has_loop_control(body) {
         return None;
     }
 
-    // every comment must sit ahead of the switch or inside a kept statement
+    // every comment must sit ahead of the switch, its branch or the dropped break, or inside a kept statement
     let mut kept_comments = nodewalk::token_comments(switch.switch_tkn);
+    kept_comments.push_str(&nodewalk::token_comments(nodewalk::leading_token(branch)));
     for kept in body {
         kept_comments.push_str(&nodewalk::comment_text(kept));
     }
+    kept_comments.push_str(&nodewalk::token_comments(
+        all.get(body.len()).and_then(nodewalk::leading_token),
+    ));
     if nodewalk::comment_text(node) != kept_comments {
         return None;
     }
@@ -101,7 +123,7 @@ fn decide(types: &Types<'_>, node: &Node<'_>) -> Option<bool> {
     }
 
     let Some(case_cond) = case_cond else {
-        if !sideeffect::pure(switch.cond.as_ref()) {
+        if body.is_empty() || !sideeffect::pure(switch.cond.as_ref()) {
             return None;
         }
         return Some(false);
@@ -121,27 +143,53 @@ fn replace<'a>(arena: &'a Arena, mut statement: Node<'a>, strict: bool) -> Vec<N
     let Some(mut branch) = switch.cases.as_mut().and_then(|cases| cases.pop()) else {
         return Vec::new();
     };
+    let branch_comments = keptcomments::leading(arena, &[&branch], &switch_indent);
     let (statements, case_cond) = match &mut branch {
         Node::StmtCase(branch) => (branch.stmts.take(), branch.cond.take()),
         Node::StmtDefault(branch) => (branch.stmts.take(), None),
         _ => return Vec::new(),
     };
     let mut body: Vec<Node<'a>> = statements.into_iter().flatten().collect();
-    if matches!(body.last(), Some(Node::StmtBreak(break_statement)) if break_statement.expr.is_none()) {
-        body.pop();
+    let kept = reachable(body.as_slice()).len();
+    let break_comment = body
+        .get(kept)
+        .and_then(nodewalk::leading_token)
+        .filter(|token| !nodewalk::token_comments(Some(token)).is_empty())
+        .map(|token| ifunwrap::comment_statement(arena, token, true).0);
+    body.truncate(kept);
+    body.extend(break_comment);
+    for statement in &mut body {
+        if let Node::StmtBreak(break_statement) = statement
+            && let Some(levels) = break_levels(break_statement)
+        {
+            break_statement.expr = (levels > 2).then(|| {
+                let number = tokens::token(arena, TokenId::T_LNUMBER, &(levels - 1).to_string());
+                ScalarLnumber {
+                    number_tkn: Some(tokens::with_trivia(arena, number, tokens::whitespace(arena, " "))),
+                    value: number.value,
+                    ..Default::default()
+                }
+                .node(arena)
+            });
+        }
     }
     match case_cond {
-        None => unwrap_default(arena, switch, body, &switch_indent),
-        Some(case_cond) => vec![build_if(arena, switch, case_cond, body, &switch_indent, strict)],
+        None => unwrap_default(arena, switch, body, &branch_comments, &switch_indent),
+        Some(case_cond) => {
+            let mut if_statement = build_if(arena, switch, case_cond, body, &switch_indent, strict);
+            keptcomments::append(arena, &mut if_statement, &branch_comments);
+            vec![if_statement]
+        }
     }
 }
 
 /// Lifts the statements of a lone default into the list the switch stood in,
-/// the first one taking over the switch's leading trivia.
+/// the first one taking over the leading trivia of the switch and the comments of the branch.
 fn unwrap_default<'a>(
     arena: &'a Arena,
     switch: &StmtSwitch<'a>,
     mut body: Vec<Node<'a>>,
+    branch_comments: &[Token<'a>],
     switch_indent: &str,
 ) -> Vec<Node<'a>> {
     let Some(first) = body.first() else {
@@ -157,11 +205,15 @@ fn unwrap_default<'a>(
             .and_then(|token| token.free_floating)
             .unwrap_or_default()
             .to_vec();
+        for comment in branch_comments {
+            trivia.push(*comment);
+            trivia.extend_from_slice(tokens::whitespace(arena, &format!("\n{switch_indent}")).unwrap_or_default());
+        }
         let own = nodewalk::leading_token(first)
             .and_then(|leading| leading.free_floating)
             .unwrap_or_default();
         trivia.extend_from_slice(own.get(1..).unwrap_or_default());
-        let trivia: &'a [php_parser::token::Token<'a>] = arena.alloc_slice_copy(&trivia);
+        let trivia: &'a [Token<'a>] = arena.alloc_slice_copy(&trivia);
         nodewalk::set_leading_trivia(arena, first, Some(trivia));
     }
     body
@@ -283,19 +335,32 @@ fn parse_int(text: &str) -> Option<i64> {
     i64::from_str_radix(digits, radix).ok()
 }
 
-/// Drops a closing `break;`, which only left the switch.
-fn without_trailing_break<'t, 'a>(body: &'t [Node<'a>]) -> &'t [Node<'a>] {
-    match body {
-        [rest @ .., Node::StmtBreak(break_statement)] if break_statement.expr.is_none() => rest,
-        _ => body,
+/// The statements ahead of the first `break;` directly in the branch, which only leaves the switch.
+fn reachable<'t, 'a>(body: &'t [Node<'a>]) -> &'t [Node<'a>] {
+    let end = body.iter().position(
+        |statement| matches!(statement, Node::StmtBreak(break_statement) if break_levels(break_statement) == Some(1)),
+    );
+    &body[..end.unwrap_or(body.len())]
+}
+
+/// How many structures a break leaves; none when it is not a plain number.
+fn break_levels(break_statement: &StmtBreak<'_>) -> Option<i64> {
+    match &break_statement.expr {
+        None => Some(1),
+        Some(Node::ScalarLnumber(number)) => parse_int(text(number.value)),
+        Some(_) => None,
     }
 }
 
 /// Whether a break or continue would target the switch or a loop around it,
-/// skipping nested functions and classes, whose own scope it is.
+/// skipping nested functions and classes, whose own scope it is, and a break
+/// directly in the branch, which `replace` lowers by one level.
 fn has_loop_control(body: &[Node<'_>]) -> bool {
     let mut found = false;
     for statement in body {
+        if matches!(statement, Node::StmtBreak(break_statement) if break_levels(break_statement).is_some()) {
+            continue;
+        }
         nodewalk::inspect(statement, &mut |node| {
             match node {
                 Node::StmtBreak(_) | Node::StmtContinue(_) => found = true,
@@ -535,11 +600,33 @@ function run($value)
     }
 
     #[test]
-    fn keeps_a_break_that_is_not_the_last_statement() {
+    fn drops_the_unreachable_statements_after_a_break() {
         assert(
             "<?php\nswitch ($a) {\n    case 1:\n        echo 1;\n        break;\n        echo 2;\n}",
-            "<?php\nswitch ($a) {\n    case 1:\n        echo 1;\n        break;\n        echo 2;\n}",
+            "<?php\nif ($a == 1) {\n    echo 1;\n}",
         );
+    }
+
+    #[test]
+    fn lowers_a_break_out_of_the_loops_around() {
+        assert(
+            "<?php\nforeach ($items as $item) {\n    switch ($item) {\n        default:\n            echo $item;\n            break 2;\n    }\n    echo 'next';\n}",
+            "<?php\nforeach ($items as $item) {\n    echo $item;\n    break;\n    echo 'next';\n}",
+        );
+        assert(
+            "<?php\nwhile (true) {\n    while (true) {\n        switch ($a) {\n            case 1:\n                echo 1;\n                break 3;\n        }\n    }\n}",
+            "<?php\nwhile (true) {\n    while (true) {\n        if ($a == 1) {\n            echo 1;\n            break 2;\n        }\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_continue_and_an_empty_default() {
+        for source in [
+            "<?php\nforeach ($items as $a) {\n    switch ($a) {\n        case 1:\n            echo 1;\n            continue 2;\n    }\n}",
+            "<?php\nswitch ($a) {\n    default:\n        break;\n}",
+        ] {
+            assert(source, source);
+        }
     }
 
     #[test]
@@ -551,10 +638,21 @@ function run($value)
     }
 
     #[test]
-    fn keeps_a_comment_on_the_case() {
+    fn moves_the_comments_of_the_branch_and_the_break() {
         assert(
-            "<?php\nswitch ($a) {\n    // the only one\n    case 1:\n        echo 1;\n}",
-            "<?php\nswitch ($a) {\n    // the only one\n    case 1:\n        echo 1;\n}",
+            "<?php\n// check\nswitch ($a) {\n    // the only one\n    case 1:\n        // body\n        echo 1;\n        // done\n        break;\n}",
+            "<?php\n// check\n// the only one\nif ($a == 1) {\n    // body\n    echo 1;\n    // done\n}",
         );
+        assert(
+            "<?php\n$b = 1;\n// check\nswitch ($a) {\n    // always\n    default:\n        // body\n        echo 1;\n        // done\n        break;\n}\n\necho 2;",
+            "<?php\n$b = 1;\n// check\n// always\n// body\necho 1;\n// done\n\necho 2;",
+        );
+    }
+
+    #[test]
+    fn keeps_a_comment_elsewhere() {
+        let source =
+            "<?php\nswitch ($a) {\n    case 1: // the only one\n        echo 1;\n        break;\n    // last\n}";
+        assert(source, source);
     }
 }
