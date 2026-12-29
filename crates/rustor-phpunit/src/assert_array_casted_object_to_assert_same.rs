@@ -2,8 +2,8 @@
 //! `$this->assertSame('John', $object->name)` per key.
 //!
 //! Only an object whose class is proven qualifies, and only literal values
-//! under distinct keys that are valid property names. A `stdClass` stays, unlike
-//! in Rector: only the whole array tells it has no other property.
+//! under distinct keys that are valid property names. A `stdClass` or its child
+//! stays: only the whole array tells it has no other property.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -53,6 +53,8 @@ impl Rule for AssertArrayCastedObjectToAssertSame {
         {
             let tree: &Node<'a> = root;
             let resolver = context.file_object_types(tree);
+            // a parent may be declared in another file
+            let project = context.object_types(tree, self.class_registry.as_deref());
             let test_classes = TestClasses::with_class_registry(tree, self.class_registry.as_deref());
             scope::walk(tree, &mut |node, scope| {
                 let Node::StmtExpression(statement) = node else {
@@ -68,7 +70,7 @@ impl Rule for AssertArrayCastedObjectToAssertSame {
                 {
                     return;
                 }
-                if let Some(expressions) = split(arena, call, &resolver, scope) {
+                if let Some(expressions) = split(arena, call, &resolver, &project, scope) {
                     splits.insert(node_id(node), expressions);
                 }
             });
@@ -99,6 +101,7 @@ fn split<'t, 'a>(
     arena: &'a Arena,
     call: &Node<'a>,
     resolver: &Types<'_>,
+    project: &Types<'_>,
     scope: &Scope<'t, 'a>,
 ) -> Option<std::vec::Vec<Node<'a>>> {
     let arguments = call_positional_arguments(call)?;
@@ -114,7 +117,7 @@ fn split<'t, 'a>(
     let object = cast.expr.as_ref()?;
     if resolver
         .object_types(object, scope)
-        .is_none_or(|types| types.is_empty() || types.iter().any(|class| is_std_class(class)))
+        .is_none_or(|types| types.is_empty() || types.iter().any(|class| is_std_class(class, project)))
     {
         return None;
     }
@@ -156,8 +159,9 @@ fn split<'t, 'a>(
     (!expressions.is_empty()).then_some(expressions)
 }
 
-fn is_std_class(class: &str) -> bool {
-    class.trim_start_matches('\\').eq_ignore_ascii_case("stdClass")
+/// Whether the class is `stdClass` or proven to extend it.
+fn is_std_class(class: &str, project: &Types<'_>) -> bool {
+    project.is_subtype(class.trim_start_matches('\\'), "stdClass")
 }
 
 /// Matches `^[A-Za-z_][A-Za-z0-9_]*$`.
@@ -172,7 +176,8 @@ fn is_property_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::AssertArrayCastedObjectToAssertSame;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::testing::{assert_rule, registry};
+    use std::sync::Arc;
 
     fn check(source: &str, expected: &str) {
         assert_rule(&AssertArrayCastedObjectToAssertSame::default(), source, expected);
@@ -196,6 +201,29 @@ mod tests {
     fn keeps_a_std_class() {
         let source = "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test(object $source, \\stdClass $typed)\n    {\n        $this->assertInstanceOf(\\stdClass::class, $source);\n        $this->assertSame(['name' => 'foo', 'count' => 2], (array) $source);\n        $this->assertSame(['name' => 'foo'], (array) $typed);\n    }\n}";
         check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_lowercased_std_class() {
+        let source = "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test(\\stdclass $someObject)\n    {\n        $this->assertSame(['name' => 'John'], (array) $someObject);\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_child_of_std_class_from_the_same_file() {
+        let source = "<?php\nclass Child extends \\stdClass {}\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test(Child $someObject)\n    {\n        $this->assertSame(['name' => 'John'], (array) $someObject);\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_child_of_std_class_from_another_file() {
+        let classes = registry(&[
+            "<?php\nnamespace App;\nclass Child extends \\stdClass {}",
+            "<?php\nnamespace App;\nclass GrandChild extends Child {}",
+        ]);
+        let rule = AssertArrayCastedObjectToAssertSame::default().with_class_registry(Arc::new(classes));
+        let source = "<?php\nfinal class SomeTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test(\\App\\GrandChild $someObject)\n    {\n        $this->assertSame(['name' => 'John'], (array) $someObject);\n    }\n}";
+        assert_rule(&rule, source, source);
     }
 
     #[test]
