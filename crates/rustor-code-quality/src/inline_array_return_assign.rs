@@ -13,6 +13,7 @@ use php_parser::token::TokenId;
 use php_parser::visitor::walk::for_each_child;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::keptcomments;
 use rustor_base::rule::internal::nodewalk::{self, comment_text, leading_token, set_leading_trivia, token_comments};
 use rustor_base::rule::internal::tokens::{self, Trivia};
 
@@ -164,7 +165,7 @@ fn build<'a>(arena: &'a Arena, statements: &mut php_parser::ast::Vec<'a, Node<'a
     }
     let mut array = build_array(arena, items);
     set_leading_trivia(arena, &mut array, tokens::whitespace(arena, " "));
-    StmtReturn {
+    let mut statement = StmtReturn {
         return_tkn: Some(tokens::with_trivia(
             arena,
             tokens::token(arena, TokenId::T_RETURN, "return"),
@@ -174,7 +175,10 @@ fn build<'a>(arena: &'a Arena, statements: &mut php_parser::ast::Vec<'a, Node<'a
         semi_colon_tkn: Some(tokens::char_token(arena, b';')),
         ..Default::default()
     }
-    .node(arena)
+    .node(arena);
+    // the @var would describe a variable that is gone
+    keptcomments::drop_docs(arena, &mut statement, &|doc| doc.contains("@var"));
+    statement
 }
 
 /// Reads `$name['a'][] = value;`, giving the keys and the value.
@@ -622,5 +626,13 @@ mod tests {
         let source =
             "<?php\nfunction run()\n{\n    $items = [];\n    $items[] = new Item('Tom', 99);\n    return $items;\n}";
         check(source, source);
+    }
+
+    #[test]
+    fn drops_the_var_tag_of_the_variable() {
+        check(
+            "<?php\nfunction run()\n{\n    // the person\n    /** @var array<string, string> $person */\n    $person = [];\n    $person['name'] = 'Timmy';\n    $person['id'] = 1;\n    return $person;\n}",
+            "<?php\nfunction run()\n{\n    // the person\n    return ['name' => 'Timmy', 'id' => 1];\n}",
+        );
     }
 }
