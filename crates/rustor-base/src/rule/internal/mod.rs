@@ -65,6 +65,7 @@ pub mod propertyinit;
 pub mod propertywrite;
 pub mod readonlymembers;
 pub mod replacecall;
+pub mod reprint;
 pub mod returnscope;
 pub mod samefile;
 pub mod setupvartype;
