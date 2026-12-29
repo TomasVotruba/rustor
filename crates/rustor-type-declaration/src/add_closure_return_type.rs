@@ -202,11 +202,17 @@ impl Rule for AddClosureReturnType {
                 .then(|| scope.class.clone())
                 .flatten();
             let hidden_access = statements.iter().any(has_hidden_access) || statements.iter().any(contains_goto);
-            let matches_parameter = match_callbacks.get(&address).filter(|name| {
+            let matches_parameter = match_callbacks.get(&address).filter(|(name, _)| {
                 !hidden_access && reads_only_offsets(statements, name, self.collector.as_deref(), this_class.as_deref())
             });
+            let (offset_matches_parameter, matches_parameter) = match matches_parameter {
+                Some((name, true)) => (Some(name.clone()), None),
+                Some((name, false)) => (None, Some(name.clone())),
+                None => (None, None),
+            };
             let mut classifier = ReturnClassifier {
-                matches_parameter: matches_parameter.cloned(),
+                matches_parameter,
+                offset_matches_parameter,
                 documented_strings: own_captured
                     .map(|captured| captured.documented_strings.clone())
                     .unwrap_or_default(),
@@ -700,9 +706,10 @@ fn known_method<'c>(call: &Node<'_>, collector: Option<&'c Collector>, this_clas
 }
 
 /// The closures passed as the callback of `preg_replace_callback()` without
-/// flags, by address, with the name of the by-value parameter receiving the
-/// matches, untyped or typed `array`.
-fn match_callbacks(root: &Node<'_>) -> HashMap<usize, String> {
+/// flags or with `PREG_OFFSET_CAPTURE` alone, by address, with the name of the
+/// by-value parameter receiving the matches, untyped or typed `array`, and
+/// whether each match comes with its offset.
+fn match_callbacks(root: &Node<'_>) -> HashMap<usize, (String, bool)> {
     let mut callbacks = HashMap::new();
     inspect(root, &mut |node| {
         let Node::ExprFunctionCall(call) = node else {
@@ -715,7 +722,14 @@ fn match_callbacks(root: &Node<'_>) -> HashMap<usize, String> {
         }
         let arguments = call.args.as_deref().unwrap_or_default();
         // a sixth argument passes flags that change the matches
-        if !(3..=5).contains(&arguments.len())
+        let offset_capture = arguments.get(5).and_then(positional_argument).flatten().map(|flags| {
+            matches!(flags, Node::ExprConstFetch(fetch)
+            if fetch.r#const.as_ref().and_then(methodreturn::type_text).is_some_and(|name| {
+                name.trim_start_matches('\\') == "PREG_OFFSET_CAPTURE"
+            }))
+        });
+        if !(3..=6).contains(&arguments.len())
+            || offset_capture == Some(false)
             || !arguments
                 .iter()
                 .all(|argument| positional_argument(argument).flatten().is_some())
@@ -735,7 +749,7 @@ fn match_callbacks(root: &Node<'_>) -> HashMap<usize, String> {
             return true;
         }
         if let Some(name) = variable_name(parameter.var.as_ref()) {
-            callbacks.insert(closure_address(closure), format!("${name}"));
+            callbacks.insert(closure_address(closure), (format!("${name}"), offset_capture.is_some()));
         }
         true
     });
@@ -917,6 +931,8 @@ struct ReturnClassifier<'t, 'a> {
     /// The parameter receiving the matches of `preg_replace_callback()`,
     /// every one a string, when the body only reads offsets of it.
     matches_parameter: Option<String>,
+    /// The same with `PREG_OFFSET_CAPTURE`, every match a pair of a string and its offset.
+    offset_matches_parameter: Option<String>,
     /// Captured variables documented as strings, see [`Captured`].
     documented_strings: HashSet<String>,
     static_allowed: bool,
@@ -979,7 +995,8 @@ impl ReturnClassifier<'_, '_> {
             return Some("bool".to_string());
         }
         match expr {
-            Node::ExprArrayDimFetch(fetch) => self.whole_match(fetch).then(|| "string".to_string()),
+            Node::ExprArrayDimFetch(fetch) if self.whole_match(fetch) => Some("string".to_string()),
+            Node::ExprArrayDimFetch(fetch) => self.whole_match_with_offset(fetch).map(str::to_string),
             // a set match is a string
             Node::ExprBinaryCoalesce(node) => {
                 let Some(Node::ExprArrayDimFetch(fetch)) = &node.left else {
@@ -1059,6 +1076,29 @@ impl ReturnClassifier<'_, '_> {
     fn whole_match(&self, fetch: &php_parser::ast::ExprArrayDimFetch<'_>) -> bool {
         self.is_matches(fetch.var.as_ref())
             && matches!(&fetch.dim, Some(Node::ScalarLnumber(number)) if text(number.value) == "0")
+    }
+
+    /// `$matches[0][0]` and `$matches[0][1]` with `PREG_OFFSET_CAPTURE`: the whole match and its offset.
+    fn whole_match_with_offset(&self, fetch: &php_parser::ast::ExprArrayDimFetch<'_>) -> Option<&'static str> {
+        let is_number = |dim: &Option<Node<'_>>, value: &str| matches!(dim, Some(Node::ScalarLnumber(number)) if text(number.value) == value);
+        let Some(Node::ExprArrayDimFetch(whole)) = fetch.var.as_ref() else {
+            return None;
+        };
+        let is_whole = is_number(&whole.dim, "0")
+            && self
+                .offset_matches_parameter
+                .as_deref()
+                .is_some_and(|name| is_variable_named(whole.var.as_ref(), name));
+        if !is_whole {
+            return None;
+        }
+        if is_number(&fetch.dim, "0") {
+            Some("string")
+        } else if is_number(&fetch.dim, "1") {
+            Some("int")
+        } else {
+            None
+        }
     }
 
     fn is_matches(&self, node: Option<&Node<'_>>) -> bool {
@@ -3268,6 +3308,29 @@ final class Connection
             )
         };
         check(&source(""), &source(": array"));
+    }
+
+    #[test]
+    fn types_the_whole_match_and_its_offset_with_preg_offset_capture() {
+        // symfony/symfony src/Symfony/Component/AssetMapper/Compiler/CssAssetUrlCompiler.php
+        let source = |body: &str, flags: &str, return_type: &str| {
+            format!(
+                "<?php\n$text = preg_replace_callback('/(a)(b)?/', function ($matches){return_type} {{\n    {body}\n}}, $content, -1, $count, {flags});"
+            )
+        };
+        let cases = [
+            (
+                "if ($matches[0][1] > 5) {\n        return $matches[0][0];\n    }\n    return $matches[1][0] . 'x';",
+                "\\PREG_OFFSET_CAPTURE",
+                ": string",
+            ),
+            ("return $matches[0][1];", "PREG_OFFSET_CAPTURE", ": int"),
+            // PHPStan reads the groups by the pattern
+            ("return $matches[2][0] ?? '';", "PREG_OFFSET_CAPTURE", ""),
+        ];
+        for (body, flags, return_type) in cases {
+            check(&source(body, flags, ""), &source(body, flags, return_type));
+        }
     }
 
     #[test]
