@@ -2,7 +2,8 @@
 //! `array_key_last()` (requires PHP 7.3+), as Rector's ArrayKeyFirstLastRector does. The statement right after the
 //! `reset()`/`end()` must call `key()` of the same argument; the first `key()` of it in each later statement is
 //! renamed too, up to the next `reset()`/`end()` statement. A `prev()`, `next()`, `current()` or `pos()` of the
-//! argument in a later statement of the block, before it is moved again, keeps the pointer call.
+//! argument in a later statement of the block, before it is moved again, keeps the pointer call. So does one of a
+//! property in any method of the class, or a property that a trait, a parent or a child class can reach.
 
 use std::collections::{HashMap, HashSet};
 
@@ -11,12 +12,12 @@ use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::is_first_class_callable;
+use rustor_base::rule::internal::classscope::has_final_modifier;
 use rustor_base::rule::internal::funccall::{self, adopt_leading_trivia};
-use rustor_base::rule::internal::keptcomments;
 use rustor_base::rule::internal::nodeutil::{identifier_name, node_id, text};
-use rustor_base::rule::internal::nodewalk::{
-    indentation, inspect, inspect_mut, remove_statements, rewrite_statements, token_text,
-};
+use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, remove_statements, rewrite_statements, token_text};
+use rustor_base::rule::internal::privatize::visibility;
+use rustor_base::rule::internal::propertyinit::{this_property_name, variable_name};
 
 /// The functions that read or move the internal pointer, which a dropped `reset()`/`end()` would leave elsewhere.
 const POINTER_READERS: [&str; 4] = ["prev", "next", "current", "pos"];
@@ -38,6 +39,8 @@ impl ArrayKeyFirstLast {
 struct Changes {
     removed: HashSet<usize>,
     renamed: HashMap<usize, &'static str>,
+    /// The `key()` calls of a property whose pointer another method may move.
+    kept: HashSet<usize>,
 }
 
 impl Rule for ArrayKeyFirstLast {
@@ -57,7 +60,10 @@ impl Rule for ArrayKeyFirstLast {
             return false;
         }
 
-        let mut changes = Changes::default();
+        let mut changes = Changes {
+            kept: property_key_calls_to_keep(root),
+            ..Default::default()
+        };
         rewrite_statements(root, &mut |statements| process(statements, 0, &mut changes));
         if changes.removed.is_empty() {
             return false;
@@ -73,13 +79,6 @@ impl Rule for ArrayKeyFirstLast {
             true
         });
         rewrite_statements(root, &mut |statements| {
-            for index in 1..statements.len() {
-                if changes.removed.contains(&node_id(&statements[index - 1])) {
-                    let indent = indentation(&statements[index]);
-                    let comments = keptcomments::leading(context.arena, &[&statements[index - 1]], &indent);
-                    keptcomments::prepend(context.arena, &mut statements[index], &comments);
-                }
-            }
             remove_statements(context.arena, statements, &mut |statement| {
                 changes.removed.contains(&node_id(statement))
             });
@@ -115,7 +114,7 @@ fn process(statements: &[Node<'_>], jump: usize, changes: &mut Changes) {
         let Some(key_call) = key_call(&statements[index + 1], argument, changes) else {
             continue;
         };
-        if pointer_read_next(&statements[index + 1..], argument) {
+        if pointer_read_next(&statements[index + 1..], argument) || changes.kept.contains(&key_call) {
             continue;
         }
         changes.renamed.insert(key_call, new_name);
@@ -226,6 +225,114 @@ fn pointer_read_next(statements: &[Node<'_>], argument: &Argument<'_>) -> bool {
     false
 }
 
+/// The `key()` calls of a property whose pointer is read after the method ends, as `rewind()` of an Iterator moves
+/// it for `next()`.
+fn property_key_calls_to_keep(root: &Node<'_>) -> HashSet<usize> {
+    let mut kept = HashSet::new();
+    inspect(root, &mut |node| {
+        let statements = match node {
+            Node::StmtClass(class) => class.stmts.as_deref(),
+            Node::StmtTrait(declaration) => declaration.stmts.as_deref(),
+            _ => return true,
+        };
+        let mut key_calls = Vec::new();
+        let mut pointer_calls = Vec::new();
+        for statement in statements.unwrap_or_default() {
+            inspect(statement, &mut |child| {
+                if let Node::ExprFunctionCall(call) = child {
+                    if is_call_of(call, &["key"]) {
+                        key_calls.push((node_id(child), &**call));
+                    } else if is_call_of(call, &POINTER_READERS) {
+                        pointer_calls.push(&**call);
+                    }
+                }
+                // a nested class is visited on its own
+                !matches!(child, Node::StmtClass(_))
+            });
+        }
+        for (id, call) in key_calls {
+            let Some(property) = array_argument(call).and_then(|argument| argument.expr.as_ref()) else {
+                continue;
+            };
+            if matches!(property, Node::ExprPropertyFetch(_) | Node::ExprStaticPropertyFetch(_))
+                && (movable_outside_class(node, property)
+                    || pointer_calls
+                        .iter()
+                        .any(|pointer_call| reads_pointer_of(pointer_call, property)))
+            {
+                kept.insert(id);
+            }
+        }
+        true
+    });
+    kept
+}
+
+/// Whether a trait, a parent or a child class can move the pointer of the property too.
+fn movable_outside_class(class_like: &Node<'_>, property: &Node<'_>) -> bool {
+    let Node::StmtClass(class) = class_like else {
+        return true;
+    };
+    let statements = class.stmts.as_deref().unwrap_or_default();
+    if statements
+        .iter()
+        .any(|statement| matches!(statement, Node::StmtTraitUse(_)))
+    {
+        return true;
+    }
+    let Some(name) = own_property_name(property) else {
+        return false;
+    };
+    match property_visibility(statements, name) {
+        Some(visibility) => visibility != "private" && !has_final_modifier(class),
+        None => class.extends.is_some(),
+    }
+}
+
+/// The name, without `$`, of a property fetched on `$this`, `self`, `static` or `parent`.
+fn own_property_name<'a>(property: &Node<'a>) -> Option<&'a str> {
+    let Node::ExprStaticPropertyFetch(fetch) = property else {
+        return this_property_name(Some(property));
+    };
+    let class_name = fetch.class.as_ref().map(token_text)?;
+    ["self", "static", "parent"]
+        .iter()
+        .any(|keyword| class_name.eq_ignore_ascii_case(keyword))
+        .then(|| variable_name(fetch.prop.as_ref()))?
+}
+
+/// The visibility of the property the class declares under the name, promoted ones included.
+fn property_visibility(statements: &[Node<'_>], name: &str) -> Option<&'static str> {
+    statements.iter().find_map(|statement| {
+        match statement {
+        Node::StmtPropertyList(list) => list
+            .props
+            .iter()
+            .flatten()
+            .any(|property| {
+                matches!(property, Node::StmtProperty(property) if variable_name(property.var.as_ref()) == Some(name))
+            })
+            .then(|| visibility(list.modifiers.as_deref())),
+        Node::StmtClassMethod(method) => method.params.iter().flatten().find_map(|param| {
+            let Node::Parameter(param) = param else {
+                return None;
+            };
+            let modifiers = param.modifiers.as_deref().unwrap_or_default();
+            (!modifiers.is_empty() && variable_name(param.var.as_ref()) == Some(name))
+                .then(|| visibility(Some(modifiers)))
+        }),
+        _ => None,
+    }
+    })
+}
+
+/// Rector's `isPointerCall()`: whether the call, one of [`POINTER_READERS`], may take the array.
+fn reads_pointer_of(call: &ExprFunctionCall<'_>, array: &Node<'_>) -> bool {
+    array_argument(call)
+        .and_then(|argument| argument.expr.as_ref())
+        .is_none_or(|other| token_text(other) == token_text(array))
+}
+
 /// PHP-Parser's `getArg('array', 0)`: the argument named `array`, else the first one when unnamed; none of a
 /// first-class callable, nor a spread one.
 fn array_argument<'t, 'a>(call: &'t ExprFunctionCall<'a>) -> Option<&'t Argument<'a>> {
@@ -278,11 +385,11 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_comment_of_the_removed_statement() {
+    fn drops_the_comment_of_the_removed_statement() {
         assert_rule(
             &ArrayKeyFirstLast::default(),
             "<?php function last($items) {\n    // move to the last one\n    end($items);\n\n    // read its key\n    $lastKey = key($items);\n}",
-            "<?php function last($items) {\n    // move to the last one\n    // read its key\n    $lastKey = array_key_last($items);\n}",
+            "<?php function last($items) {\n    // read its key\n    $lastKey = array_key_last($items);\n}",
         );
     }
 
@@ -418,6 +525,41 @@ function run($object, array $items) {
         );
     }
 
+    const REWIND: &str = "public function rewind() { reset($this->items); return key($this->items); }";
+
+    #[test]
+    fn replaces_key_of_a_property_only_the_class_reaches() {
+        let class = |method: &str| {
+            format!(
+                "<?php final class A {{ private $items = []; {method} function other($values) {{ return next($values); }} }}"
+            )
+        };
+        assert_rule(
+            &ArrayKeyFirstLast::default(),
+            &class(REWIND),
+            &class("public function rewind() { return array_key_first($this->items); }"),
+        );
+    }
+
+    #[test]
+    fn leaves_a_property_whose_pointer_may_move_elsewhere_untouched() {
+        for class in [
+            "final class A { private $items = []; REWIND function next() { return next($this->items); } }",
+            "final class A { function __construct(private array $items) {} REWIND function c() { return current($this->items); } }",
+            "final class A { private $items = []; REWIND function next() { return array_map(next(...), []); } }",
+            "abstract class A { protected $items = []; REWIND }",
+            "class A { function __construct(public array $items) {} REWIND }",
+            "final class A extends B { REWIND }",
+            "final class A { use B; private $items = []; REWIND }",
+            "trait A { private $items = []; REWIND }",
+        ] {
+            let source = format!("<?php {}", class.replace("REWIND", REWIND));
+            assert_rule(&ArrayKeyFirstLast::default(), &source, &source);
+        }
+        let source = "<?php class A { protected static $items = []; function run() { end(self::$items); return key(self::$items); } }";
+        assert_rule(&ArrayKeyFirstLast::default(), source, source);
+    }
+
     #[test]
     fn leaves_a_key_not_in_the_next_statement_untouched() {
         let source = r"<?php
@@ -445,7 +587,6 @@ function run(array $items) {
 }",
             r"<?php
 function run(array $items) {
-    // move to the end
     if ($items) {
         $k = array_key_last($items);
         $j = key($items);
