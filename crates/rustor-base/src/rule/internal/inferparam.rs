@@ -93,7 +93,8 @@ fn infer_call_argument_type(
             | Node::ExprBinaryMinus(_)
             | Node::ExprBinaryMul(_)
             | Node::ExprBinaryPow(_)
-    ) && let Some(type_name) = resolver.scopes.resolve_value(expr, call_position)
+    ) && !resolver.foreach_binds(expr, call_position)
+        && let Some(type_name) = resolver.scopes.resolve_value(expr, call_position)
     {
         return Some(type_name);
     }
@@ -411,6 +412,42 @@ impl<'t, 'a> Flow<'t, 'a> {
     }
 
     /// The innermost function body holding a position.
+    /// Whether a foreach before the call binds a parameter as its key or value: typescope still reads the
+    /// parameter's declared type, but it holds the iterated items from then on.
+    fn foreach_binds(&self, expr: &Node<'_>, call_position: Option<&Position>) -> bool {
+        let (Some(name), Some(call_position)) = (variable_name(expr), call_position) else {
+            return false;
+        };
+        let Some(enclosing) = self
+            .enclosing(call_position)
+            .filter(|enclosing| is_parameter(enclosing, name))
+        else {
+            return false;
+        };
+        let mut found = false;
+        for statement in enclosing.body {
+            inspect(statement, &mut |node| {
+                match node {
+                    Node::StmtFunction(_) | Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtClass(_) => {
+                        return false;
+                    }
+                    Node::StmtForeach(foreach) => {
+                        found |= foreach
+                            .position
+                            .is_some_and(|position| position.start_pos < call_position.start_pos)
+                            && [foreach.key.as_ref(), foreach.var.as_ref()]
+                                .into_iter()
+                                .flatten()
+                                .any(|target| mentions_variable(target, name));
+                    }
+                    _ => {}
+                }
+                !found
+            });
+        }
+        found
+    }
+
     fn enclosing(&self, target: &Position) -> Option<&Function<'t, 'a>> {
         let mut innermost: Option<&Function<'t, 'a>> = None;
         for candidate in &self.functions {
