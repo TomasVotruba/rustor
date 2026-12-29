@@ -597,6 +597,23 @@ mod tests {
     }
 
     #[test]
+    fn removes_a_cast_of_a_call_on_an_object_an_instanceof_check_narrowed_and_joined_back() {
+        let interfaces = "interface User { public function getRoles(): array; } interface Password {} interface Legacy extends Password {}";
+        let bodies = [
+            "if ($original instanceof Password || $refreshed instanceof Password) { if (!$original instanceof Password || !$refreshed instanceof Password) { return true; } }",
+            "if ($refreshed instanceof Password) { if ($original instanceof Legacy xor $refreshed instanceof Legacy) { return true; } }",
+        ];
+        for body in bodies {
+            let source = |cast: &str| {
+                format!(
+                    "<?php {interfaces} class C {{ private static function changed(User $original, User $refreshed): bool {{ {body} return [] === {cast}$refreshed->getRoles(); }} }}"
+                )
+            };
+            check(&source("(array) "), &source(""));
+        }
+    }
+
+    #[test]
     fn removes_a_statement_assigning_a_redundant_cast_back_to_the_same_variable() {
         check(
             "<?php\nfunction run(string $value, string $name)\n{\n    $value = (string) $value;\n    // keep\n    $name = (string) $name;\n    $name = (string) $value;\n}",

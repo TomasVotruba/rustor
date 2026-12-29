@@ -193,6 +193,13 @@ impl<'a> Flow<'a, '_> {
         let Some(target) = self.class_atom(class) else {
             return self.split(env, place, |_| (None, None));
         };
+        let intersected = match place {
+            Place::Variable(_) => self
+                .known(&env, place)
+                .map(|known| known.without_null())
+                .filter(|objects| objects.is_object() && self.instances(objects, &target).is_none()),
+            _ => None,
+        };
         let (mut holds, fails) = self.split(env, place, |known| {
             let Some(known) = known else {
                 return (Some(target.clone().into()), None);
@@ -202,6 +209,9 @@ impl<'a> Flow<'a, '_> {
                 Some(known.keep(|atom| !self.is_instance(atom, &target))),
             )
         });
+        if let (Some(env), Some(objects), Place::Variable(name)) = (&mut holds, intersected, place) {
+            env.intersected.insert(name, objects);
+        }
         // an instance of both classes at least is one of the checked
         if let (Some(env), Place::Variable(name)) = (&mut holds, place)
             && self.facts.tracks_bound(name)

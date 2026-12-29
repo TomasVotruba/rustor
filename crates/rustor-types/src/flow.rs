@@ -190,6 +190,9 @@ struct Env<'a> {
     /// What the check each variable was assigned proves of the other variables, `$isNew = null === $handler`, as
     /// PHPStan's conditional expressions, until one of them is written.
     conditions: HashMap<&'a str, Rc<Condition<'a>>>,
+    /// The objects a variable held before an `instanceof` of a class not surely related to them, by name. PHPStan
+    /// makes an intersection there, which a path joining with one of these objects widens back to it.
+    intersected: HashMap<&'a str, Type>,
 }
 
 /// The types a check leaves the variables it narrows where it holds and where it fails.
@@ -559,6 +562,7 @@ impl<'a> Env<'a> {
         };
         self.bounds.remove(name);
         self.items.retain(|(variable, _), _| *variable != name);
+        self.intersected.remove(name);
     }
 
     /// Stops knowing the variables something may write behind the statements' back.
@@ -583,6 +587,7 @@ impl<'a> Env<'a> {
                     .chain(&condition.fails)
                     .all(|(known, _)| facts.tracks(known))
         });
+        self.intersected.retain(|name, _| facts.tracks(name));
     }
 
     /// The type of a variable, the never type included, or its bound.
@@ -669,6 +674,7 @@ impl<'a> Env<'a> {
         self.built.remove(name);
         self.conditions
             .retain(|known, condition| *known != name && !condition.mentions(name));
+        self.intersected.remove(name);
     }
 
     fn forget_calls(&mut self, variable: &str, made_on: Option<&str>) {
@@ -793,7 +799,24 @@ fn join<'a>(left: Option<Env<'a>>, right: Option<Env<'a>>) -> Option<Env<'a>> {
             .filter(|(name, condition)| right.conditions.get(*name) == Some(condition))
             .map(|(name, condition)| (*name, Rc::clone(condition)))
             .collect(),
+        intersected: left
+            .intersected
+            .iter()
+            .filter(|(name, objects)| right.intersected.get(*name) == Some(objects))
+            .map(|(name, objects)| (*name, objects.clone()))
+            .collect(),
     };
+    // an intersection of the objects a path holds joins with them as they are
+    for (intersected, other) in [(left, right), (right, left)] {
+        for (name, objects) in &intersected.intersected {
+            if let Some(known) = other.variables.get(name)
+                && !intersected.variables.contains_key(name)
+                && objects.atoms().iter().all(|atom| known.atoms().contains(atom))
+            {
+                joined.variables.insert(*name, known.clone());
+            }
+        }
+    }
     for name in left.bounds.keys().chain(right.bounds.keys()) {
         let bound = left.bound(name).zip(right.bound(name));
         joined.set_bound(name, bound.map(|(left, right)| left.union(right)));
