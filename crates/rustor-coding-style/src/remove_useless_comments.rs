@@ -238,7 +238,7 @@ fn is_ide_credit_line(line: &str) -> bool {
     lower.contains("created by phpstorm") || lower.contains("created by intellij idea")
 }
 
-/// Matches `(?i)^(user|date|time):\s*\S`.
+/// Matches `(?i)^(user|date|time):\s+\S`. The space tells it from `User::save()` and `user:password`.
 fn is_ide_header_field(line: &str) -> bool {
     let bytes = line.as_bytes();
     let field = ["user", "date", "time"]
@@ -247,7 +247,8 @@ fn is_ide_header_field(line: &str) -> bool {
     if !field || bytes[4] != b':' {
         return false;
     }
-    skip(bytes, 5, is_space) < bytes.len()
+    let value_start = skip(bytes, 5, is_space);
+    value_start > 5 && value_start < bytes.len()
 }
 
 /// Drops the doc comment on the carrier when it only repeats the symbol name,
@@ -880,6 +881,12 @@ mod tests {
             "<?php\nclass Invoice\n{\n    /**\n     * @return array{\n     *          user: array,\n     *          date: string,\n     * }\n     */\n    public function toArray()\n    {\n    }\n}\n",
             "<?php\nclass Invoice\n{\n    /**\n     * @return array{\n     *          user: array,\n     *          date: string,\n     * }\n     */\n    public function toArray()\n    {\n    }\n}\n",
         );
+    }
+
+    #[test]
+    fn keeps_a_line_comment_starting_with_a_static_call_or_credentials() {
+        let code = "<?php\n\n// User::beforeSave() decided with empty(), which is\n// true for the string 0.\n$a = 1;\n\n// user:password for the authority part of a URL\nfunction userinfo()\n{\n    // User::factory(10)->create();\n}\n";
+        assert_rule(&RemoveUselessComments, code, code);
     }
 
     #[test]
