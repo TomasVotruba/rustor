@@ -239,7 +239,7 @@ fn invert<'a>(arena: &'a Arena, node: Node<'a>, int_orderings: &HashSet<usize>) 
 }
 
 /// The opposite ordering comparison, the exact negation for two ints.
-fn invert_int_ordering<'a>(arena: &'a Arena, node: Node<'a>) -> Node<'a> {
+pub fn invert_int_ordering<'a>(arena: &'a Arena, node: Node<'a>) -> Node<'a> {
     match node {
         Node::ExprBinarySmaller(comparison) => ExprBinaryGreaterOrEqual {
             left: comparison.left.take(),
@@ -274,7 +274,7 @@ fn invert_int_ordering<'a>(arena: &'a Arena, node: Node<'a>) -> Node<'a> {
 }
 
 /// The ordering comparisons of the tree whose operands are both proven int, by address.
-fn int_orderings<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usize> {
+pub fn int_orderings<'a>(root: &Node<'a>, context: &FileContext<'a>) -> HashSet<usize> {
     let resolver = context.file_object_types(root);
     let both_int = |left: &Option<Node<'_>>, right: &Option<Node<'_>>| {
         left.as_ref().is_some_and(|left| resolver.kind(left) == Kind::Int)
