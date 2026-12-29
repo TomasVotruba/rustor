@@ -1202,4 +1202,15 @@ mod tests {
         let one = "        case true:\n            return true;\n";
         check(&source(one, "(bool) "), &source(one, "(bool) "));
     }
+
+    #[test]
+    fn signatures_drops_an_int_cast_of_abs_of_a_documented_int() {
+        // laravel/framework src/Illuminate/Support/Pluralizer.php
+        let source = |cast: &str| {
+            format!(
+                "<?php\nclass Pluralizer\n{{\n    /**\n     * @param  int|array|\\Countable  $count\n     * @param  int  $other\n     */\n    public static function plural($count, $other, $value)\n    {{\n        if (is_countable($count)) {{\n            $count = count($count);\n        }}\n\n        return [{cast}abs($count), {cast}abs($other), (int) abs($value)];\n    }}\n}}"
+            )
+        };
+        check_own_signatures(&source("(int) "), &source(""));
+    }
 }

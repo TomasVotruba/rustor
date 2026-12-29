@@ -156,6 +156,31 @@ impl TypeMap {
     }
 }
 
+/// What PHPStan reads a variable as where a path that knows it only by its docblock joins one that knows its type:
+/// the union of both, where both are scalars.
+fn scalar_documented<'a>(documented: &Env<'a>, known: &Env<'a>) -> Vec<(&'a str, Type)> {
+    let is_scalar = |value: &Type| {
+        !value.is_never()
+            && value.atoms().iter().all(|atom| {
+                matches!(
+                    atom.base(),
+                    Atom::Int | Atom::Float | Atom::String | Atom::True | Atom::False
+                )
+            })
+    };
+    documented
+        .documented
+        .iter()
+        .filter(|(name, item)| {
+            !known.documented.contains_key(*name) && !documented.variables.contains_key(*name) && is_scalar(item)
+        })
+        .filter_map(|(name, item)| {
+            let value = known.variables.get(name).filter(|value| is_scalar(value))?;
+            Some((*name, item.union(value)))
+        })
+        .collect()
+}
+
 /// What the current path knows.
 #[derive(Clone, Default, PartialEq)]
 struct Env<'a> {
@@ -749,6 +774,8 @@ fn join<'a>(left: Option<Env<'a>>, right: Option<Env<'a>>) -> Option<Env<'a>> {
                 let is_array = |known: &Type| matches!(known.atoms(), [Atom::Array(Some(_))]);
                 (is_array(item) && is_array(other)).then(|| (*name, item.union(other)))
             })
+            .chain(scalar_documented(left, right))
+            .chain(scalar_documented(right, left))
             .collect(),
         values: left
             .values

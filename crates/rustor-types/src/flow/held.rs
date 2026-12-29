@@ -471,6 +471,22 @@ impl<'a> Flow<'a, '_> {
         Some(Atom::Array(Some(Rc::new(items))).into())
     }
 
+    /// What PHPStan reads `abs()` as with the value known: an int from 0 of an int, a float of a float.
+    pub(super) fn absolute(&self, name: &str, arguments: Option<&[Node<'a>]>) -> Option<Type> {
+        if !name.eq_ignore_ascii_case("abs") {
+            return None;
+        }
+        let arguments = positional_arguments(arguments?)?;
+        let [value] = arguments.as_slice() else {
+            return None;
+        };
+        match self.documented_value(value.expr.as_ref()?)?.base().atoms() {
+            [Atom::Int] => Some(Atom::IntRange(Some(0), None).into()),
+            [Atom::Float] => Some(Atom::Float.into()),
+            _ => None,
+        }
+    }
+
     /// What PHPStan reads `max()` and `min()` as with the values known: ints, floats or strings alone, given one
     /// by one or as the array a native function mapped.
     pub(super) fn min_max(&self, name: &str, arguments: Option<&[Node<'a>]>) -> Option<Type> {

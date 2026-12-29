@@ -83,6 +83,7 @@ impl<'a> Flow<'a, '_> {
         }
         let documented = self
             .min_max(name, arguments)
+            .or_else(|| self.absolute(name, arguments))
             .or_else(|| self.array_keys(name, arguments))
             .or_else(|| self.flipped(name, arguments))
             .or_else(|| self.subset(name, arguments))
