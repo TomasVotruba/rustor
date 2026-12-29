@@ -346,7 +346,8 @@ impl<'a> Flow<'a, '_> {
         keep_math(&self.documented_value(left?)?, &self.documented_value(right?)?)
     }
 
-    /// What PHPStan reads `array_keys()` of an array as: a list of its keys, `int|string` for any key.
+    /// What PHPStan reads `array_keys()` of an array as: a list of its keys, `int|string` for any key, also of a value
+    /// of unknown type.
     pub(super) fn array_keys(&self, name: &str, arguments: Option<&[Node<'a>]>) -> Option<Type> {
         if !name.eq_ignore_ascii_case("array_keys") {
             return None;
@@ -355,11 +356,13 @@ impl<'a> Flow<'a, '_> {
         let [array] = arguments.as_slice() else {
             return None;
         };
-        let array = self.documented_value(array.expr.as_ref()?)?;
-        let key = match array.atoms() {
-            [Atom::Array(None)] => None,
-            [Atom::Array(Some(items))] => items.key.clone(),
-            _ => return None,
+        let key = match self.documented_value(array.expr.as_ref()?) {
+            None => None,
+            Some(array) => match array.atoms() {
+                [Atom::Array(None)] => None,
+                [Atom::Array(Some(items))] => items.key.clone(),
+                _ => return None,
+            },
         };
         let keys = key.unwrap_or_else(|| Type::from(Atom::Int).union(&Atom::String.into()));
         Some(
@@ -405,6 +408,18 @@ impl<'a> Flow<'a, '_> {
     pub(super) fn merged(&self, name: &str, arguments: Option<&[Node<'a>]>) -> Option<Type> {
         if !name.trim_start_matches('\\').eq_ignore_ascii_case("array_merge") {
             return None;
+        }
+        // `array_merge(...$lists)` gives the items of the arrays the list holds
+        if let Some([Node::Argument(spread)]) = arguments
+            && spread.variadic_tkn.is_some()
+            && spread.name.is_none()
+        {
+            let lists = self.documented_value(spread.expr.as_ref()?)?;
+            let [Atom::Array(Some(items))] = lists.atoms() else {
+                return None;
+            };
+            let arrays = items.value.clone()?;
+            return matches!(arrays.atoms(), [Atom::Array(Some(_))]).then_some(arrays);
         }
         let arrays = positional_arguments(arguments?)?
             .iter()

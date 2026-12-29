@@ -3837,4 +3837,51 @@ final class Repository
             &expected,
         );
     }
+
+    /// laravel/framework: ReplacesAttributes maps the keys of `is_array($value) ? array_keys(...) : []`, symfony/symfony:
+    /// PhraseProvider those merged from a list of key lists.
+    #[test]
+    fn types_keys_of_unknown_arrays() {
+        let source = r#"<?php
+final class Keys
+{
+    public function unexpected($value, array $parameters)
+    {
+        $unexpected = is_array($value)
+            ? array_keys(array_diff_key($value, array_fill_keys($parameters, '')))
+            : [];
+
+        return array_map(fn ($key) => $key, $unexpected);
+    }
+
+    public function names(array $catalogues)
+    {
+        $keys = [[]];
+        foreach ($catalogues as $catalogue) {
+            $keys[] = array_keys($catalogue->all());
+        }
+        $keys = array_unique(array_merge(...$keys));
+
+        return array_map(static fn ($key) => $key, $keys);
+    }
+
+    public function resolved($arguments)
+    {
+        return array_map(static fn ($key) => $key, array_keys($this->resolve($arguments)));
+    }
+
+    private function resolve(mixed $value): mixed
+    {
+        return $value;
+    }
+}"#;
+        let expected = source.replace("fn ($key)", "fn (int|string $key)");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
 }
