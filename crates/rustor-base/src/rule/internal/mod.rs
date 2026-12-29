@@ -17,7 +17,6 @@ pub mod deadinstanceof;
 pub mod delegatingcall;
 pub mod demorgan;
 pub mod dimfetchparam;
-pub mod docitemkind;
 pub mod doctrine;
 pub mod doctrineannotation;
 pub mod downgrade;
