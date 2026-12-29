@@ -32,7 +32,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use php_parser::ast::{
-    ExprClassConstFetch, ExprClosure, ExprMethodCall, ExprNew, ExprPropertyFetch, ExprStaticCall, Node, StmtReturn,
+    ExprClassConstFetch, ExprClosure, ExprFunctionCall, ExprMethodCall, ExprNew, ExprPropertyFetch, ExprStaticCall,
+    Node, StmtReturn,
 };
 use php_parser::position::Position;
 use php_parser::version::Version;
@@ -47,6 +48,7 @@ use rustor_base::rule::internal::arrayvariable;
 use rustor_base::rule::internal::boolexpr;
 use rustor_base::rule::internal::byrefvariable::ByRefVariables;
 use rustor_base::rule::internal::callarg::is_first_class_callable;
+use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::flow::{Type, TypeMap};
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::infer;
@@ -61,7 +63,7 @@ use rustor_base::rule::internal::variablescope::has_hidden_access;
 use crate::add_arrow_function_return_type::{
     Members, Php, Scope, TypeResolver, array_map_items, arrow_function_scopes, declared_members, function_call_type,
     is_json_encode_throwing_branch, is_never_null, object_cast_type, object_parameter_types, parameter_types,
-    passed_callbacks, proven_members as flow_members, render, replaces_in_mixed, untyped_parameters,
+    passed_callbacks, proven_members as flow_members, render, replaces_in_mixed, subject, untyped_parameters,
 };
 
 /// Types closures returning one syntax-fixed type.
@@ -205,6 +207,9 @@ impl Rule for AddClosureReturnType {
             });
             let mut classifier = ReturnClassifier {
                 matches_parameter: matches_parameter.cloned(),
+                documented_strings: own_captured
+                    .map(|captured| captured.documented_strings.clone())
+                    .unwrap_or_default(),
                 this_class,
                 parameter_types,
                 untyped_parameters: untyped_parameters(closure.params.as_deref().unwrap_or_default(), &|name| {
@@ -384,6 +389,8 @@ fn without_null(type_name: &str) -> &str {
 struct Captured {
     scalars: HashMap<String, String>,
     objects: HashMap<String, String>,
+    /// Untyped parameters the method documents `@param string`, which PHPStan reads as a string.
+    documented_strings: HashSet<String>,
 }
 
 /// The variables each closure declared directly in a method or function body
@@ -394,7 +401,11 @@ struct Captured {
 /// take it so.
 fn captured_types(root: &Node<'_>, php: Php, collector: Option<&Collector>) -> HashMap<usize, Captured> {
     let mut captured = HashMap::new();
-    let mut visit = |params: &[Node<'_>], statements: &[Node<'_>], class: Option<&String>, this_bound: bool| {
+    let mut visit = |params: &[Node<'_>],
+                     statements: &[Node<'_>],
+                     doc: &str,
+                     class: Option<&String>,
+                     this_bound: bool| {
         if statements.iter().any(has_hidden_access) {
             return;
         }
@@ -432,6 +443,9 @@ fn captured_types(root: &Node<'_>, php: Php, collector: Option<&Collector>) -> H
                             .any(|inner| methodreturn::is_written(inner, &name))
                     {
                         continue;
+                    }
+                    if is_documented_string(params, doc, &name) && !written(&name) {
+                        types.documented_strings.insert(name.clone());
                     }
                     let members = if let Some(type_name) = resolver.parameter_types.get(&name) {
                         Members::from([type_name.clone()])
@@ -479,6 +493,7 @@ fn captured_types(root: &Node<'_>, php: Php, collector: Option<&Collector>) -> H
                 visit(
                     function.params.as_deref().unwrap_or_default(),
                     function.stmts.as_deref().unwrap_or_default(),
+                    "",
                     None,
                     false,
                 );
@@ -493,9 +508,11 @@ fn captured_types(root: &Node<'_>, php: Php, collector: Option<&Collector>) -> H
             let Some(Node::StmtStmtList(body)) = &method.stmt else {
                 continue;
             };
+            let doc = docblock::doc_comment(docblock::method_leading_token(method)).map_or("", |(_, doc)| doc);
             visit(
                 method.params.as_deref().unwrap_or_default(),
                 body.stmts.as_deref().unwrap_or_default(),
+                doc,
                 name.as_ref(),
                 !has_modifier(method, "static"),
             );
@@ -503,6 +520,20 @@ fn captured_types(root: &Node<'_>, php: Php, collector: Option<&Collector>) -> H
         true
     });
     captured
+}
+
+/// Whether the parameter of the name, with its `$`, is untyped and documented `@param string`.
+fn is_documented_string(params: &[Node<'_>], doc: &str, name: &str) -> bool {
+    let untyped = params.iter().any(|parameter| {
+        matches!(parameter, Node::Parameter(parameter)
+            if parameter.r#type.is_none() && parameter.variadic_tkn.is_none() && parameter.ampersand_tkn.is_none()
+                && is_variable_named(parameter.var.as_ref(), name))
+    });
+    untyped
+        && docblock::parse(doc)
+            .params
+            .iter()
+            .any(|tag| tag.name == name && tag.r#type.eq_ignore_ascii_case("string"))
 }
 
 /// The closures a statement declares outside any nested function-like or
@@ -886,6 +917,8 @@ struct ReturnClassifier<'t, 'a> {
     /// The parameter receiving the matches of `preg_replace_callback()`,
     /// every one a string, when the body only reads offsets of it.
     matches_parameter: Option<String>,
+    /// Captured variables documented as strings, see [`Captured`].
+    documented_strings: HashSet<String>,
     static_allowed: bool,
     collector: Option<&'t Collector>,
     /// Allows native class methods, whose PHP 8.0+ signatures are known.
@@ -961,6 +994,7 @@ impl ReturnClassifier<'_, '_> {
             Node::ExprStaticCall(call) => self.static_call_type(call),
             Node::ExprMethodCall(call) if self.native_methods => self.native_method_call_type(call),
             Node::ExprMethodCall(_) => None,
+            Node::ExprFunctionCall(call) if self.replaces_in_string(call) => Some("string".to_string()),
             Node::ExprFunctionCall(_) => self.function_call_type(expr),
             Node::ExprClosure(_) | Node::ExprArrowFunction(_) => Some("\\Closure".to_string()),
             Node::ExprUnaryMinus(node) => self.number_type(node.expr.as_ref()?),
@@ -1001,6 +1035,24 @@ impl ReturnClassifier<'_, '_> {
             }
             _ => None,
         }
+    }
+
+    /// `str_replace()` or `str_ireplace()` on a string subject, which PHPStan narrows from `array|string` to `string`.
+    fn replaces_in_string(&self, call: &ExprFunctionCall<'_>) -> bool {
+        let replaces = funccall::single_name_part(call.function.as_ref()).is_some_and(|part| {
+            let name = text(part.value);
+            name.eq_ignore_ascii_case("str_replace") || name.eq_ignore_ascii_case("str_ireplace")
+        });
+        let is_string = |subject: &Node<'_>| {
+            // a group's match is a string too
+            let is_match = matches!(subject, Node::ExprArrayDimFetch(fetch)
+                if self.is_matches(fetch.var.as_ref()) && matches!(fetch.dim, Some(Node::ScalarLnumber(_))));
+            let is_documented = matches!(subject, Node::ExprVariable(variable)
+                if identifier_name(variable.name.as_ref())
+                    .is_some_and(|name| self.documented_strings.contains(name) && !self.is_written(name)));
+            is_match || is_documented || matches!(self.classify(subject).as_deref(), Some("string" | "?string"))
+        };
+        replaces && subject(call, 2).is_some_and(is_string)
     }
 
     /// `$matches[0]`, the whole match `preg_replace_callback()` passes.
@@ -4478,6 +4530,61 @@ final class SomeForm
         let expected = source
             .replace("use ($expected) {", "use ($expected): array {")
             .replace("use ($replacer) {", "use ($replacer): ?string {");
+        check(source, &expected);
+    }
+
+    #[test]
+    fn types_a_replacement_in_a_string_subject() {
+        // symfony/symfony src/Symfony/Component/AssetMapper/ImportMap/Resolver/JsDelivrEsmResolver.php
+        // and laravel/framework src/Illuminate/Support/MessageBag.php
+        let source = r#"<?php
+final class A
+{
+    /**
+     * @param  string  $format
+     * @param  string  $messageKey
+     * @param  int  $count
+     */
+    protected function transform($content, $format, $messageKey, $count)
+    {
+        $dependencies = [];
+        $a = preg_replace_callback('/x/', static function ($matches) use (&$dependencies) {
+            $dependencies[] = $matches[2];
+            return str_replace($matches[1], 'y', $matches[0]);
+        }, $content);
+        $b = preg_replace_callback('/(x)/', static function ($m) {
+            return str_ireplace(['a'], ['b'], $m[1]);
+        }, $content);
+        $c = function (string $s) {
+            return str_replace('a', 'b', $s);
+        };
+        $d = function ($message) use ($format, $messageKey) {
+            return str_replace([':message', ':key'], [$message, $messageKey], $format);
+        };
+        $e = function ($message) use ($count) {
+            return str_replace('a', 'b', $count);
+        };
+    }
+
+    /**
+     * @param  string  $format
+     */
+    protected function written($format)
+    {
+        $f = function () use ($format) {
+            $format = 5;
+            return str_replace('a', 'b', $format);
+        };
+    }
+}"#;
+        let expected = source
+            .replace("use (&$dependencies) {", "use (&$dependencies): string {")
+            .replace(
+                "function ($m) {\n            return str_ireplace",
+                "function ($m): string {\n            return str_ireplace",
+            )
+            .replace("function (string $s) {", "function (string $s): string {")
+            .replace("use ($format, $messageKey) {", "use ($format, $messageKey): string {");
         check(source, &expected);
     }
 }

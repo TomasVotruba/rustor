@@ -1365,7 +1365,7 @@ pub(crate) fn declared_members(source: &str) -> Option<Members> {
 }
 
 /// The expression a call passes at a position, unnamed and not unpacked.
-fn subject<'t, 'a>(call: &'t ExprFunctionCall<'a>, position: usize) -> Option<&'t Node<'a>> {
+pub(crate) fn subject<'t, 'a>(call: &'t ExprFunctionCall<'a>, position: usize) -> Option<&'t Node<'a>> {
     let Some(Node::Argument(argument)) = call.args.as_deref().unwrap_or_default().get(position) else {
         return None;
     };
