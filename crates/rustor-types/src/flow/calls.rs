@@ -256,7 +256,10 @@ impl<'a> Flow<'a, '_> {
             self.forget_passed(arguments);
             return None;
         };
-        let receiver = object.and_then(|object| self.method_receiver(object, name));
+        let receiver = object.and_then(|object| {
+            self.method_receiver(object, name)
+                .or_else(|| self.union_receiver(object, name))
+        });
         self.call(receiver, variable, name, arguments)
     }
 
@@ -739,6 +742,39 @@ impl<'a> Flow<'a, '_> {
         let declaring: Vec<_> = names.iter().filter_map(|name| Some((name, declared(name)?))).collect();
         let (first, returned) = declaring.first()?;
         declaring.iter().all(|(_, other)| other == returned).then(|| Receiver {
+            class_name: first.to_string(),
+            is_static: false,
+        })
+    }
+
+    /// The first class of a union of classes none of the others extend, where each declares the method with the same
+    /// native return type, as PHPStan then joins the same type. Not for `static`, which names each class.
+    fn union_receiver(&self, object: &Type, method: &str) -> Option<Receiver> {
+        let signatures = self.signatures?;
+        let declared = |name: &str| match signatures.declared_method(name, method) {
+            Some(declared) if declared.returns_template || declared.doc_return_templated.is_some() => None,
+            Some(declared) => Some(declared.return_type.source.clone()),
+            None => {
+                let owner = signatures.builtin_method_owner(name, method)?;
+                nativefunction::method_return_type(&owner, method).map(str::to_string)
+            }
+        };
+        let mut returned = None;
+        for atom in object.atoms() {
+            let Atom::Class(name) = atom else {
+                return None;
+            };
+            let source =
+                declared(name).filter(|source| !source.is_empty() && !source.eq_ignore_ascii_case("static"))?;
+            if returned.as_ref().is_some_and(|returned| *returned != source) {
+                return None;
+            }
+            returned = Some(source);
+        }
+        let [Atom::Class(first), _, ..] = object.atoms() else {
+            return None;
+        };
+        Some(Receiver {
             class_name: first.to_string(),
             is_static: false,
         })
