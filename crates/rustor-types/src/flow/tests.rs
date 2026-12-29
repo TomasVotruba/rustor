@@ -1706,12 +1706,32 @@ fn keeps_a_union_after_instanceof_of_a_class_below_one_member() {
         )),
         ["\\Shape|\\Color"]
     );
-    // an object may be both
+    // an object of both joins back as the interface
     assert_eq!(
         returned(
             "interface Shape {} interface Color {} function run(Shape $value) { if ($value instanceof Color) { paint(); } return $value; }"
         ),
-        ["-"]
+        ["\\Shape"]
+    );
+}
+
+#[test]
+fn joins_an_intersection_with_the_objects_it_was_made_of() {
+    assert_eq!(
+        returned(
+            "interface User { function roles(): array; } interface Password {}
+            function inner(User $user) { if ($user instanceof Password) { return $user; } return $user; }
+            function joined(User $user) { if ($user instanceof Password) { echo 1; } return $user; }
+            function exited(User $a, User $b) {
+                if ($a instanceof Password || $b instanceof Password) {
+                    if (!$a instanceof Password || !$b instanceof Password) { return 1; }
+                }
+                return $b;
+            }
+            function nullable(?User $user) { if ($user instanceof Password) { echo 1; } return $user; }
+            function written(User $user, $x) { if ($user instanceof Password) { $user = $x; } return $user; }"
+        ),
+        ["-", "\\User", "\\User", "int", "\\User", "\\User|null", "-"]
     );
 }
 
