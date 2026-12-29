@@ -131,6 +131,9 @@ impl ProjectCollector {
         if self.needs.has(Data::Signatures) {
             self.signatures.autoload_vendor(project_root);
         }
+        if self.needs.has(Data::Registry) {
+            self.registry.autoload_vendor(project_root);
+        }
         if self.needs.has(Data::MemberAccesses) {
             self.member_accesses.autoload_vendor(project_root);
         }

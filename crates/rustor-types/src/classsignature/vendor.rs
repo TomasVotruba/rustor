@@ -14,6 +14,17 @@ use php_parser::{Config, parse};
 
 use super::{Class, Collector, Method};
 
+/// The directories Composer installs to: its default one, and the one Nextcloud commits.
+const VENDOR_DIRS: &[&str] = &["vendor", "3rdparty"];
+
+/// The first directory under root that holds Composer's autoload maps.
+pub fn vendor_dir(root: &Path) -> Option<PathBuf> {
+    VENDOR_DIRS
+        .iter()
+        .map(|directory| root.join(directory))
+        .find(|directory| directory.join("composer/autoload_psr4.php").is_file())
+}
+
 /// Composer's class map and PSR-4 prefixes.
 #[derive(Debug)]
 pub struct Autoload {
@@ -24,14 +35,19 @@ pub struct Autoload {
 }
 
 impl Autoload {
-    /// The autoload maps of root/vendor/composer, none when Composer did not write them.
+    /// The autoload maps of the vendor directory under root, none when Composer did not write them.
     pub fn read(root: &Path) -> Option<Autoload> {
-        let composer = root.join("vendor").join("composer");
+        let vendor_dir = vendor_dir(root)?;
+        let composer = vendor_dir.join("composer");
         // a class name may hold bytes that are no UTF-8, as Symfony's `\xA9` value wrapper
         let read = |file: &str| Some(String::from_utf8_lossy(&fs::read(composer.join(file)).ok()?).into_owned());
         let classmap_source = read("autoload_classmap.php")?;
         let psr4_source = read("autoload_psr4.php")?;
-        let vendor_dir = root.join("vendor");
+        // a composer.json inside the vendor directory, with `"vendor-dir": "."`
+        let root = match psr4_source.contains("$baseDir = $vendorDir;") {
+            true => &vendor_dir,
+            false => root,
+        };
         let classmap = entries(&classmap_source, root, &vendor_dir)
             .into_iter()
             .filter_map(|(class, mut files)| Some((class.to_lowercase(), files.pop()?)))
@@ -306,6 +322,28 @@ mod tests {
     fn reads_nothing_without_the_autoload_maps() {
         let project = Project::new("missing", &[("vendor/composer/autoload_psr4.php", PSR4)]);
         assert!(Vendor::read(&project.0).is_none());
+    }
+
+    #[test]
+    fn reads_the_autoload_maps_of_3rdparty() {
+        let maps = |map: &str| map.replace("dirname($vendorDir)", "$vendorDir");
+        let project = Project::new(
+            "3rdparty",
+            &[
+                ("3rdparty/composer/autoload_classmap.php", &maps(CLASSMAP)),
+                ("3rdparty/composer/autoload_psr4.php", &maps(PSR4)),
+                ("3rdparty/src/Kernel.php", "<?php namespace app; class Kernel {}"),
+            ],
+        );
+        let autoload = Autoload::read(&project.0).expect("autoload maps");
+        assert_eq!(
+            autoload.file("yii"),
+            Some(project.0.join("3rdparty/yiisoft/yii2/Yii.php"))
+        );
+        assert_eq!(
+            autoload.file("app\\kernel"),
+            Some(project.0.join("3rdparty/src/Kernel.php"))
+        );
     }
 
     #[test]
