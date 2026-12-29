@@ -3,8 +3,9 @@
 //! runtime name. A nameless `@var` goes only above a `return;` or a
 //! `return new Foo()` it cannot describe, and a `@var` right before a block's
 //! closing brace goes too. A docblock sharing the statement with another
-//! comment, or a tag with a description, is kept. A tag whose type matches the
-//! variable assigned from a call below is renamed to it instead.
+//! comment, a tag with a description, or a `$this` tag outside functions, is
+//! kept. A tag whose type matches the variable assigned from a call below is
+//! renamed to it instead.
 
 use std::collections::{HashMap, HashSet};
 
@@ -209,6 +210,10 @@ fn prune_statement(scope: &Node<'_>, statement: &Node<'_>, edits: &mut Edits) {
         }
         if tag.variable.is_empty() {
             return is_nameless_tag_dead(statement, &tag.r#type);
+        }
+        // the object rendering a view or template, known only to the IDE
+        if tag.variable_name() == "$this" && !is_function_like(scope) {
+            return false;
         }
         count_variable(scope, tag.variable_name()) == 0
     });
@@ -504,6 +509,31 @@ function first($value)
     }
 }",
         );
+    }
+
+    #[test]
+    fn keeps_a_this_tag_of_a_view() {
+        let source = "<?php
+
+/**
+ * @var \\App\\View $this
+ * @var Post[] $posts
+ */
+foreach ($posts as $post) {
+    echo $post;
+}";
+        check(source, source);
+
+        let reversed = "<?php
+
+/**
+ * @var $this View
+ * @var $model SettingsForm
+ */
+
+register($model);
+";
+        check(reversed, reversed);
     }
 
     #[test]
