@@ -3248,6 +3248,18 @@ final class Connection
     }
 
     #[test]
+    fn types_str_replace_on_a_subject_that_may_be_a_string_and_no_array() {
+        let source = |subject: &str, return_type: &str| {
+            format!(
+                "<?php\nfunction run({subject} $text)\n{{\n    return function () use ($text){return_type} {{\n        return str_replace('-', '_', $text);\n    }};\n}}"
+            )
+        };
+        check(&source("?string", ""), &source("?string", ": string"));
+        check(&source("int|string", ""), &source("int|string", ": string"));
+        check(&source("string|array", ""), &source("string|array", ""));
+    }
+
+    #[test]
     fn leaves_a_native_method_of_an_object_passed_on_untouched() {
         check(
             r#"<?php

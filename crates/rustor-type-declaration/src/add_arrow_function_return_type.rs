@@ -192,6 +192,10 @@ struct KnownVariables<'k> {
 /// only where nothing is called but methods declaring it natively: a template a call returns may make one of its
 /// types too wide.
 pub(crate) fn proven_members(expr: &Node<'_>, flow: &TypeMap, php: Php) -> Option<Members> {
+    // PHPStan reads the string part of the subject
+    if flow.replaces_in_string(expr) {
+        return Some(Members::from(["string".to_string()]));
+    }
     let known = flow.get_defined(expr).filter(|known| !known.is_never())?.base();
     let mut members = Members::default();
     for member in known.members() {
@@ -2118,6 +2122,15 @@ class NodeBuilder implements NodeParentInterface
             (
                 "fn (string $part) => str_replace('/', '%2f', urldecode($part))",
                 "fn (string $part): string => str_replace('/', '%2f', urldecode($part))",
+            ),
+            // PHPStan reads the string part of the subject
+            (
+                "fn (?string $part) => str_replace('/', '%2f', $part)",
+                "fn (?string $part): string => str_replace('/', '%2f', $part)",
+            ),
+            (
+                "fn (int|string $language) => str_ireplace('-', '_', $language)",
+                "fn (int|string $language): string => str_ireplace('-', '_', $language)",
             ),
             // PHPStan reads the subject as mixed
             (
