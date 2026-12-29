@@ -150,8 +150,8 @@ fn has_true_left_operand(resolver: &Types<'_>, flow: &Flow<'_, '_, '_>, if_node:
         && token_comments(boolean_and.op_tkn).is_empty()
 }
 
-/// Checked by Rector as their result depends on what is loaded.
-const RUNTIME_STATE_FUNCTIONS: [&str; 9] = [
+/// Checked by Rector as their result depends on what is loaded, or on the files on the disk.
+const RUNTIME_STATE_FUNCTIONS: [&str; 17] = [
     "class_exists",
     "interface_exists",
     "trait_exists",
@@ -161,6 +161,14 @@ const RUNTIME_STATE_FUNCTIONS: [&str; 9] = [
     "property_exists",
     "defined",
     "extension_loaded",
+    "file_exists",
+    "is_dir",
+    "is_file",
+    "is_link",
+    "is_readable",
+    "is_writable",
+    "is_writeable",
+    "is_executable",
 ];
 
 /// What the flow pass knows of the conditions, and where each `if` stands.
@@ -654,6 +662,12 @@ final class Cache
     #[test]
     fn keeps_an_object_condition_whose_value_is_the_object_not_true() {
         let source = "<?php\nfunction run(\\stdClass $object, bool $flag)\n{\n    if ($object) {\n        echo 1;\n    }\n    if ($object && $flag) {\n        echo 2;\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_repeated_filesystem_check() {
+        let source = "<?php\nfunction install(string $directory, string $target)\n{\n    if (is_dir($directory)) {\n        Folder::move($directory, $target);\n        if (is_dir($directory)) {\n            Folder::delete($directory);\n        }\n    }\n}";
         check(source, source);
     }
 
