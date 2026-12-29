@@ -3,7 +3,7 @@ use php_parser::token::{Token, TokenId};
 
 use crate::rule::internal::callarg;
 use crate::rule::internal::nodeutil::{fully_qualified_name, identifier, identifier_name};
-use crate::rule::internal::nodewalk::{leading_token, set_leading_trivia};
+use crate::rule::internal::nodewalk::{clone, leading_token, set_leading_trivia};
 use crate::rule::internal::tokens::{self, Trivia};
 
 use super::ASSERT_CLASS;
@@ -238,6 +238,35 @@ pub fn new_this_call<'a>(arena: &'a Arena, name: &str, arguments: std::vec::Vec<
         args: Some(args),
         separator_tkns: Some(separators),
         close_parenthesis_tkn: Some(tokens::char_token(arena, b')')),
+        ..Default::default()
+    }
+    .node(arena)
+}
+
+/// Builds `name(arguments)` on the class of a static call, e.g. `self::`, and on `$this` for any other call, the
+/// arguments laid out as in [`new_this_call`].
+pub fn new_call_like<'a>(
+    arena: &'a Arena,
+    call: &Node<'a>,
+    name: &str,
+    arguments: std::vec::Vec<Node<'a>>,
+) -> Node<'a> {
+    let mut new_call = new_this_call(arena, name, arguments);
+    let (Node::ExprStaticCall(like), Node::ExprMethodCall(built)) = (call, &mut new_call) else {
+        return new_call;
+    };
+    let Some(mut class) = like.class.as_ref().map(|class| clone(arena, class)) else {
+        return new_call;
+    };
+    set_leading_trivia(arena, &mut class, None);
+    ExprStaticCall {
+        class: Some(class),
+        double_colon_tkn: Some(tokens::token(arena, TokenId::T_PAAMAYIM_NEKUDOTAYIM, "::")),
+        call: built.method.take(),
+        open_parenthesis_tkn: built.open_parenthesis_tkn,
+        args: built.args.take(),
+        separator_tkns: built.separator_tkns.take(),
+        close_parenthesis_tkn: built.close_parenthesis_tkn,
         ..Default::default()
     }
     .node(arena)

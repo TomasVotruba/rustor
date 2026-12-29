@@ -18,7 +18,7 @@ use rustor_base::rule::internal::classscope::{self, Kind};
 use rustor_base::rule::internal::funccall;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect, leading_token, set_leading_trivia};
-use rustor_base::rule::internal::phpunit::{TestClasses, new_this_call};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_of, call_positional_arguments, new_call_like};
 
 /// Replaces a single-assert callback constraint with equalTo().
 #[derive(Default)]
@@ -72,7 +72,7 @@ impl Rule for CallbackSingleAssertToSimpler {
                     continue;
                 };
                 let leading = leading_token(expr).and_then(|token| token.free_floating);
-                let mut equal_to = new_this_call(arena, "equalTo", vec![expected]);
+                let mut equal_to = new_call_like(arena, expr, "equalTo", vec![expected]);
                 set_leading_trivia(arena, &mut equal_to, leading);
                 argument.expr = Some(equal_to);
                 changed = true;
@@ -90,10 +90,7 @@ fn expected_index(expr: &Node<'_>, test_classes: &TestClasses, in_test_case: boo
     if test_classes.call_name(expr, in_test_case) != Some("callback") {
         return None;
     }
-    let Node::ExprMethodCall(callback) = expr else {
-        return None;
-    };
-    let callback_arguments = callarg::positional_arguments(callback.args.as_deref().unwrap_or_default())?;
+    let callback_arguments = call_positional_arguments(expr)?;
     let [callback_argument] = callback_arguments.as_slice() else {
         return None;
     };
@@ -130,14 +127,10 @@ fn expected_index(expr: &Node<'_>, test_classes: &TestClasses, in_test_case: boo
         return None;
     };
     let assert = expression.expr.as_ref()?;
-    if !matches!(assert, Node::ExprMethodCall(_)) || test_classes.call_name(assert, in_test_case) != Some("assertSame")
-    {
+    if test_classes.call_name(assert, in_test_case) != Some("assertSame") {
         return None;
     }
-    let Node::ExprMethodCall(assert) = assert else {
-        return None;
-    };
-    let assert_arguments = callarg::positional_arguments(assert.args.as_deref().unwrap_or_default())?;
+    let assert_arguments = call_positional_arguments(assert)?;
     if assert_arguments.len() != 2 {
         return None;
     }
@@ -154,10 +147,7 @@ fn expected_index(expr: &Node<'_>, test_classes: &TestClasses, in_test_case: boo
 /// Takes the assertSame() argument at index out of a constraint
 /// [`expected_index`] matched.
 fn take_expected<'a>(expr: &mut Node<'a>, index: usize) -> Option<Node<'a>> {
-    let Node::ExprMethodCall(callback) = expr else {
-        return None;
-    };
-    let Some(Node::Argument(argument)) = callback.args.as_mut()?.first_mut() else {
+    let Some(Node::Argument(argument)) = call_of(expr)?.args.as_mut()?.first_mut() else {
         return None;
     };
     let Some(Node::ExprClosure(closure)) = &mut argument.expr else {
@@ -166,9 +156,7 @@ fn take_expected<'a>(expr: &mut Node<'a>, index: usize) -> Option<Node<'a>> {
     let Some(Node::StmtExpression(expression)) = closure.stmts.as_mut()?.first_mut() else {
         return None;
     };
-    let Some(Node::ExprMethodCall(assert)) = &mut expression.expr else {
-        return None;
-    };
+    let assert = call_of(expression.expr.as_mut()?)?;
     let Some(Node::Argument(argument)) = assert.args.as_mut()?.get_mut(index) else {
         return None;
     };
@@ -263,5 +251,36 @@ mod tests {
         let template = TEMPLATE.replacen(" extends \\PHPUnit\\Framework\\TestCase", "", 1);
         let body = "$mock->expects($this->once())\n            ->method('add')\n            ->with($this->callback(function ($type): bool {\n                $this->assertSame(TextType::class, $type);\n                return true;\n            }));";
         check(&template, body, body);
+    }
+
+    #[test]
+    fn turns_static_calls() {
+        assert_rule(
+            &CallbackSingleAssertToSimpler::default(),
+            r"<?php
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $mock->with(self::callback(static function ($type): bool {
+            self::assertSame('text', $type);
+            return true;
+        }), $this->callback(function ($options): bool {
+            self::assertSame([], $options);
+            return true;
+        }));
+    }
+}
+",
+            r"<?php
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $mock->with(self::equalTo('text'), $this->equalTo([]));
+    }
+}
+",
+        );
     }
 }

@@ -21,7 +21,7 @@ use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::flow::{Atom, Type, TypeMap};
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier, identifier_name, node_id};
 use rustor_base::rule::internal::nodewalk::{indentation, inspect, inspect_mut};
-use rustor_base::rule::internal::phpunit::{AddedAsserts, TestClasses};
+use rustor_base::rule::internal::phpunit::{AddedAsserts, TestClasses, call_arguments};
 use rustor_base::rule::internal::scope::walk;
 use rustor_base::rule::internal::tokens;
 
@@ -268,18 +268,10 @@ fn match_nullable_argument(statement: &Node<'_>, known: &Known<'_>) -> Option<St
     matched
 }
 
-/// $x from a `->assertInstanceOf(Foo::class, $x)` statement.
+/// $x from an `assertInstanceOf(Foo::class, $x)` statement.
 fn asserted_variable<'a>(expression: &StmtExpression<'a>) -> Option<&'a str> {
-    let Some(Node::ExprMethodCall(call)) = &expression.expr else {
-        return None;
-    };
-    let arguments = call.args.as_deref().unwrap_or_default();
-    if arguments.len() < 2
-        || !identifier_name(call.method.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("assertInstanceOf"))
-    {
-        return None;
-    }
-    let Node::Argument(argument) = &arguments[1] else {
+    let arguments = call_arguments(expression.expr.as_ref()?, &["assertInstanceOf"])?;
+    let Some(Node::Argument(argument)) = arguments.get(1) else {
         return None;
     };
     argument.expr.as_ref().and_then(variable_name)
@@ -810,5 +802,29 @@ final class CallThenPass extends TestCase
             print(root)
         });
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn keeps_an_argument_asserted_by_a_static_call() {
+        let source = r"<?php
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test(): void
+    {
+        $someObject = $this->find();
+        self::assertInstanceOf(Foo::class, $someObject);
+        $this->process($someObject);
+    }
+
+    private function find(): ?Foo
+    {
+    }
+
+    private function process(Foo $foo): void
+    {
+    }
+}
+";
+        check(source, source);
     }
 }

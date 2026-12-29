@@ -18,7 +18,7 @@ use rustor_base::rule::internal::nodewalk::{
     clone, comment_text, expression_statements, leading_token, rewrite_statements, token_comments,
 };
 use rustor_base::rule::internal::phpunit::{
-    TestClasses, call_name, call_positional_arguments, is_test_case_call, new_this_call,
+    TestClasses, call_name, call_positional_arguments, is_test_case_call, new_call_like,
 };
 use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::types::Types;
@@ -60,7 +60,7 @@ impl Rule for AssertArrayCastedObjectToAssertSame {
                 let Node::StmtExpression(statement) = node else {
                     return;
                 };
-                let Some(call @ Node::ExprMethodCall(_)) = &statement.expr else {
+                let Some(call) = &statement.expr else {
                     return;
                 };
                 let in_test_case =
@@ -154,7 +154,7 @@ fn split<'t, 'a>(
             ..Default::default()
         }
         .node(arena);
-        expressions.push(new_this_call(arena, "assertSame", vec![expected, fetch]));
+        expressions.push(new_call_like(arena, call, "assertSame", vec![expected, fetch]));
     }
     (!expressions.is_empty()).then_some(expressions)
 }
@@ -236,5 +236,33 @@ mod tests {
     fn keeps_a_call_outside_a_test_case() {
         let source = "<?php\nfinal class Checker\n{\n    public function check(SomeObject $someObject)\n    {\n        $this->assertSame(['name' => 'John'], (array) $someObject);\n    }\n}";
         check(source, source);
+    }
+
+    #[test]
+    fn splits_a_static_call_into_static_calls() {
+        assert_rule(
+            &AssertArrayCastedObjectToAssertSame::default(),
+            r"<?php
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $someObject = new SomeObject();
+        self::assertSame(['name' => 'John', 'surname' => 'Doe'], (array) $someObject);
+    }
+}
+",
+            r"<?php
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $someObject = new SomeObject();
+        self::assertSame('John', $someObject->name);
+        self::assertSame('Doe', $someObject->surname);
+    }
+}
+",
+        );
     }
 }

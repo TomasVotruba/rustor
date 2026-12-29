@@ -318,4 +318,35 @@ final class SomeTest extends \PHPUnit\Framework\TestCase {{
             );
         }
     }
+
+    #[test]
+    fn turns_static_calls() {
+        assert_rule(
+            &AssertEmptyNullableObjectToAssertInstanceof::default(),
+            r"<?php
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $someObject = mt_rand(0, 1) ? new SomeTypeObject() : null;
+        self::assertNotNull($someObject);
+        static::assertNotEmpty($someObject);
+        Other::assertNotNull($someObject);
+    }
+}
+",
+            r"<?php
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $someObject = mt_rand(0, 1) ? new SomeTypeObject() : null;
+        self::assertInstanceOf(\SomeTypeObject::class, $someObject);
+        static::assertInstanceOf(\SomeTypeObject::class, $someObject);
+        Other::assertNotNull($someObject);
+    }
+}
+",
+        );
+    }
 }

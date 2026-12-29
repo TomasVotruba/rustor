@@ -8,10 +8,11 @@ use php_parser::ast::{Arena, Node, Vec};
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::callarg::positional_arguments;
 use rustor_base::rule::internal::classscope::{self, Kind};
 use rustor_base::rule::internal::funccall::plain_string;
-use rustor_base::rule::internal::phpunit::{TestClasses, rename_call, reprint_arguments};
+use rustor_base::rule::internal::phpunit::{
+    TestClasses, call_of, call_positional_arguments, rename_call, reprint_arguments,
+};
 
 /// Maps an argument-less constraint to its direct assert.
 const CONSTRAINT_ASSERTS: [(&str, &str); 10] = [
@@ -73,9 +74,6 @@ impl Rule for AssertThatToDirectAssert {
         let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
         let mut changed = false;
         classscope::walk_mut(root, &|class| test_classes.is_test_case(class), &mut |node, scope| {
-            if !matches!(node, Node::ExprMethodCall(_)) {
-                return true;
-            }
             let in_test_case = scope.kind == Kind::Class && scope.class == Some(true);
             if test_classes.call_name(node, in_test_case) != Some("assertThat") {
                 return true;
@@ -91,18 +89,13 @@ impl Rule for AssertThatToDirectAssert {
 }
 
 fn rewrite_of(call: &Node<'_>, test_classes: &TestClasses, in_test_case: bool) -> Option<Rewrite> {
-    let Node::ExprMethodCall(call) = call else {
-        return None;
-    };
-    let arguments = positional_arguments(call.args.as_deref().unwrap_or_default())?;
+    let arguments = call_positional_arguments(call)?;
     if arguments.len() < 2 {
         return None;
     }
-    let constraint @ Node::ExprMethodCall(typed) = arguments[1].expr.as_ref()? else {
-        return None;
-    };
+    let constraint = arguments[1].expr.as_ref()?;
     let constraint_name = test_classes.call_name(constraint, in_test_case)?;
-    let constraint_arguments = positional_arguments(typed.args.as_deref().unwrap_or_default())?;
+    let constraint_arguments = call_positional_arguments(constraint)?;
 
     if constraint_name == "equalTo" {
         return (constraint_arguments.len() == 1).then_some(Rewrite::Equals);
@@ -127,7 +120,7 @@ fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>, rewrite: Rewrite) {
         Rewrite::Direct(name) => name,
     };
     rename_call(arena, node, name);
-    let Node::ExprMethodCall(call) = node else {
+    let Some(call) = call_of(node) else {
         return;
     };
     let Some(old) = call.args.take() else {
@@ -146,12 +139,8 @@ fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>, rewrite: Rewrite) {
     }
     arguments.push(value);
     arguments.extend(old);
-    call.separator_tkns = Some(reprint_arguments(
-        arena,
-        &mut arguments,
-        &mut call.close_parenthesis_tkn,
-    ));
-    call.args = Some(arguments);
+    *call.separator_tkns = Some(reprint_arguments(arena, &mut arguments, call.close_parenthesis_tkn));
+    *call.args = Some(arguments);
 }
 
 /// The single argument of the `equalTo()` call an argument holds.
@@ -159,10 +148,7 @@ fn constraint_argument<'a>(mut argument: Node<'a>) -> Option<Node<'a>> {
     let Node::Argument(argument) = &mut argument else {
         return None;
     };
-    let Some(Node::ExprMethodCall(constraint)) = argument.expr.take() else {
-        return None;
-    };
-    constraint.args.take()?.into_iter().next()
+    call_of(argument.expr.as_mut()?)?.args.take()?.into_iter().next()
 }
 
 fn lookup(table: &[(&str, &'static str)], key: &str) -> Option<&'static str> {
@@ -224,5 +210,38 @@ mod tests {
     fn skips_non_test_class() {
         let source = "<?php\nfinal class Some\n{\n    public function run()\n    {\n        $this->assertThat('value', $this->isTrue());\n    }\n}\n";
         assert_rule(&AssertThatToDirectAssert::default(), source, source);
+    }
+
+    #[test]
+    fn rewrites_static_calls() {
+        assert_rule(
+            &AssertThatToDirectAssert::default(),
+            r"<?php
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        self::assertThat($value, self::equalTo(1));
+        self::assertThat($value, $this->isTrue(), 'message');
+        $this->assertThat($value, static::isNull());
+        Other::assertThat($value, $this->isTrue());
+        self::assertThat($value, Other::isTrue());
+    }
+}
+",
+            r"<?php
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        self::assertEquals(1, $value);
+        self::assertTrue($value, 'message');
+        $this->assertNull($value);
+        Other::assertThat($value, $this->isTrue());
+        self::assertThat($value, Other::isTrue());
+    }
+}
+",
+        );
     }
 }
