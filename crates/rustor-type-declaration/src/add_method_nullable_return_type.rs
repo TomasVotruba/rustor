@@ -383,6 +383,20 @@ mod tests {
     }
 
     #[test]
+    fn types_a_call_on_an_item_of_the_array_a_built_in_method_returns() {
+        let body = "$attributes = (new \\ReflectionClass($target))->getAttributes($name);\n        if (count($attributes) > 0) {\n            return $attributes[0]->newInstance();\n        }\n        foreach ((new \\ReflectionClass($target))->getTraits() as $trait) {\n            return $trait->newInstance();\n        }\n        return null;";
+        let source = method("public ", "$target, string $name", "", body);
+        let mut registry = Registry::new();
+        rustor_base::testing::with_root(&source, |_, root| registry.collect(root));
+        registry.set_signatures(Arc::new(rustor_base::classsignature::Collector::new()));
+        assert_rule(
+            &AddMethodNullableReturnType::with_registry(None, Some(Arc::new(registry))),
+            &source,
+            &method("public ", "$target, string $name", ": ?object", body),
+        );
+    }
+
+    #[test]
     fn types_arrays_of_any_kind_next_to_null() {
         let method = |return_type: &str, body: &str| {
             format!(

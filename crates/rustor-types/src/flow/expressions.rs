@@ -140,9 +140,15 @@ impl<'a> Flow<'a, '_> {
                 }
                 // an array of known items tells its item reads only: PHPStan may know more of the array itself
                 name => {
-                    let documented = self.env.as_ref().and_then(|env| env.documented.get(name)).cloned();
+                    let known = self.read(name);
+                    let documented = self
+                        .env
+                        .as_ref()
+                        .and_then(|env| env.documented.get(name))
+                        .cloned()
+                        .or_else(|| known.clone().filter(Type::has_items));
                     self.document(expr, documented);
-                    self.read(name).filter(|known| !known.has_items())
+                    known.filter(|known| !known.has_items())
                 }
             },
             Node::ScalarLnumber(_) => Some(Atom::Int.into()),

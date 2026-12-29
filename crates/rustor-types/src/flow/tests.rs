@@ -1806,3 +1806,16 @@ fn narrows_a_documented_parameter_by_is_countable_and_abs() {
         ["float", "float|int"]
     );
 }
+
+#[test]
+fn reads_the_items_of_the_array_a_built_in_method_returns() {
+    assert_eq!(
+        returned(
+            "class Reads {
+            function first($target) { $attributes = (new \\ReflectionClass($target))->getAttributes(); return $attributes[0]->newInstance(); }
+            function each(\\ReflectionClass $class) { foreach ($class->getTraits() as $trait) { return $trait->getName(); } return ''; }
+            function all(\\ReflectionClass $class) { return $class->getMethods(); } }"
+        ),
+        ["object", "string", "string", "array<\\ReflectionMethod>"]
+    );
+}

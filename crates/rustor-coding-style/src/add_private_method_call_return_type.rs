@@ -1453,6 +1453,17 @@ class Caller
 }";
 
     #[test]
+    fn types_the_array_a_built_in_method_returns_as_array() {
+        let source = |return_type: &str| {
+            format!(
+                "<?php\nfinal class Parameters\n{{\n    private function all($class, $method){return_type}\n    {{\n        if (! method_exists($class, $method)) {{\n            return [];\n        }}\n\n        return (new \\ReflectionMethod($class, $method))->getParameters();\n    }}\n}}"
+            )
+        };
+        let rule = AddPrivateMethodCallReturnType::with_collector(Some(Version::new(8, 2)), Arc::new(Collector::new()));
+        assert_rule(&rule, &source(""), &source(": array"));
+    }
+
+    #[test]
     fn types_a_call_of_a_method_a_built_in_parent_declares() {
         let source = |return_type: &str| {
             format!(

@@ -328,7 +328,21 @@ impl<'a> Flow<'a, '_> {
             Some(declared) => declared.source.as_str(),
             None => {
                 let owner = self.signatures?.builtin_method_owner(&receiver.class_name, name)?;
-                nativefunction::method_return_type(&owner, name)?
+                let source = nativefunction::method_return_type(&owner, name)?;
+                // PHPStan reads the items of the array a built-in method returns, as `ReflectionClass::getMethods()`
+                if let Some(items) = (source == "array")
+                    .then(|| nativefunction::method_array_items(&owner, name).and_then(Type::parse))
+                    .flatten()
+                {
+                    let returned: Type = Atom::Array(Some(Rc::new(Items {
+                        key: None,
+                        value: Some(items),
+                    })))
+                    .into();
+                    self.declared_call = Some(returned.clone());
+                    return self.called(name, returned);
+                }
+                source
             }
         };
         let own = Atom::class(&receiver.class_name);
