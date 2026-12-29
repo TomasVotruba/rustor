@@ -12,7 +12,7 @@ use php_parser::version::Version;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::tokens::{self, Trivia};
-use rustor_base::rule::internal::{funccall, issetcoalesce, localcallee, nodewalk};
+use rustor_base::rule::internal::{funccall, issetcoalesce, localcallee, nodewalk, reprint};
 
 /// Replaces the variable or property `isset()` ternary with `??`.
 #[derive(Default)]
@@ -52,10 +52,11 @@ impl Rule for IssetVariableTernaryToNullCoalesce {
         let statement_indents = ternary_statement_indents(root);
         let mut changed = false;
         nodewalk::replace(root, &mut |node| {
-            let coalesce = issetcoalesce::convert(arena, node, &is_variable_or_property)
-                .or_else(|| null_check_coalesce(arena, node, &statement_indents));
-            changed |= coalesce.is_some();
-            coalesce
+            let mut coalesce = issetcoalesce::convert(arena, node, &is_variable_or_property)
+                .or_else(|| null_check_coalesce(arena, node, &statement_indents))?;
+            reprint_operations(arena, &mut coalesce);
+            changed = true;
+            Some(coalesce)
         });
         changed
     }
@@ -92,6 +93,32 @@ pub fn tests_with_is_null(node: &Node<'_>) -> bool {
 pub fn to_coalesce<'a>(arena: &'a Arena, node: &mut Node<'a>) -> Option<Node<'a>> {
     issetcoalesce::convert(arena, node, &is_variable_or_property)
         .or_else(|| null_check_coalesce(arena, node, &HashMap::new()))
+}
+
+/// Lays out the operations the new `??` takes as operands anew, as Rector's printer does, with the ones inside them.
+fn reprint_operations<'a>(arena: &'a Arena, coalesce: &mut Node<'a>) {
+    let Node::ExprBinaryCoalesce(coalesce) = coalesce else {
+        return;
+    };
+    for operand in [&mut coalesce.left, &mut coalesce.right].into_iter().flatten() {
+        reprint_operation(arena, operand);
+    }
+}
+
+/// Lays out an operation anew, inside the parentheses around it, which stay.
+fn reprint_operation<'a>(arena: &'a Arena, operand: &mut Node<'a>) {
+    if let Node::ExprBrackets(brackets) = operand {
+        if let Some(inner) = brackets.expr.as_mut() {
+            reprint_operation(arena, inner);
+        }
+        return;
+    }
+    if reprint::binary_precedence(operand).is_none() {
+        return;
+    }
+    let trivia = nodewalk::leading_token(operand).and_then(|token| token.free_floating);
+    reprint::reprint_binary(arena, operand, reprint::MAX_PRECEDENCE);
+    nodewalk::set_leading_trivia(arena, operand, trivia);
 }
 
 /// The indentation of the innermost statement holding each ternary, by
@@ -353,6 +380,43 @@ mod tests {
             r#"<?php $value = isset($this->config) ? $this->config : [];"#,
             r#"<?php $value = $this->config ?? [];"#,
         );
+    }
+
+    #[test]
+    fn reprints_an_operation_taken_as_fallback() {
+        let cases = [
+            ("isset($plural) ? $plural : $key.'s'", "$plural ?? $key . 's'"),
+            ("is_null($plural) ? $key.'s' : $plural", "$plural ?? $key . 's'"),
+            ("null === $plural ? $key.'s' : $plural", "$plural ?? $key . 's'"),
+            ("$plural !== null ? $plural : $key.'s'", "$plural ?? $key . 's'"),
+            (
+                "null === $plural ? $key.'s'.'t' : $plural",
+                "$plural ?? $key . 's' . 't'",
+            ),
+            ("null === $plural ? ($key.'s') : $plural", "$plural ?? ($key . 's')"),
+            ("isset($plural) ? $plural : ($key.'s')", "$plural ?? ($key . 's')"),
+            (
+                "isset($plural) ? $plural : (isset($b) ? $b : $key.'s')",
+                "$plural ?? $b ?? $key . 's'",
+            ),
+            ("null === $plural ? $key.(1+2) : $plural", "$plural ?? $key . (1 + 2)"),
+            (
+                "null === $plural ? $key.foo(1+2) : $plural",
+                "$plural ?? $key . foo(1+2)",
+            ),
+            (
+                "null === $plural\n    ? $key.'s'\n    : $plural",
+                "$plural ?? $key . 's'",
+            ),
+            (
+                "null === $plural ? ($x ? 1 : 2).'s' : $plural",
+                "$plural ?? ($x ? 1 : 2) . 's'",
+            ),
+            ("null === $plural ? foo( $key ) : $plural", "$plural ?? foo( $key )"),
+        ];
+        for (ternary, coalesce) in cases {
+            assert(&format!("<?php $a = {ternary};"), &format!("<?php $a = {coalesce};"));
+        }
     }
 
     #[test]
