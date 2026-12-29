@@ -4300,6 +4300,81 @@ class Holder
     }
 
     #[test]
+    fn keeps_a_variable_passed_to_a_call_by_a_dynamic_name() {
+        let source = r#"<?php
+final class Provider
+{
+    public function register($app): void
+    {
+        $app->singleton('a', function () {
+            $resolver = new \ArrayObject();
+            foreach (['file'] as $engine) {
+                $this->{'register'.$engine}($resolver);
+            }
+            return $resolver;
+        });
+        $app->singleton('b', function ($stack) {
+            return function ($passable) use ($stack) {
+                return $stack($passable);
+            };
+        });
+        $app->singleton('c', function () {
+            $resolver = new \ArrayObject();
+            $class = 'X';
+            new $class($resolver['key']);
+            return $resolver;
+        });
+        $app->singleton('d', function () {
+            $resolver = new \ArrayObject();
+            $this->register($resolver);
+            return $resolver;
+        });
+        $app->singleton('e', function () {
+            $resolver = new \ArrayObject();
+            $f = fn () => $this->$resolver($resolver);
+            return $resolver;
+        });
+    }
+}"#;
+        let expected = r#"<?php
+final class Provider
+{
+    public function register($app): void
+    {
+        $app->singleton('a', function () {
+            $resolver = new \ArrayObject();
+            foreach (['file'] as $engine) {
+                $this->{'register'.$engine}($resolver);
+            }
+            return $resolver;
+        });
+        $app->singleton('b', function ($stack): \Closure {
+            return function ($passable) use ($stack) {
+                return $stack($passable);
+            };
+        });
+        $app->singleton('c', function () {
+            $resolver = new \ArrayObject();
+            $class = 'X';
+            new $class($resolver['key']);
+            return $resolver;
+        });
+        $app->singleton('d', function (): \ArrayObject {
+            $resolver = new \ArrayObject();
+            $this->register($resolver);
+            return $resolver;
+        });
+        $app->singleton('e', function (): \ArrayObject {
+            $resolver = new \ArrayObject();
+            $f = fn () => $this->$resolver($resolver);
+            return $resolver;
+        });
+    }
+}"#;
+        check(source, expected);
+    }
+
+    #[test]
     fn adds_bool_to_isset_of_a_by_reference_variable() {
         let source = r#"<?php
 final class CRLTest

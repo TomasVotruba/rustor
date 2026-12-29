@@ -17,7 +17,8 @@ pub struct ByRefVariables {
 impl ByRefVariables {
     pub fn collect(root: &Node<'_>) -> Self {
         let mut addresses = HashSet::new();
-        visit(root, &mut Vec::new(), &mut addresses);
+        // the first scope is the code outside any function
+        visit(root, &mut vec![Vec::new()], &mut addresses);
         ByRefVariables { addresses }
     }
 
@@ -59,8 +60,10 @@ fn visit(node: &Node<'_>, scopes: &mut Vec<Vec<String>>, addresses: &mut HashSet
         Node::ExprArrowFunction(function) => Some(params(&function.params)),
         Node::ExprClosure(closure) => {
             let used = uses(&closure.uses);
-            // the variable is bound by reference in the outer functions as well
-            for scope in scopes.iter_mut() {
+            // the variable is bound by reference in the outer functions as well, and outside them only when the
+            // closure is created there
+            let skip = usize::from(scopes.len() > 1);
+            for scope in scopes.iter_mut().skip(skip) {
                 scope.extend(used.iter().cloned());
             }
             let mut names = params(&closure.params);
@@ -75,6 +78,48 @@ fn visit(node: &Node<'_>, scopes: &mut Vec<Vec<String>>, addresses: &mut HashSet
     if is_function {
         scopes.pop();
     }
+    // a function, method or class called by a dynamic name can take its arguments by reference; they are read before the
+    // call, so only the uses after it are marked
+    if let Some(args) = dynamic_call_args(node)
+        && let Some(scope) = scopes.last_mut()
+    {
+        scope.extend(args.iter().filter_map(argument_variable_name));
+    }
+}
+
+/// The arguments of a call whose function, method or class is an expression.
+fn dynamic_call_args<'n, 'a>(node: &'n Node<'a>) -> Option<&'n ArenaVec<'a, Node<'a>>> {
+    let (callee, args) = match node {
+        Node::ExprFunctionCall(call) => (call.function.as_ref(), &call.args),
+        Node::ExprMethodCall(call) => (call.method.as_ref(), &call.args),
+        Node::ExprNullsafeMethodCall(call) => (call.method.as_ref(), &call.args),
+        Node::ExprStaticCall(call) => (call.call.as_ref(), &call.args),
+        Node::ExprNew(new) => (new.class.as_ref(), &new.args),
+        _ => return None,
+    };
+    let is_static_name = matches!(
+        callee,
+        None | Some(
+            Node::Name(_)
+                | Node::NameFullyQualified(_)
+                | Node::NameRelative(_)
+                | Node::Identifier(_)
+                | Node::StmtClass(_)
+        )
+    );
+    if is_static_name { None } else { args.as_ref() }
+}
+
+/// The variable an argument passes, also as the base of an array item.
+fn argument_variable_name(arg: &Node<'_>) -> Option<String> {
+    let Node::Argument(argument) = arg else {
+        return None;
+    };
+    let mut expr = argument.expr.as_ref();
+    while let Some(Node::ExprArrayDimFetch(fetch)) = expr {
+        expr = fetch.var.as_ref();
+    }
+    variable_name(expr)
 }
 
 fn params(params: &Option<ArenaVec<'_, Node<'_>>>) -> Vec<String> {
