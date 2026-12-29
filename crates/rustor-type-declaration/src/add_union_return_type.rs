@@ -618,6 +618,15 @@ fn is_plain_item(item: &Node<'_>, is_last: bool) -> bool {
 
 /// A member [`infer`] spells, a class with a leading backslash.
 fn inferred_member(member: &str) -> Member {
+    if member.contains('&') {
+        let type_text = format!("({member})");
+        return Member {
+            key: type_text.to_lowercase(),
+            text: type_text,
+            class_like: true,
+            intersection: true,
+        };
+    }
     match member.strip_prefix('\\') {
         Some(class_name) => Member {
             text: member.to_string(),

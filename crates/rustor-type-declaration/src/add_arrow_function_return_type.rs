@@ -1300,6 +1300,25 @@ pub(crate) fn render(members: &Members, php: Php) -> Option<String> {
         names.push(member.clone());
     }
 
+    // intersections are of PHP 8.1, one beside other members a disjunctive normal form type of 8.2
+    let has_intersection = names.iter().any(|name| name.contains('&'));
+    if has_intersection && !php.never {
+        return None;
+    }
+    if has_intersection && (nullable || names.len() > 1) {
+        if !php.php82 || has_relative || has_object {
+            return None;
+        }
+        for name in &mut names {
+            if name.contains('&') {
+                *name = format!("({name})");
+            }
+        }
+        if nullable {
+            names.push("null".to_string());
+        }
+        return Some(names.join("|"));
+    }
     match names.len() {
         0 => return None,
         1 if !nullable => return names.pop(),

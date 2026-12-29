@@ -23,6 +23,8 @@ pub enum Atom {
     Static,
     /// A fully qualified class name without the leading backslash.
     Class(Rc<str>),
+    /// An object of every class, `A&B`, names as for `Class` in the declared order.
+    Intersection(Rc<[Rc<str>]>),
 }
 
 /// The key and item types of an array or an iterable, None for mixed.
@@ -72,7 +74,10 @@ impl Atom {
     }
 
     pub fn is_object(&self) -> bool {
-        matches!(self, Atom::Object | Atom::Static | Atom::Class(_))
+        matches!(
+            self,
+            Atom::Object | Atom::Static | Atom::Class(_) | Atom::Intersection(_)
+        )
     }
 }
 
@@ -180,8 +185,8 @@ impl Type {
         Type(vec![Atom::True, Atom::False])
     }
 
-    /// Reads a declared type with fully qualified class names; None for `mixed`, an intersection and other types
-    /// the pass does not track.
+    /// Reads a declared type with fully qualified class names; None for `mixed` and other types the pass does not
+    /// track.
     pub fn parse(source: &str) -> Option<Type> {
         Type::parse_doc(source, &|name| name.to_string())
     }
@@ -440,6 +445,11 @@ impl Type {
                     members.push(format!("\\{name}"));
                     continue;
                 }
+                Atom::Intersection(names) => {
+                    let names: Vec<String> = names.iter().map(|name| format!("\\{name}")).collect();
+                    members.push(names.join("&"));
+                    continue;
+                }
             };
             if !members.iter().any(|known| known == member) {
                 members.push(member.to_string());
@@ -486,7 +496,20 @@ impl<'s> Parser<'s, '_> {
         let mut union: Option<Type> = None;
         let mut is_mixed = false;
         loop {
-            match self.member()? {
+            let member = if self.eat("(") {
+                let first = self.member()?;
+                let intersection = self.intersection(first)?;
+                if !self.eat(")") {
+                    return None;
+                }
+                Some(intersection)
+            } else {
+                match self.member()? {
+                    first if self.rest.trim_start().starts_with('&') => Some(self.intersection(first)?),
+                    member => member,
+                }
+            };
+            match member {
                 Some(member) => {
                     union = Some(match union {
                         Some(known) => known.union(&member),
@@ -503,6 +526,25 @@ impl<'s> Parser<'s, '_> {
             return None;
         }
         Some(union.filter(|_| !is_mixed))
+    }
+
+    /// Classes joined by `&` after the first one; None for any other member.
+    fn intersection(&mut self, first: Option<Type>) -> Option<Type> {
+        let class = |member: Option<Type>| match member.as_ref().map(Type::atoms) {
+            Some([Atom::Class(name)]) => Some(name.clone()),
+            _ => None,
+        };
+        let mut names = vec![class(first)?];
+        while self.eat("&") {
+            let next = class(self.member()?)?;
+            if !names.contains(&next) {
+                names.push(next);
+            }
+        }
+        if names.len() < 2 {
+            return None;
+        }
+        Some(Atom::Intersection(names.into()).into())
     }
 
     fn member(&mut self) -> Option<Option<Type>> {
