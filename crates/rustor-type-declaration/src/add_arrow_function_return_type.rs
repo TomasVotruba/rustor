@@ -2660,10 +2660,10 @@ class NodeBuilder implements NodeParentInterface
             ),
             // leaves a short ternary
             ("fn ($value) => $value ?: 'one'", "fn ($value) => $value ?: 'one'"),
-            // leaves a ternary with an unknown branch
+            // types a ternary falling back to a value of any type a check proves falsy
             (
                 "fn ($value) => $value ? 1 : $value",
-                "fn ($value) => $value ? 1 : $value",
+                "fn ($value): int|false|float|string|array|null => $value ? 1 : $value",
             ),
             // leaves a ternary of only null
             (
