@@ -133,10 +133,10 @@ fn is_zero(expr: &Node<'_>) -> bool {
 }
 
 fn can_convert(node: &Node<'_>) -> bool {
-    let Some(value) = strlen_comparison(node).and_then(|(call, _)| strlen_value(call)) else {
-        return false;
-    };
-    if !precedence::binds_tighter(value, precedence::UNARY) {
+    if strlen_comparison(node)
+        .and_then(|(call, _)| strlen_value(call))
+        .is_none()
+    {
         return false;
     }
     // a comment inside the comparison goes with it
@@ -161,6 +161,9 @@ fn to_empty_string_comparison<'a>(arena: &'a Arena, node: &mut Node<'a>, is_stri
         return None;
     };
     let mut value = funccall::take_argument_expressions(call).into_iter().next()?;
+    if !precedence::binds_tighter(&value, precedence::UNARY) {
+        value = precedence::wrap(arena, value);
+    }
 
     let mut left = if is_string {
         value
@@ -296,10 +299,14 @@ mod tests {
     }
 
     #[test]
-    fn keeps_an_argument_that_would_rebind_under_the_cast() {
+    fn brackets_an_argument_that_would_rebind_under_the_cast() {
         check(
             "<?php\nreturn strlen($a . $b) === 0;",
-            "<?php\nreturn strlen($a . $b) === 0;",
+            "<?php\nreturn (string) ($a . $b) === '';",
+        );
+        check(
+            "<?php\nif (0 === strlen($value = $item->getValue())) {}",
+            "<?php\nif ((string) ($value = $item->getValue()) === '') {}",
         );
     }
 
