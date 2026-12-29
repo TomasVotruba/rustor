@@ -2,9 +2,11 @@
 //! `mt_srand()` and `getrandmax()` `mt_getrandmax()`. A bare `rand()` gains the range `random_int()` requires, and
 //! literal bounds written high-first are put in order, since `random_int()` throws on them where `rand()` swapped
 //! them. A bound may also be a local still holding the integer literal it was assigned, or a `self::` constant the
-//! enclosing class declares with one. `rand()` with other bounds, or in a file that seeds the generator, stays.
+//! enclosing class declares with one. `rand()` with other bounds, in a file that seeds the generator, or in tests,
+//! stays.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use php_parser::ast::{Arena, ExprClassConstFetch, ExprFunctionCall, IntoNode, Node, ScalarLnumber};
 use php_parser::token::TokenId;
@@ -48,13 +50,14 @@ impl Rule for RandomFunction {
             return false;
         }
 
-        let seeded = is_seeded(root);
+        // random_int() ignores the seed, and secure randomness is not relevant in tests
+        let keeps_rand = is_seeded(root) || context.path.is_some_and(is_test_file);
         let bounds = known_bounds(root);
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
             if let Node::ExprFunctionCall(call) = node {
-                changed |= rename(arena, call, seeded, &bounds);
+                changed |= rename(arena, call, keeps_rand, &bounds);
             }
             true
         });
@@ -152,7 +155,12 @@ fn is_self(class: &Node<'_>) -> bool {
 }
 
 /// Renames the call, reporting whether it did.
-fn rename<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>, seeded: bool, bounds: &HashMap<usize, i64>) -> bool {
+fn rename<'a>(
+    arena: &'a Arena,
+    call: &mut ExprFunctionCall<'a>,
+    keeps_rand: bool,
+    bounds: &HashMap<usize, i64>,
+) -> bool {
     if !plain_arguments(call) {
         return false;
     }
@@ -161,10 +169,10 @@ fn rename<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>, seeded: bool, b
     };
 
     if new_name == "random_int" {
-        // random_int() ignores the seed and throws on min > max, unlike rand()
-        if seeded {
+        if keeps_rand {
             return false;
         }
+        // random_int() throws on min > max, unlike rand()
         match call.args.as_deref().map_or(0, <[Node<'_>]>::len) {
             0 => add_full_range(arena, call),
             2 => {
@@ -177,6 +185,24 @@ fn rename<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>, seeded: bool, b
     }
     funccall::rename(arena, call, new_name);
     true
+}
+
+/// Whether the file is named as a test or lies in a tests directory of the project; Pest tests have no class to
+/// tell by.
+fn is_test_file(path: &Path) -> bool {
+    let current_directory = std::env::current_dir().unwrap_or_default();
+    let relative = path.strip_prefix(current_directory).unwrap_or(path);
+    let is_test_name = relative
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.ends_with("Test.php") || name.ends_with("TestCase.php"));
+    is_test_name
+        || relative.parent().is_some_and(|directory| {
+            directory
+                .components()
+                .filter_map(|component| component.as_os_str().to_str())
+                .any(|name| name.eq_ignore_ascii_case("tests") || name.eq_ignore_ascii_case("test"))
+        })
 }
 
 /// Whether the file calls `srand()` or `mt_srand()`, whose seeded sequence `rand()` follows and `random_int()`
@@ -279,7 +305,7 @@ fn int_literal(expr: &Node<'_>) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::testing::{apply_and_print_at, assert_rule};
 
     fn check(source: &str, expected: &str) {
         assert_rule(&RandomFunction::new(), source, expected);
@@ -335,6 +361,39 @@ mod tests {
         check(
             "<?php function a() { mt_srand(42); } $a = rand(1, 6);",
             "<?php function a() { mt_srand(42); } $a = rand(1, 6);",
+        );
+    }
+
+    #[test]
+    fn keeps_rand_in_tests() {
+        let source = "<?php it('counts users', function () { $userCount = rand(1, 10); });";
+        for path in [
+            "app-modules/report/tests/Tenant/Unit/UserStats.php",
+            "src/Core/Test/Users.php",
+            "src/UserStatsTest.php",
+            "src/UserTestCase.php",
+        ] {
+            assert_eq!(
+                apply_and_print_at(&RandomFunction::new(), source, Path::new(path)),
+                source,
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn renames_rand_outside_tests() {
+        for path in ["src/Dice.php", "src/Contest.php", "src/Testing/Dice.php"] {
+            assert_eq!(
+                apply_and_print_at(&RandomFunction::new(), "<?php rand(1, 6);", Path::new(path)),
+                "<?php random_int(1, 6);",
+                "{path}"
+            );
+        }
+        let project = std::env::current_dir().unwrap().join("src/Dice.php");
+        assert_eq!(
+            apply_and_print_at(&RandomFunction::new(), "<?php rand(1, 6);", &project),
+            "<?php random_int(1, 6);"
         );
     }
 
