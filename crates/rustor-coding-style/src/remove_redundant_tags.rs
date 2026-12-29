@@ -1158,6 +1158,79 @@ class FhirConditionService extends FhirServiceBase
     }
 
     #[test]
+    fn keeps_a_return_tag_over_a_narrower_tag_of_a_vendor_interface() {
+        let root = std::env::temp_dir().join(format!("rustor-vendor-return-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (path, content) in [
+            (
+                "vendor/composer/autoload_classmap.php",
+                "<?php\n\nreturn array(\n    'Sabre\\\\DAV\\\\IFile' => $vendorDir . '/IFile.php',\n);\n",
+            ),
+            ("vendor/composer/autoload_psr4.php", "<?php\n\nreturn array(\n);\n"),
+            (
+                "vendor/IFile.php",
+                "<?php\nnamespace Sabre\\DAV;\n\ninterface IFile\n{\n    /**\n     * @return int\n     */\n    public function getSize();\n\n    /**\n     * @return string\n     */\n    public function getName();\n}\n",
+            ),
+        ] {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().expect("parent")).expect("create dir");
+            std::fs::write(file, content).expect("write");
+        }
+        let source = r#"<?php
+namespace App;
+
+use Sabre\DAV\IFile;
+
+class VersionFile implements IFile
+{
+    /**
+     * @return int|float
+     */
+    public function getSize(): int|float
+    {
+        return 1;
+    }
+
+    /**
+     * @return string
+     */
+    public function getName(): string
+    {
+        return 'name';
+    }
+}"#;
+        let expected = r#"<?php
+namespace App;
+
+use Sabre\DAV\IFile;
+
+class VersionFile implements IFile
+{
+    /**
+     * @return int|float
+     */
+    public function getSize(): int|float
+    {
+        return 1;
+    }
+
+    public function getName(): string
+    {
+        return 'name';
+    }
+}"#;
+        let mut registry = Registry::new();
+        rustor_base::testing::with_root(source, |_, root| registry.collect(root));
+        registry.autoload_vendor(&root);
+        assert_rule(
+            &RemoveRedundantTags::with_registry(Arc::new(registry)).return_only(),
+            source,
+            expected,
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn keeps_a_return_tag_overriding_a_narrower_interface_tag() {
         let source = r#"<?php
 namespace App;

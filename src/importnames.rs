@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use php_parser::ast::{Arena, Node};
 use php_parser::token::{Token, TokenId};
 
+use crate::classsignature::vendor::vendor_dir;
 use crate::rule::internal::docblock;
 use crate::rule::internal::nodeutil::{identifier_name, name_text, text};
 use crate::rule::internal::nodewalk::{for_each_token, for_each_token_mut, inspect, inspect_mut};
@@ -186,12 +187,12 @@ pub fn project_root(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// The nearest directory holding Composer's vendor/composer autoload maps, from the path up - in a monorepo
+/// The nearest directory whose vendor directory holds Composer's autoload maps, from the path up - in a monorepo
 /// it may sit above the nearest composer.json.
 pub fn vendor_root(path: &Path) -> Option<PathBuf> {
     let path = fs::canonicalize(path).ok()?;
     path.ancestors()
-        .find(|directory| directory.join("vendor/composer/autoload_psr4.php").is_file())
+        .find(|directory| vendor_dir(directory).is_some())
         .map(Path::to_path_buf)
 }
 

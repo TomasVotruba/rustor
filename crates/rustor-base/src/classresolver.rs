@@ -7,11 +7,14 @@
 //! as in PHP, while names returned keep their declared spelling.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
+use elsa::sync::FrozenMap;
 use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtInterface, StmtTrait};
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
+use crate::classsignature::vendor::{Autoload, with_file};
 use crate::classsignature::{self, Collector, Method};
 use crate::rule::internal::docblock::{doc_comment, method_leading_token, parse};
 use crate::rule::internal::docclass::ClassHierarchy;
@@ -93,11 +96,44 @@ pub struct Registry {
     users_by_trait: OnceLock<HashMap<String, Vec<String>>>,
     /// Reads the vendor classes the registry does not collect.
     signatures: Option<Arc<Collector>>,
+    vendor: Option<Vendor>,
+}
+
+/// The classes Composer autoloads, read when a lookup first asks for one.
+#[derive(Debug)]
+struct Vendor {
+    autoload: Autoload,
+    /// Lowercased name -> its declaration, none when no autoloaded file declares it
+    classes: FrozenMap<String, Box<Option<ClassData>>>,
+}
+
+impl Vendor {
+    fn class(&self, fqn: &str) -> Option<&ClassData> {
+        let key = key(fqn);
+        if let Some(known) = self.classes.get(&key) {
+            return known.as_ref();
+        }
+        let data = self.autoload.file(&key).and_then(|file| {
+            let mut registry = Registry::new();
+            with_file(&file, |root| registry.collect(root))?;
+            registry.classes.remove(&key).filter(|data| !data.ambiguous)
+        });
+        self.classes.insert(key, Box::new(data)).as_ref()
+    }
 }
 
 impl Registry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Lets [`Registry::ancestor_doc_returns`] read the ancestors the project does not declare from the files
+    /// Composer autoloads, on demand.
+    pub fn autoload_vendor(&mut self, project_root: &Path) {
+        self.vendor = Autoload::read(project_root).map(|autoload| Vendor {
+            autoload,
+            classes: FrozenMap::new(),
+        });
     }
 
     /// Sets where [`Registry::vendor_declares_method`] looks classes up.
@@ -702,7 +738,7 @@ impl Registry {
     }
 
     /// The `@return` types the ancestors of the class - parents, interfaces and traits,
-    /// through any number of collected declarations - document for the method.
+    /// through any number of declarations, collected or autoloaded - document for the method.
     /// Unknown or ambiguous ancestors are skipped.
     pub fn ancestor_doc_returns(&self, class_fqn: &str, method_name: &str) -> Vec<&str> {
         let method_name = method_name.to_lowercase();
@@ -716,7 +752,11 @@ impl Registry {
             if !seen.insert(fqn) {
                 continue;
             }
-            let Some(data) = self.unambiguous(fqn) else {
+            let data = match self.classes.get(&key(fqn)) {
+                Some(data) => (!data.ambiguous).then_some(data),
+                None => self.vendor.as_ref().and_then(|vendor| vendor.class(fqn)),
+            };
+            let Some(data) = data else {
                 continue;
             };
             if let Some(doc_return) = data.doc_returns.get(&method_name) {
