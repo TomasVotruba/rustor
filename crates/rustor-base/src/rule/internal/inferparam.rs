@@ -769,19 +769,32 @@ struct Written {
     loop_position: Option<Position>,
 }
 
-/// The value of a local's only write, a `$name = value` statement that runs
-/// before the read in a statement list enclosing it, as in a loop body.
+/// The value of a local's last write before the read, a `$name = value` statement that runs before it in a
+/// statement list enclosing it, as in a loop body. No write after the read may run between the two.
 fn sole_write_value<'t, 'a>(enclosing: &Function<'t, 'a>, name: &str, read: Option<&Position>) -> Option<&'t Node<'a>> {
     let read = read?;
     if is_parameter(enclosing, name) {
         return None;
     }
     let found = writes(enclosing.body, name);
-    let [only] = found.as_slice() else {
-        return None;
+    let (last, last_loop) = found
+        .iter()
+        .filter_map(|written| Some((written.position?, written.loop_position)))
+        .filter(|(position, _)| position.start_pos < read.start_pos)
+        .max_by_key(|(position, _)| position.start_pos)?;
+    // a write after the read runs again before it only in a loop, unless the last write is in that loop too
+    let runs_before_last = |written: &Written| match written.position {
+        Some(position) => {
+            position.start_pos <= last.start_pos
+                || (position.start_pos > read.end_pos
+                    && (written.loop_position.is_none() || written.loop_position == last_loop))
+        }
+        None => false,
     };
-    let only = only.position?;
-    dominating_assign_value(enclosing.body, name, &only, read)
+    if !found.iter().all(runs_before_last) {
+        return None;
+    }
+    dominating_assign_value(enclosing.body, name, &last, read)
 }
 
 /// Walks the statement lists down to the read and returns the value of the

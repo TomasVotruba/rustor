@@ -285,4 +285,47 @@ final class Storage
 }";
         check(source, source);
     }
+
+    /// symfony/symfony: ProxyHelper::exportSignature() passes `$namespace` after writing it twice.
+    #[test]
+    fn types_a_parameter_from_the_last_write_of_a_local() {
+        let source = r"<?php
+final class Helper
+{
+    public function run(string $x, array $items, bool $flag)
+    {
+        $a = 5;
+        $a = substr($x, 0, 1);
+        $this->first($a);
+        foreach ($items as $item) {
+            $b = substr($x, 0, 1);
+            $this->second($b);
+            $b = 7;
+        }
+        $c = 1;
+        while ($flag) {
+            $this->third($c);
+            $c = substr($x, 0, 1);
+        }
+    }
+
+    private function first($value)
+    {
+    }
+
+    private function second($value)
+    {
+    }
+
+    private function third($value)
+    {
+    }
+}";
+        check(
+            source,
+            &source
+                .replace("first($value)", "first(string $value)")
+                .replace("second($value)", "second(string $value)"),
+        );
+    }
 }
