@@ -100,6 +100,7 @@ impl Rule for AddMethodStrictStringReturnType {
                 &file_wide
             }
         };
+        let flow = types.as_ref();
         let mut changed = false;
         type_overridable_methods(context.arena, root, class_registry, &mut |returns, method_body| {
             if contains_yield(method_body) {
@@ -108,8 +109,14 @@ impl Rule for AddMethodStrictStringReturnType {
             let types = parameter_types
                 .get(&std::ptr::from_ref(method_body))
                 .unwrap_or(&no_types);
+            let statements = match method_body {
+                Node::StmtStmtList(list) => list.stmts.as_deref().unwrap_or_default(),
+                _ => &[],
+            };
             let typed = returns_strings(
                 returns,
+                statements,
+                flow,
                 types,
                 &|name| is_written(method_body, name),
                 &native_strings,
@@ -134,7 +141,17 @@ impl Rule for AddMethodStrictStringReturnType {
             let returns: Vec<_> = statements.iter().flat_map(collect_returns).collect();
             let types = scalar_parameter_types(function.params.as_deref());
             let written = |name: &str| statements.iter().any(|statement| is_written(statement, name));
-            if !returns.is_empty() && returns_strings(&returns, &types, &written, &native_strings, &array_concats) {
+            if !returns.is_empty()
+                && returns_strings(
+                    &returns,
+                    statements,
+                    flow,
+                    &types,
+                    &written,
+                    &native_strings,
+                    &array_concats,
+                )
+            {
                 functions.insert(node_id(node));
             }
             true
@@ -158,6 +175,8 @@ impl Rule for AddMethodStrictStringReturnType {
 /// Whether every return is a string, of kinds no sibling rule covers alone.
 fn returns_strings(
     returns: &[&StmtReturn<'_>],
+    statements: &[Node<'_>],
+    flow: &TypeMap,
     parameter_types: &HashMap<String, String>,
     is_written: &dyn Fn(&str) -> bool,
     native_strings: &HashSet<usize>,
@@ -169,7 +188,7 @@ fn returns_strings(
             return false;
         };
         let address = std::ptr::from_ref(expr).addr();
-        if array_concats.contains(&address) {
+        if array_concats.contains(&address) || concats_falsy_mixed(expr, statements, flow) {
             return false;
         }
         let kind = classify(expr, parameter_types, is_written)
@@ -250,6 +269,72 @@ fn may_be_array(expr: &Node<'_>, resolver: &Values<'_, '_>, types: &TypeMap, dep
                     .is_some_and(|value| may_be_array(value, resolver, types, depth + 1))
         }
         _ => false,
+    }
+}
+
+/// Whether a returned concatenation joins a variable PHPStan may read as a falsy value of any type, which may be an
+/// empty array: the body tests the variable, of no known type, with a top-level `if ($name)` or
+/// `if ($name = ...)` whose body writes it or returns, and the return follows without another write of it.
+fn concats_falsy_mixed(returned: &Node<'_>, statements: &[Node<'_>], flow: &TypeMap) -> bool {
+    let expr = match returned {
+        Node::ExprBrackets(node) => match &node.expr {
+            Some(inner) => inner,
+            None => return false,
+        },
+        expr => expr,
+    };
+    let Node::ExprBinaryConcat(concat) = expr else {
+        return false;
+    };
+    let address = std::ptr::from_ref(returned).addr();
+    let Some(position) = statements.iter().position(|statement| {
+        matches!(statement, Node::StmtReturn(statement)
+            if statement.expr.as_ref().is_some_and(|own| std::ptr::from_ref(own).addr() == address))
+    }) else {
+        return false;
+    };
+    [&concat.left, &concat.right].into_iter().flatten().any(|operand| {
+        let Node::ExprVariable(variable) = operand else {
+            return false;
+        };
+        let Some(name) = identifier_name(variable.name.as_ref()).filter(|name| *name != "$this") else {
+            return false;
+        };
+        if flow.bound(operand).is_some() {
+            return false;
+        }
+        let mut falsy = false;
+        for statement in &statements[..position] {
+            falsy = match statement {
+                Node::StmtIf(node)
+                    if node.else_if.as_deref().unwrap_or_default().is_empty() && node.r#else.is_none() =>
+                {
+                    let tests = node.cond.as_ref().is_some_and(|cond| tests_unknown(cond, name, flow));
+                    let leaves = node
+                        .stmt
+                        .as_ref()
+                        .is_some_and(|stmt| is_written(stmt, name) || always_returns(stmt));
+                    if tests && leaves {
+                        true
+                    } else {
+                        falsy && !is_written(statement, name)
+                    }
+                }
+                _ => falsy && !is_written(statement, name),
+            };
+        }
+        falsy
+    })
+}
+
+/// Whether the condition is the variable, or an assignment to it, of no known type.
+fn tests_unknown(cond: &Node<'_>, name: &str, flow: &TypeMap) -> bool {
+    let is_variable = |node: Option<&Node<'_>>| matches!(node, Some(Node::ExprVariable(variable)) if identifier_name(variable.name.as_ref()) == Some(name));
+    match cond {
+        Node::ExprAssign(assign) => {
+            is_variable(assign.var.as_ref()) && assign.expr.as_ref().is_some_and(|value| flow.bound(value).is_none())
+        }
+        cond => is_variable(Some(cond)) && flow.bound(cond).is_none(),
     }
 }
 
@@ -826,6 +911,46 @@ class SpecialRepository extends Repository
             &AddMethodStrictStringReturnType::new(None),
             &method_source(""),
             &method_source(": string"),
+        );
+    }
+
+    #[test]
+    fn leaves_a_concatenation_of_a_variable_a_falsy_check_leaves_of_any_type() {
+        let left = [
+            "if ($value) { $value = 'a'; }\n        return 'x' . $value;",
+            "if ($value) { $value .= 'a'; }\n        return $value . 'x';",
+            "if ($value) { return 'a'; }\n        return 'x' . $value;",
+            "if ($extension = $this->guess()) { $extension = '.' . $extension; }\n        return $value . 'x' . $extension;",
+        ];
+        for body in left {
+            let source = method("public ", "$value", "", body);
+            assert_rule(&AddMethodStrictStringReturnType::new(None), &source, &source);
+        }
+        let typed = [
+            "if (! $value) { $value = 'a'; }\n        return 'x' . $value;",
+            "if ($value) { $other = 1; }\n        return 'x' . $value;",
+            "if ($value) { $value = 'a'; }\n        return 'x' . $value . 'y';",
+            "$value = $value ?: 'a';\n        return 'x' . $value;",
+        ];
+        for body in typed {
+            assert_rule(
+                &AddMethodStrictStringReturnType::new(None),
+                &method("public ", "$value", "", body),
+                &method("public ", "$value", ": string", body),
+            );
+        }
+        let source = |return_type: &str| {
+            method(
+                "public ",
+                "?string $value",
+                return_type,
+                "if ($value) { $value = 'a'; }\n        return 'x' . $value;",
+            )
+        };
+        assert_rule(
+            &AddMethodStrictStringReturnType::new(None),
+            &source(""),
+            &source(": string"),
         );
     }
 
