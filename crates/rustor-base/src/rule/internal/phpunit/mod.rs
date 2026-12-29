@@ -33,7 +33,7 @@ pub use assert_methods::is_static_assert_method;
 pub use assign_count::{assign_count, variable_name};
 pub use by_value::by_value_assert_calls;
 pub use call::{
-    CallParts, call_arguments, call_name, call_of, call_positional_arguments, join_call_to_chain,
+    CallParts, call_arguments, call_name, call_of, call_positional_arguments, join_call_to_chain, new_call_like,
     new_static_assert_call, new_this_call, rename_call, reprint_arguments, rewrite_call, rewrite_call_in_place,
     wrap_arguments,
 };

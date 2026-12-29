@@ -14,12 +14,11 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::classscope::keyword;
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier, name_part, text};
 use rustor_base::rule::internal::nodewalk::{
     clone, comment_text, inspect, leading_token, line_indentations, set_leading_trivia,
 };
-use rustor_base::rule::internal::phpunit::{TestClasses, call_arguments, call_of};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_arguments, call_of, is_test_case_call};
 use rustor_base::rule::internal::snippet;
 use rustor_base::rule::internal::tokens::{self, Trivia};
 
@@ -105,19 +104,13 @@ impl Rule for WithCallbackIdenticalToStandaloneAsserts {
 /// Matches `$this->callback($function)` and returns the function slot.
 fn callback_function<'t, 'a>(expr: Option<&'t mut Node<'a>>) -> Option<&'t mut Node<'a>> {
     let expr = expr?;
-    let Node::ExprMethodCall(call) = &*expr else {
-        return None;
-    };
-    if !is_this(call.var.as_ref()) {
+    if !is_test_case_call(expr, true) {
         return None;
     }
     if call_arguments(expr, &["callback"])?.len() != 1 {
         return None;
     }
-    let Node::ExprMethodCall(call) = expr else {
-        return None;
-    };
-    let Some([Node::Argument(argument)]) = call.args.as_deref_mut() else {
+    let Some([Node::Argument(argument)]) = call_of(expr)?.args.as_deref_mut() else {
         return None;
     };
     if argument.name.is_some() || argument.variadic_tkn.is_some() {
@@ -866,5 +859,36 @@ mod tests {
         let mut printer = Printer::new(std::vec::Vec::new());
         printer.print(root).expect("print");
         String::from_utf8(printer.into_inner()).expect("utf-8")
+    }
+
+    #[test]
+    fn splits_a_static_callback_call() {
+        assert_rule(
+            &WithCallbackIdenticalToStandaloneAsserts::default(),
+            r"<?php
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $mock->with(self::callback(function (array $args): bool {
+            return count($args) === 2 && $args[0] === 'correct';
+        }));
+    }
+}
+",
+            r"<?php
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $mock->with(self::callback(function (array $args): bool {
+            $this->assertCount(2, $args);
+            $this->assertSame('correct', $args[0]);
+            return true;
+        }));
+    }
+}
+",
+        );
     }
 }

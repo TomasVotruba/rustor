@@ -10,10 +10,9 @@ use php_parser::token::TokenId;
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::is_constant;
-use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::nodeutil::{identifier, identifier_name, move_leading_trivia};
 use rustor_base::rule::internal::nodewalk::clone;
-use rustor_base::rule::internal::phpunit::{TestClasses, call_arguments, is_test_case_call, new_this_call};
+use rustor_base::rule::internal::phpunit::{TestClasses, call_arguments, is_test_case_call, new_call_like};
 use rustor_base::rule::internal::tokens;
 
 /// Replaces `->with($this->callback(function ($arg): bool { return $arg
@@ -65,7 +64,7 @@ impl Rule for SimplerWithIsInstanceOf {
                 let Some(class_name) = callback_checked_class(arena, expr) else {
                     continue;
                 };
-                let mut replacement = new_this_call(arena, "isInstanceOf", vec![class_name]);
+                let mut replacement = new_call_like(arena, expr, "isInstanceOf", vec![class_name]);
                 move_leading_trivia(arena, expr, &mut replacement);
                 argument.expr = Some(replacement);
                 changed = true;
@@ -79,10 +78,7 @@ impl Rule for SimplerWithIsInstanceOf {
 /// Matches `$this->callback(function ($arg) { ... })` whose closure only
 /// checks the class of $arg, and returns that class as an expression.
 fn callback_checked_class<'a>(arena: &'a Arena, expr: &Node<'a>) -> Option<Node<'a>> {
-    let Node::ExprMethodCall(call) = expr else {
-        return None;
-    };
-    if !is_this(call.var.as_ref()) {
+    if !is_test_case_call(expr, true) {
         return None;
     }
     let [Node::Argument(argument)] = call_arguments(expr, &["callback"])? else {
@@ -210,6 +206,40 @@ mod tests {
             &SimplerWithIsInstanceOf::default(),
             "<?php\nfinal class SkipOther extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            return $other instanceof \\stdClass;\n        }), $this->callback(function ($args): bool {\n            $this->assertInstanceOf(\\stdClass::class, $args);\n            return false;\n        }));\n    }\n}",
             "<?php\nfinal class SkipOther extends TestCase\n{\n    public function test()\n    {\n        $someMock->with($this->callback(function ($args): bool {\n            return $other instanceof \\stdClass;\n        }), $this->callback(function ($args): bool {\n            $this->assertInstanceOf(\\stdClass::class, $args);\n            return false;\n        }));\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn replaces_static_calls() {
+        assert_rule(
+            &SimplerWithIsInstanceOf::default(),
+            r"<?php
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $mock->with(self::callback(static function ($type): bool {
+            self::assertInstanceOf(\stdClass::class, $type);
+            return true;
+        }), static::callback(function ($type): bool {
+            return $type instanceof \stdClass;
+        }), Other::callback(function ($type): bool {
+            return $type instanceof \stdClass;
+        }));
+    }
+}
+",
+            r"<?php
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $mock->with(self::isInstanceOf(\stdClass::class), static::isInstanceOf(\stdClass::class), Other::callback(function ($type): bool {
+            return $type instanceof \stdClass;
+        }));
+    }
+}
+",
         );
     }
 }
