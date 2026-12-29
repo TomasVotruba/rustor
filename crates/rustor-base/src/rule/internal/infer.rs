@@ -9,7 +9,7 @@
 
 use crate::rule::internal::scope::{self, Scope};
 use crate::rule::internal::types::Types;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use php_parser::ast::{ExprFunctionCall, ExprTernary, Node};
 
@@ -94,7 +94,7 @@ fn infer_returned<'a>(
                 .or_else(|| inferrer.infer(expr, scope)),
             }
         {
-            let inferred = inferrer.normalize(inferred, scope);
+            let inferred = inferrer.normalize(inferred, created_classes(expr), scope);
             // an anonymous class has no name to write
             if !inferred.iter().any(|member| scope::is_anonymous_class(member)) {
                 members.insert(address(expr), inferred);
@@ -113,8 +113,9 @@ struct Inferrer<'r> {
 }
 
 impl<'t, 'a> Inferrer<'_> {
-    /// Drops each class a wider class in the union already covers, `static` read as the enclosing class.
-    fn normalize(&self, members: Members, scope: &Scope<'t, 'a>) -> Members {
+    /// Drops each class a wider class in the union already covers, `static` read as the enclosing class. A class a
+    /// `new` of the expression creates covers none, as PHPStan keeps `\Child|\Base` of two `new`s apart.
+    fn normalize(&self, members: Members, created: HashSet<String>, scope: &Scope<'t, 'a>) -> Members {
         let class_name = |member: &str| -> Option<String> {
             match member {
                 "static" => (!scope.class_name.is_empty()).then(|| scope.class_name.clone()),
@@ -130,6 +131,7 @@ impl<'t, 'a> Inferrer<'_> {
                 !members.iter().any(|other| {
                     other != *member
                         && other.starts_with('\\')
+                        && !created.contains(&other.trim_start_matches('\\').to_lowercase())
                         && self.objects.is_subtype(&name, other.trim_start_matches('\\'))
                 })
             })
@@ -682,6 +684,35 @@ const BUILTINS: &[&str] = &[
 ];
 
 /// A builtin in lowercase, a class name with a leading backslash.
+/// The lowercased classes the `new`s of a returned expression create, through its brackets, ternaries, `match` arms
+/// and `??`.
+fn created_classes(expr: &Node<'_>) -> HashSet<String> {
+    let mut created = HashSet::new();
+    let mut pending = vec![expr];
+    while let Some(expr) = pending.pop() {
+        match expr {
+            Node::ExprBrackets(brackets) => pending.extend(brackets.expr.as_ref()),
+            Node::ExprTernary(ternary) => pending.extend(ternary.if_true.iter().chain(&ternary.if_false)),
+            Node::ExprBinaryCoalesce(coalesce) => pending.extend(coalesce.left.iter().chain(&coalesce.right)),
+            Node::ExprMatch(node) => pending.extend(node.arms.iter().flatten().filter_map(|arm| match arm {
+                Node::MatchArm(arm) => arm.return_expr.as_ref(),
+                _ => None,
+            })),
+            Node::ExprNew(new) => {
+                if let Some(name) = new
+                    .class
+                    .as_ref()
+                    .and_then(php_parser::visitor::nsresolver::resolved_name)
+                {
+                    created.insert(name.trim_start_matches('\\').to_lowercase());
+                }
+            }
+            _ => {}
+        }
+    }
+    created
+}
+
 fn normalize(member: &str) -> String {
     let lowered = member.to_ascii_lowercase();
     if BUILTINS.contains(&lowered.as_str()) {

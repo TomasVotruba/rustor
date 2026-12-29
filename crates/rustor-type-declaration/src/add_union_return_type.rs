@@ -1039,6 +1039,36 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_created_class_next_to_the_created_class_it_extends() {
+        // laravel/framework src/Illuminate/Broadcasting/BroadcastManager.php
+        let source = |signature: &str, body: &str| {
+            format!(
+                "<?php\nclass Broadcaster {{}}\nclass Child extends Broadcaster {{}}\n{}",
+                method(signature, body).trim_start_matches("<?php\n")
+            )
+        };
+        let cases = [
+            (
+                "return match (true) {\n            $value instanceof \\stdClass => new Broadcaster(),\n            default => new Child(),\n        };",
+                "public function run($value): \\Broadcaster|\\Child",
+            ),
+            (
+                "return $value ? new Child() : new Broadcaster();",
+                "public function run($value): \\Child|\\Broadcaster",
+            ),
+            // a typed parameter covers the class created next to it
+            (
+                "return $value ? new Child() : $broadcaster;",
+                "public function run($value, Broadcaster $broadcaster)",
+            ),
+        ];
+        for (body, typed) in cases {
+            let signature = typed.split(')').next().unwrap_or_default().to_string() + ")";
+            check(&source(&signature, body), &source(typed, body));
+        }
+    }
+
+    #[test]
     fn folds_a_class_next_to_an_anonymous_class_into_object() {
         check(
             &method(
