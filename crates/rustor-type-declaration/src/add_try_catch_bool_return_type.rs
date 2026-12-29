@@ -77,7 +77,7 @@ impl Rule for AddTryCatchBoolReturnType {
 }
 
 /// Whether every return has a value, and the last try with a catch among the body's own statements returns a
-/// boolean expression first, and every catch and finally of those trys a boolean.
+/// boolean expression first, and every catch and finally of those try statements a boolean.
 fn returns_try_catch_bool(returns: &[&StmtReturn<'_>], body: &Node<'_>, flow: &TypeMap) -> bool {
     let Node::StmtStmtList(list) = body else {
         return false;
