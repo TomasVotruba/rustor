@@ -12,8 +12,11 @@ use php_parser::version::Version;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::is_first_class_callable;
 use rustor_base::rule::internal::funccall::{self, adopt_leading_trivia};
+use rustor_base::rule::internal::keptcomments;
 use rustor_base::rule::internal::nodeutil::{identifier_name, node_id, text};
-use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, remove_statements, rewrite_statements, token_text};
+use rustor_base::rule::internal::nodewalk::{
+    indentation, inspect, inspect_mut, remove_statements, rewrite_statements, token_text,
+};
 
 /// The functions that read or move the internal pointer, which a dropped `reset()`/`end()` would leave elsewhere.
 const POINTER_READERS: [&str; 4] = ["prev", "next", "current", "pos"];
@@ -70,6 +73,13 @@ impl Rule for ArrayKeyFirstLast {
             true
         });
         rewrite_statements(root, &mut |statements| {
+            for index in 1..statements.len() {
+                if changes.removed.contains(&node_id(&statements[index - 1])) {
+                    let indent = indentation(&statements[index]);
+                    let comments = keptcomments::leading(context.arena, &[&statements[index - 1]], &indent);
+                    keptcomments::prepend(context.arena, &mut statements[index], &comments);
+                }
+            }
             remove_statements(context.arena, statements, &mut |statement| {
                 changes.removed.contains(&node_id(statement))
             });
@@ -268,6 +278,15 @@ mod tests {
     }
 
     #[test]
+    fn keeps_the_comment_of_the_removed_statement() {
+        assert_rule(
+            &ArrayKeyFirstLast::default(),
+            "<?php function last($items) {\n    // move to the last one\n    end($items);\n\n    // read its key\n    $lastKey = key($items);\n}",
+            "<?php function last($items) {\n    // move to the last one\n    // read its key\n    $lastKey = array_key_last($items);\n}",
+        );
+    }
+
+    #[test]
     fn replaces_every_key_up_to_the_next_positioning_call() {
         assert_rule(
             &ArrayKeyFirstLast::default(),
@@ -426,6 +445,7 @@ function run(array $items) {
 }",
             r"<?php
 function run(array $items) {
+    // move to the end
     if ($items) {
         $k = array_key_last($items);
         $j = key($items);
