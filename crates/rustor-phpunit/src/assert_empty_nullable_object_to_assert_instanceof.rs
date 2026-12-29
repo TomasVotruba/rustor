@@ -1,9 +1,10 @@
 //! Turns assertNotEmpty() or assertNotNull() on a value that is an instance of
 //! one class or null into assertInstanceOf(): `$this->assertNotNull($user)`
 //! becomes `$this->assertInstanceOf(\App\User::class, $user)`. The class must be
-//! proven from the code: a nullable typed parameter, property or `$this` method
-//! return, a property documented so in its `@var`, or a local assigned only
-//! `new Foo` or `null`. Where the next statement already asserts that class, the
+//! proven from the code: a nullable typed parameter, property or method return,
+//! a property documented so in its `@var`, or a local assigned only `new Foo`
+//! or `null`. assertNotEmpty() on a `Countable` stays, as PHPUnit counts its
+//! items. Where the next statement already asserts that class, the
 //! assertion is dropped instead, or kept when it has a message or a comment.
 
 use std::collections::{HashMap, HashSet};
@@ -43,7 +44,7 @@ impl Rule for AssertEmptyNullableObjectToAssertInstanceof {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
-        let mut classes = nullable_classes(root, context, &test_classes);
+        let mut classes = nullable_classes(root, context, &test_classes, self.class_registry.as_deref());
         if classes.is_empty() {
             return false;
         }
@@ -66,13 +67,18 @@ impl Rule for AssertEmptyNullableObjectToAssertInstanceof {
 }
 
 /// The proven class of every candidate assertion's first argument, keyed by the call's address.
-fn nullable_classes(root: &Node<'_>, context: &FileContext<'_>, test_classes: &TestClasses) -> HashMap<usize, String> {
+fn nullable_classes(
+    root: &Node<'_>,
+    context: &FileContext<'_>,
+    test_classes: &TestClasses,
+    class_registry: Option<&Registry>,
+) -> HashMap<usize, String> {
     let calls = test_classes.calls(root);
     let mut classes = HashMap::new();
     if calls.is_empty() {
         return classes;
     }
-    let resolver = context.file_object_types(root);
+    let resolver = context.object_types(root, class_registry);
     walk(root, &mut |node, scope| {
         if !calls.contains(node)
             || !call_name(node).is_some_and(|name| ASSERT_NAMES.iter().any(|each| name.eq_ignore_ascii_case(each)))
@@ -89,7 +95,11 @@ fn nullable_classes(root: &Node<'_>, context: &FileContext<'_>, test_classes: &T
             call_key(node),
             resolver.documented_nullable_object_type(argument, scope),
         ) {
-            classes.insert(key, class_name);
+            let counts_items = call_name(node).is_some_and(|name| name.eq_ignore_ascii_case("assertNotEmpty"))
+                && resolver.is_subtype(class_name.trim_start_matches('\\'), "Countable");
+            if !counts_items {
+                classes.insert(key, class_name);
+            }
         }
     });
     classes
@@ -166,7 +176,8 @@ fn call_key(node: &Node<'_>) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::AssertEmptyNullableObjectToAssertInstanceof;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::testing::{assert_rule, collector, registry};
+    use std::sync::Arc;
 
     #[test]
     fn turns_assertnotnull_on_a_nullable_local_into_assertinstanceof() {
@@ -347,6 +358,68 @@ final class SomeTest extends \PHPUnit\Framework\TestCase
     }
 }
 ",
+        );
+    }
+
+    #[test]
+    fn keeps_assertnotempty_on_a_countable() {
+        assert_rule(
+            &AssertEmptyNullableObjectToAssertInstanceof::default(),
+            r"<?php
+class Items implements \Countable {}
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test(?Items $items, ?\ArrayObject $others)
+    {
+        $this->assertNotEmpty($items);
+        $this->assertNotEmpty($others);
+        $this->assertNotNull($items);
+    }
+}
+",
+            r"<?php
+class Items implements \Countable {}
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test(?Items $items, ?\ArrayObject $others)
+    {
+        $this->assertNotEmpty($items);
+        $this->assertNotEmpty($others);
+        $this->assertInstanceOf(\Items::class, $items);
+    }
+}
+",
+        );
+    }
+
+    #[test]
+    fn reads_a_method_return_declared_in_another_file() {
+        let source = r"<?php
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $action = new Action();
+        $response = $action->getResponse();
+        self::assertNotNull($response);
+        self::assertNotEmpty($action->getItems());
+    }
+}
+";
+        let sources = [
+            "<?php class Action { public function getResponse(): ?Response {} public function getItems(): ?Items {} }",
+            "<?php class Items implements \\Countable {}",
+            source,
+        ];
+        let mut classes = registry(&sources);
+        classes.set_signatures(Arc::new(collector(&sources)));
+        assert_rule(
+            &AssertEmptyNullableObjectToAssertInstanceof::default().with_class_registry(Arc::new(classes)),
+            source,
+            &source.replace(
+                "self::assertNotNull($response)",
+                r"self::assertInstanceOf(\Response::class, $response)",
+            ),
         );
     }
 }
