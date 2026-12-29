@@ -252,6 +252,14 @@ mod tests {
     }
 
     #[test]
+    fn keeps_the_closing_label_of_an_empty_heredoc() {
+        check(
+            "<?php\n$a = <<<E\nE;\n$b = <<<'EOT'\n  EOT;\n$c = ($a and $b);",
+            "<?php\n$a = <<<E\nE;\n$b = <<<'EOT'\n  EOT;\n$c = ($a && $b);",
+        );
+    }
+
+    #[test]
     fn replaces_or_with_boolean_or() {
         check("<?php\nif ($a OR $b) {}", "<?php\nif ($a || $b) {}");
     }
