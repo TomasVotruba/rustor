@@ -285,6 +285,18 @@ impl<'a> Flow<'a, '_> {
     }
 
     pub(super) fn is_instance(&self, atom: &Atom, target: &Atom) -> bool {
+        // an object of every class of an intersection is one of each
+        if let Atom::Intersection(names) = target {
+            return atom == target
+                || names
+                    .iter()
+                    .all(|name| self.is_instance(atom, &Atom::Class(name.clone())));
+        }
+        if let Atom::Intersection(names) = atom {
+            return names
+                .iter()
+                .any(|name| self.is_instance(&Atom::Class(name.clone()), target));
+        }
         let class_name = |atom: &Atom| match atom {
             Atom::Class(name) => Some(name.to_string()),
             Atom::Static if !self.class.name.is_empty() => Some(self.class.name.clone()),

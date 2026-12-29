@@ -653,6 +653,9 @@ impl<'t, 'a, 'c> Checker<'t, 'a, 'c> {
             Atom::Array(_) => accepted.builtin("array") || accepted.builtin("iterable"),
             Atom::Iterable(_) => accepted.builtin("iterable"),
             Atom::Class(name) => self.is_class_accepted(accepted, &name.to_lowercase()),
+            Atom::Intersection(names) => names
+                .iter()
+                .any(|name| self.is_class_accepted(accepted, &name.to_lowercase())),
             Atom::Static => accepted.builtin("static"),
             Atom::Callable | Atom::Object => false,
         }

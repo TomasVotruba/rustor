@@ -3207,6 +3207,47 @@ $callback = function (): string {
     }
 
     #[test]
+    fn types_a_method_call_on_a_property_typed_as_an_intersection() {
+        let source = |types: [&str; 3]| {
+            format!(
+                r#"<?php
+class Job {{ public function getId(): string {{ return ''; }} }}
+interface Publisher {{ public function put(string $data): Job; }}
+interface Subscriber {{ public function reserve(): ?Job; }}
+final class Connection
+{{
+    public function __construct(private Publisher&Subscriber $client) {{}}
+    public function send(string $message)
+    {{
+        return $this->run(function () use ($message){} {{
+            $job = $this->client->put($message);
+            return $job->getId();
+        }});
+    }}
+    public function get()
+    {{
+        return $this->run(function (){} {{
+            return $this->client->reserve();
+        }});
+    }}
+    public function client()
+    {{
+        return $this->run(function (){} {{
+            return $this->client;
+        }});
+    }}
+    private function run(callable $command): mixed {{ return $command(); }}
+}}"#,
+                types[0], types[1], types[2]
+            )
+        };
+        check(
+            &source(["", "", ""]),
+            &source([": string", ": ?\\Job", ": \\Publisher&\\Subscriber"]),
+        );
+    }
+
+    #[test]
     fn leaves_a_native_method_of_an_object_passed_on_untouched() {
         check(
             r#"<?php

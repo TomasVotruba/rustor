@@ -580,6 +580,24 @@ fn keeps_an_array_a_native_function_sorts_or_steps_through() {
 }
 
 #[test]
+fn reads_calls_and_properties_on_an_intersection_by_the_class_declaring_them() {
+    let types = "class Job { public int $id; } interface Put { function put(): Job; } interface Peek { function peek(): ?Job; function put(): Job; }
+        interface Other { function put(): string; }";
+    assert_eq!(
+        returned(&format!(
+            "{types}
+            function put(Put&Peek $client) {{ return $client->put(); }}
+            function peek(Put&Peek $client) {{ return $client->peek(); }}
+            function id(Put&Peek $client) {{ return $client->put()->id; }}
+            function whole(Put&Peek $client) {{ return $client; }}
+            function nullable((Put&Peek)|null $client) {{ return $client; }}
+            function differing(Put&Other $client) {{ return $client->put(); }}"
+        )),
+        ["\\Job", "\\Job|null", "int", "\\Put&\\Peek", "\\Put&\\Peek|null", "-"]
+    );
+}
+
+#[test]
 fn types_constants_of_the_class() {
     let cases = [
         ("const NAME = 'one';", "string"),

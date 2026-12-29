@@ -229,7 +229,7 @@ impl<'a> Flow<'a, '_> {
             self.forget_passed(arguments);
             return None;
         };
-        let receiver = object.and_then(|object| self.receiver(object));
+        let receiver = object.and_then(|object| self.method_receiver(object, name));
         self.call(receiver, variable, name, arguments)
     }
 
@@ -325,8 +325,8 @@ impl<'a> Flow<'a, '_> {
         method: Option<&Node<'_>>,
         arguments: Option<&[Node<'a>]>,
     ) -> Option<Type> {
-        let receiver = self.receiver(object?)?;
         let name = identifier_name(method)?;
+        let receiver = self.method_receiver(object?, name)?;
         let signatures = self.signatures?;
         // the cases of an enum, `list<static>` to PHPStan
         if name.eq_ignore_ascii_case("cases") && signatures.enum_declaration(&receiver.class_name).is_some() {
@@ -451,10 +451,9 @@ impl<'a> Flow<'a, '_> {
 
     /// The native type the method of a documented object declares, as PHPStan reads a call on it.
     pub(super) fn native_return(&self, object: &Type, method: Option<&Node<'_>>) -> Option<Type> {
-        let receiver = self.receiver(object)?;
-        let declared = self
-            .signatures?
-            .declared_method(&receiver.class_name, identifier_name(method)?)?;
+        let name = identifier_name(method)?;
+        let receiver = self.method_receiver(object, name)?;
+        let declared = self.signatures?.declared_method(&receiver.class_name, name)?;
         if declared.returns_template || declared.doc_return_templated.is_some() {
             return None;
         }
@@ -492,10 +491,10 @@ impl<'a> Flow<'a, '_> {
     /// Whether the method a call reaches declares a native return type and returns no template, which PHPStan would
     /// resolve by the generics.
     pub(super) fn declares_return(&self, object: Option<&Type>, method: Option<&Node<'_>>) -> bool {
-        let Some(receiver) = object.and_then(|object| self.receiver(object)) else {
+        let (Some(name), Some(signatures)) = (identifier_name(method), self.signatures) else {
             return false;
         };
-        let (Some(name), Some(signatures)) = (identifier_name(method), self.signatures) else {
+        let Some(receiver) = object.and_then(|object| self.method_receiver(object, name)) else {
             return false;
         };
         signatures
@@ -562,7 +561,7 @@ impl<'a> Flow<'a, '_> {
 
     fn declared_property(&self, env: &Env<'a>, object: &str, property: &str) -> Option<Type> {
         let object = self.object(env, object)?;
-        let receiver = self.receiver(&object)?;
+        let receiver = self.property_receiver(&object, property)?;
         self.declared(&object, &receiver, property)
     }
 
@@ -572,7 +571,7 @@ impl<'a> Flow<'a, '_> {
             return None;
         }
         let object = self.object(env, object)?;
-        let receiver = self.receiver(&object)?;
+        let receiver = self.property_receiver(&object, property)?;
         self.documented(&object, &receiver, property)
     }
 
@@ -586,7 +585,9 @@ impl<'a> Flow<'a, '_> {
     /// Writes a property through the variable holding its object, as PHP coerces the value to the declared type.
     pub(super) fn assign_property(&mut self, object: &'a str, property: &'a str, value: Option<Type>) {
         let holder = self.env.as_ref().and_then(|env| self.object(env, object));
-        let receiver = holder.as_ref().and_then(|holder| self.receiver(holder));
+        let receiver = holder
+            .as_ref()
+            .and_then(|holder| self.property_receiver(holder, property));
         let (Some(holder), Some(receiver)) = (holder, receiver) else {
             return self.forget_property(object, property);
         };
@@ -678,7 +679,7 @@ impl<'a> Flow<'a, '_> {
         if self.facts.narrows_property(property) {
             return (None, None);
         }
-        let Some(receiver) = self.receiver(object) else {
+        let Some(receiver) = self.property_receiver(object, property) else {
             return (None, None);
         };
         let declared = self.declared(object, &receiver, property);
@@ -689,6 +690,44 @@ impl<'a> Flow<'a, '_> {
         // a check may narrow a union, which the pass does not follow here
         let single = |known: &Type| known.atoms().len() == 1;
         (declared.filter(single), documented.filter(single))
+    }
+
+    /// The class of an object a method call reaches. Of an intersection, the class declaring the method, the first
+    /// one where several declare it alike, as PHPStan then intersects the same type.
+    fn method_receiver(&self, object: &Type, method: &str) -> Option<Receiver> {
+        let [Atom::Intersection(names)] = object.atoms() else {
+            return self.receiver(object);
+        };
+        let signatures = self.signatures?;
+        let declared = |name: &str| match signatures.declared_method(name, method) {
+            Some(declared) => Some(declared.return_type.source.clone()),
+            None => {
+                let owner = signatures.builtin_method_owner(name, method)?;
+                nativefunction::method_return_type(&owner, method).map(str::to_string)
+            }
+        };
+        let declaring: Vec<_> = names.iter().filter_map(|name| Some((name, declared(name)?))).collect();
+        let (first, returned) = declaring.first()?;
+        declaring.iter().all(|(_, other)| other == returned).then(|| Receiver {
+            class_name: first.to_string(),
+            is_static: false,
+        })
+    }
+
+    /// The class of an object a property read reaches. Of an intersection, the one class declaring the property.
+    fn property_receiver(&self, object: &Type, property: &str) -> Option<Receiver> {
+        let [Atom::Intersection(names)] = object.atoms() else {
+            return self.receiver(object);
+        };
+        let signatures = self.signatures?;
+        let mut declaring = names
+            .iter()
+            .filter(|name| signatures.read_property_type(name, property).is_some());
+        let first = declaring.next()?;
+        declaring.next().is_none().then(|| Receiver {
+            class_name: first.to_string(),
+            is_static: false,
+        })
     }
 
     /// The one class of an object; of a union of classes, as PHPStan normalizes it, the one all others extend.
