@@ -323,6 +323,13 @@ fn native_type(type_name: &str) -> Option<&'static str> {
 fn literal_type(expr: Option<&Node<'_>>) -> Option<&'static str> {
     match expr? {
         Node::ScalarString(_) | Node::ExprBinaryConcat(_) => Some("string"),
+        // a heredoc or nowdoc of plain text, as Rector reads a string literal
+        Node::ScalarHeredoc(heredoc) => heredoc
+            .parts
+            .iter()
+            .flatten()
+            .all(|part| matches!(part, Node::ScalarEncapsedStringPart(_)))
+            .then_some("string"),
         // the scanner already reads an integer literal past PHP_INT_MAX as a float
         Node::ScalarLnumber(_) => Some("int"),
         Node::ScalarDnumber(_) => Some("float"),
@@ -398,6 +405,15 @@ mod tests {
     public const array L = [1];
     public const string C = self::S . 'b';
 }"#,
+        );
+    }
+
+    #[test]
+    fn types_a_heredoc_and_a_nowdoc() {
+        assert_rule(
+            &AddTypeToConst::default(),
+            "<?php final class A {\n    private const H = <<<TEXT\n        a\n        TEXT;\n    private const N = <<<'LUA'\n        b\n        LUA;\n    private const E = <<<'LUA'\n        LUA;\n}",
+            "<?php final class A {\n    private const string H = <<<TEXT\n        a\n        TEXT;\n    private const string N = <<<'LUA'\n        b\n        LUA;\n    private const string E = <<<'LUA'\n        LUA;\n}",
         );
     }
 
