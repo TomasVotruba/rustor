@@ -123,6 +123,7 @@ add-scalar-array-return-tag-from-assigns Rector\TypeDeclaration\Rector\ClassMeth
 add-see-test-annotation Rector\PHPUnit\CodeQuality\Rector\Class_\AddSeeTestAnnotationRector
 add-stub-intersection-var-to-stub-property Rector\PHPUnit\CodeQuality\Rector\Class_\AddStubIntersectionVarToStubPropertyRector
 add-tests-void-return-type-where-no-return Rector\TypeDeclaration\Rector\Class_\AddTestsVoidReturnTypeWhereNoReturnRector
+add-try-catch-bool-return-type Rector\TypeDeclaration\Rector\ClassMethod\AddReturnTypeFromTryCatchTypeRector
 add-type-to-const Rector\Php83\Rector\ClassConst\AddTypeToConstRector
 add-union-return-type Rector\TypeDeclaration\Rector\ClassMethod\ReturnUnionTypeRector
 add-var-array-doc-from-constructor-param Rector\TypeDeclarationDocblocks\Rector\Class_\DocblockVarFromParamDocblockInConstructorRector
