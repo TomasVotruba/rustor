@@ -7,7 +7,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::visitor::walk::walk;
 
 use super::statements::{bool_literal, is_null};
-use super::{Atom, Env, Flow, Place, Type, join};
+use super::{Atom, Condition, Env, Flow, Place, Type, join};
 use crate::classsignature::literal_of;
 use crate::funccall::single_name_part;
 use crate::nodeutil::{identifier_name, node_id, text};
@@ -93,7 +93,22 @@ impl<'a> Flow<'a, '_> {
             return split;
         }
         if let Some(place) = subject(condition) {
-            return self.split(env, place, |known| (known.map(Type::truthy), known.map(Type::falsy)));
+            let assigned = match place {
+                Place::Variable(name) => env.conditions.get(name).cloned(),
+                _ => None,
+            };
+            let (mut holds, mut fails) =
+                self.split(env, place, |known| (known.map(Type::truthy), known.map(Type::falsy)));
+            if let Some(assigned) = assigned {
+                for (env, narrowed) in [(&mut holds, &assigned.holds), (&mut fails, &assigned.fails)] {
+                    for (name, known) in narrowed {
+                        if let Some(env) = env.as_mut() {
+                            env.narrow(Place::Variable(name), Some(known.clone()));
+                        }
+                    }
+                }
+            }
+            return (holds, fails);
         }
         if let Some(place) = nullsafe_object(condition) {
             return self.split(env, place, |known| (known.map(Type::without_null), known.cloned()));
@@ -194,6 +209,41 @@ impl<'a> Flow<'a, '_> {
             env.set_bound(name, Some(target.into()));
         }
         (holds, fails)
+    }
+
+    /// What a check assigned to a variable proves of the other variables, `$isNew = null === $handler`: the types it
+    /// leaves them where it holds and where it fails. Read before the variable is written.
+    pub(super) fn assigned_condition(
+        &mut self,
+        target: Option<&Node<'a>>,
+        value: Option<&Node<'a>>,
+        known: Option<&Type>,
+    ) -> Option<(&'a str, Condition<'a>)> {
+        let (Some(Node::ExprVariable(variable)), Some(value)) = (target, value) else {
+            return None;
+        };
+        let name = identifier_name(variable.name.as_ref()).filter(|name| self.facts.tracks(name))?;
+        if !known.is_some_and(Type::is_bool) || mentions(value, name) {
+            return None;
+        }
+        let env = self.env.clone()?;
+        let (holds, fails) = self.narrow(value, Some(env.clone()));
+        let narrowed = |side: Option<Env<'a>>| -> Option<Vec<(&'a str, Type)>> {
+            let side = side?;
+            let mut narrowed: Vec<_> = side
+                .variables
+                .iter()
+                .filter(|(variable, known)| env.variables.get(*variable) != Some(*known) && !known.is_never())
+                .map(|(variable, known)| (*variable, known.clone()))
+                .collect();
+            narrowed.sort_by_key(|(variable, _)| *variable);
+            Some(narrowed)
+        };
+        let condition = Condition {
+            holds: narrowed(holds)?,
+            fails: narrowed(fails)?,
+        };
+        (!condition.holds.is_empty() || !condition.fails.is_empty()).then_some((name, condition))
     }
 
     /// Goes on as if the condition held.
@@ -687,6 +737,17 @@ impl<'a> Flow<'a, '_> {
             env.narrow(place, None);
         }
     }
+}
+
+/// Whether the expression reads the variable.
+fn mentions(expr: &Node<'_>, name: &str) -> bool {
+    let mut found = false;
+    walk(expr, &mut |node| {
+        if let Node::ExprVariable(variable) = node {
+            found |= identifier_name(variable.name.as_ref()) == Some(name);
+        }
+    });
+    found
 }
 
 /// The variable, property or item a check is about, `$value` in `($value = find()) !== null`.

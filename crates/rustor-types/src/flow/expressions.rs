@@ -271,8 +271,12 @@ impl<'a> Flow<'a, '_> {
                 let bound = assign.expr.as_ref().and_then(|expr| self.bound_at(expr));
                 let target = assign.var.as_ref()?;
                 let items = self.held_items(target);
+                let condition = self.assigned_condition(Some(target), assign.expr.as_ref(), value.as_ref());
                 self.assign(target, value.clone(), bound);
                 self.hold(assign.var.as_ref(), assign.expr.as_ref());
+                if let (Some((name, condition)), Some(env)) = (condition, &mut self.env) {
+                    env.conditions.insert(name, Rc::new(condition));
+                }
                 if let Some((name, items)) = items {
                     self.write_item(name, items, target, assign.expr.as_ref());
                 }
