@@ -570,7 +570,9 @@ impl<'a> Flow<'a, '_> {
                     && self.facts.tracks_property(variable, property)
                 {
                     let env = self.env.as_ref()?;
-                    let documented = self.documented_property(env, variable, property);
+                    let documented = self
+                        .documented_property(env, variable, property)
+                        .or_else(|| self.xml_child(fetch.var.as_ref().filter(|var| self.is_xml(var))));
                     let known = self.known(env, place).filter(|known| !known.is_never());
                     self.document(expr, documented);
                     return known;
@@ -579,6 +581,8 @@ impl<'a> Flow<'a, '_> {
                     Some(object) => self.property(object, property),
                     None => (None, None),
                 };
+                let documented =
+                    documented.or_else(|| self.xml_child(fetch.var.as_ref().filter(|var| self.is_xml(var))));
                 self.document(expr, documented);
                 declared
             }
@@ -705,6 +709,12 @@ impl<'a> Flow<'a, '_> {
                 if fetch.dim.is_some() && fetch.var.as_ref().is_some_and(nativefunction::returns_string_list) =>
             {
                 self.children(expr, Atom::String.into())
+            }
+            Node::ExprArrayDimFetch(fetch) => {
+                self.children(expr, Type::never());
+                let documented = self.xml_child(fetch.var.as_ref());
+                self.document(expr, documented);
+                None
             }
             Node::ExprStaticPropertyFetch(fetch) => {
                 self.children(expr, Type::never());
