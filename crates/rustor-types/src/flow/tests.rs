@@ -1696,3 +1696,33 @@ fn keeps_a_union_after_instanceof_of_a_class_below_one_member() {
         ["-"]
     );
 }
+
+#[test]
+fn narrows_by_the_check_a_bool_variable_was_assigned() {
+    assert_eq!(
+        returned(
+            "class Foo {}
+            function separate(?Foo $h) { $isNew = null === $h; if ($isNew) { return $h; } return $h; }
+            function inline(?Foo $h) { if ($isNew = null === $h) { $h = new Foo(); } return $h; }
+            function negated(?Foo $h) { if (!$has = null !== $h) { $h = new Foo(); } return $h; }
+            function later(?Foo $h) { $isNew = null === $h; echo 1; if (!$isNew) { return $h; } return 1; }
+            function rewritten(?Foo $h, $x) { $isNew = null === $h; $h = $x ? null : new Foo(); if ($isNew) { return $h; } return 1; }
+            function flag(?Foo $h) { $isNew = null === $h; $isNew = true; if ($isNew) { return $h; } return 1; }
+            function joined(?Foo $h, $x) { $isNew = null === $h; if ($x) { $h = new Foo(); } if (!$isNew) { return $h; } return 1; }"
+        ),
+        [
+            "null",
+            "\\Foo",
+            "\\Foo",
+            "\\Foo",
+            "\\Foo",
+            "int",
+            "null|\\Foo",
+            "int",
+            "\\Foo|null",
+            "-",
+            "\\Foo|null",
+            "int"
+        ]
+    );
+}

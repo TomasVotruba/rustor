@@ -946,6 +946,38 @@ mod tests {
     }
 
     #[test]
+    fn converts_a_method_of_an_object_a_flag_check_proved_set() {
+        let class = "class ErrorHandler { public function handleError() { return true; } public static function register(?self $handler = null) { BODY } }";
+        let cases = [
+            (
+                "if ($handlerIsNew = null === $handler) { $handler = new static(); } set_error_handler([$handler, 'handleError']);",
+                "if ($handlerIsNew = null === $handler) { $handler = new static(); } set_error_handler($handler->handleError(...));",
+            ),
+            (
+                "$handlerIsNew = null === $handler; if ($handlerIsNew) { $handler = new static(); } set_error_handler([$handler, 'handleError']);",
+                "$handlerIsNew = null === $handler; if ($handlerIsNew) { $handler = new static(); } set_error_handler($handler->handleError(...));",
+            ),
+            (
+                "if (!$has = null !== $handler) { $handler = new static(); } set_error_handler([$handler, 'handleError']);",
+                "if (!$has = null !== $handler) { $handler = new static(); } set_error_handler($handler->handleError(...));",
+            ),
+        ];
+        for (body, expected) in cases {
+            check(
+                &format!("<?php {}", class.replace("BODY", body)),
+                &format!("<?php {}", class.replace("BODY", expected)),
+            );
+        }
+        keeps(&format!(
+            "<?php {}",
+            class.replace(
+                "BODY",
+                "$handlerIsNew = null === $handler; $handler = foo(); if ($handlerIsNew) { $handler = new static(); } set_error_handler([$handler, 'handleError']);"
+            )
+        ));
+    }
+
+    #[test]
     fn converts_a_public_static_method_of_a_vendor_class() {
         check_with_vendor(
             "classmap",

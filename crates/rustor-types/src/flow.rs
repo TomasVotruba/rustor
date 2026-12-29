@@ -187,6 +187,22 @@ struct Env<'a> {
     items: HashMap<(&'a str, &'a str), Type>,
     /// The method calls a check narrowed, by their code.
     calls: HashMap<String, CheckedCall<'a>>,
+    /// What the check each variable was assigned proves of the other variables, `$isNew = null === $handler`, as
+    /// PHPStan's conditional expressions, until one of them is written.
+    conditions: HashMap<&'a str, Rc<Condition<'a>>>,
+}
+
+/// The types a check leaves the variables it narrows where it holds and where it fails.
+#[derive(Clone, PartialEq)]
+struct Condition<'a> {
+    holds: Vec<(&'a str, Type)>,
+    fails: Vec<(&'a str, Type)>,
+}
+
+impl Condition<'_> {
+    fn mentions(&self, name: &str) -> bool {
+        self.holds.iter().chain(&self.fails).any(|(known, _)| *known == name)
+    }
 }
 
 /// What a check left of the type of a method call, until something may change what it returns.
@@ -559,6 +575,14 @@ impl<'a> Env<'a> {
             .retain(|_, checked| checked.variables.iter().all(|name| facts.tracks(name)));
         self.built.retain(|name, _| facts.tracks(name));
         self.items.retain(|(name, _), _| facts.tracks(name));
+        self.conditions.retain(|name, condition| {
+            facts.tracks(name)
+                && condition
+                    .holds
+                    .iter()
+                    .chain(&condition.fails)
+                    .all(|(known, _)| facts.tracks(known))
+        });
     }
 
     /// The type of a variable, the never type included, or its bound.
@@ -643,6 +667,8 @@ impl<'a> Env<'a> {
         self.values.remove(name);
         self.closures.remove(name);
         self.built.remove(name);
+        self.conditions
+            .retain(|known, condition| *known != name && !condition.mentions(name));
     }
 
     fn forget_calls(&mut self, variable: &str, made_on: Option<&str>) {
@@ -760,6 +786,12 @@ fn join<'a>(left: Option<Env<'a>>, right: Option<Env<'a>>) -> Option<Env<'a>> {
             .items
             .iter()
             .filter_map(|(item, known)| Some((*item, known.union(right.items.get(item)?))))
+            .collect(),
+        conditions: left
+            .conditions
+            .iter()
+            .filter(|(name, condition)| right.conditions.get(*name) == Some(condition))
+            .map(|(name, condition)| (*name, Rc::clone(condition)))
             .collect(),
     };
     for name in left.bounds.keys().chain(right.bounds.keys()) {
