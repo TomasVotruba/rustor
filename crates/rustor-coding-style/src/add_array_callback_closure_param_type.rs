@@ -3929,4 +3929,61 @@ final class Requirement
             &expected,
         );
     }
+
+    /// symfony/symfony: DoctrineExtractor filters the field names of an ORM ClassMetadata, whose `{@inheritDoc}` reads
+    /// the `@return array<int, string>` of the interface method it implements.
+    #[test]
+    fn types_items_of_a_return_documented_by_the_overridden_method() {
+        let source = r#"<?php
+interface Metadata
+{
+    /**
+     * @return array<int, string>
+     */
+    public function getFieldNames(): array;
+
+    /**
+     * @return array<int, string>
+     */
+    public function getAssociationNames(): array;
+}
+
+class EntityMetadata implements Metadata
+{
+    /**
+     * {@inheritDoc}
+     */
+    public function getFieldNames(): array
+    {
+        return [];
+    }
+
+    /**
+     * @return array
+     */
+    public function getAssociationNames(): array
+    {
+        return [];
+    }
+}
+
+final class Extractor
+{
+    public function properties(EntityMetadata $metadata): array
+    {
+        $fields = array_filter($metadata->getFieldNames(), static fn ($field) => $field !== '');
+        $associations = array_filter($metadata->getAssociationNames(), static fn ($association) => $association !== '');
+
+        return array_merge($fields, $associations);
+    }
+}"#;
+        let expected = source.replace("static fn ($field)", "static fn (string $field)");
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &AddArrayCallbackClosureParamType::with_collector(None, Arc::new(collector)),
+            source,
+            &expected,
+        );
+    }
 }

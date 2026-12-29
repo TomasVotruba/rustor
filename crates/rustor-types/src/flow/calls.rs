@@ -371,7 +371,24 @@ impl<'a> Flow<'a, '_> {
         }
         let (key, items) = match declared {
             Some(declared) if declared.doc_return_array_items.is_empty() => {
-                return self.templated_return(declared.doc_return_templated.as_ref()?, arguments);
+                if let Some(templated) = &declared.doc_return_templated {
+                    return self.templated_return(templated, arguments);
+                }
+                // PHPStan reads the `@return` of the method overridden by one documenting none, as `{@inheritDoc}`
+                let source = declared.return_type.source.as_str();
+                if !declared.doc_return_type.is_empty() || (!source.is_empty() && !source.eq_ignore_ascii_case("array"))
+                {
+                    return None;
+                }
+                let (ancestors, _) = signatures.ancestor_methods(&receiver.class_name, name);
+                let inherited = ancestors
+                    .iter()
+                    .map(|ancestor| ancestor.method)
+                    .find(|method| !method.doc_return_type.is_empty() || !method.doc_return_array_items.is_empty())?;
+                (
+                    Type::parse(&inherited.doc_return_array_keys),
+                    Type::parse(&inherited.doc_return_array_items)?,
+                )
             }
             Some(declared) => (
                 Type::parse(&declared.doc_return_array_keys),
