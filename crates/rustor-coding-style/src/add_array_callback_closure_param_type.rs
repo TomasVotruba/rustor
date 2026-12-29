@@ -3696,6 +3696,38 @@ class Pass
         );
     }
 
+    /// Kunena/Kunena-Forum: the offset of a SimpleXMLElement is its attribute, `array` would be a TypeError.
+    #[test]
+    fn dim_fetch_skips_xml_elements() {
+        let rule = AddArrayCallbackClosureParamType::dim_fetch_with_collector(None, Arc::new(Collector::new()));
+        let read = |array: &str| format!("return array_map(fn ($item) => (string) $item['name'], {array});");
+        let unchanged = [
+            format!(
+                "$xml = new \\SimpleXMLElement($value);\n    {}",
+                read("$xml->xpath('//item')")
+            ),
+            format!(
+                "$xml = simplexml_load_string($value);\n    {}",
+                read("$xml->xpath('//item')")
+            ),
+            format!(
+                "$items = simplexml_load_string($value)->xpath('//item');\n    {}",
+                read("$items")
+            ),
+            format!(
+                "$fields = simplexml_load_file($value)->xpath('//field');\n    {}",
+                read("$fields[0]->xpath('option')")
+            ),
+            format!(
+                "$xml = simplexml_load_string($value);\n    $field = $xml->xpath('//field')[0];\n    {}",
+                read("iterator_to_array($field->option, false)")
+            ),
+        ];
+        for source in unchanged.map(|body| function(&body)) {
+            assert_eq!(rustor_base::testing::apply_and_print(&rule, &source), source);
+        }
+    }
+
     /// laravel/framework: Processor::processTables() casts its documented array rows to objects, which leaves them
     /// arrays, as an `(object)` cast does not hold an array.
     #[test]

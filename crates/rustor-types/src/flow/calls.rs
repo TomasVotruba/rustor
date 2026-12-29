@@ -87,6 +87,7 @@ impl<'a> Flow<'a, '_> {
             .or_else(|| self.flipped(name, arguments))
             .or_else(|| self.subset(name, arguments))
             .or_else(|| self.merged(name, arguments))
+            .or_else(|| self.iterated_xml(name, arguments))
             .or_else(|| mapped(expr))
             .or_else(|| nativefunction::documented_return_type(name).and_then(Type::parse));
         self.document(expr, documented);
@@ -352,6 +353,9 @@ impl<'a> Flow<'a, '_> {
             ),
             None => {
                 let owner = signatures.builtin_method_owner(&receiver.class_name, name)?;
+                if let Some(item) = nativefunction::method_array_item_type(&owner, name) {
+                    return Some(array_of(Atom::class(item)).union(&Type::parse("false|null")?));
+                }
                 (None, Type::parse(nativefunction::method_array_items(&owner, name)?)?)
             }
         };
@@ -1058,4 +1062,48 @@ fn fit_declared(documented: Type, declared: Type) -> Type {
     } else {
         declared
     }
+}
+
+/// An array holding items of the type only.
+fn array_of(item: Atom) -> Type {
+    Atom::Array(Some(Rc::new(Items {
+        key: None,
+        value: Some(item.into()),
+    })))
+    .into()
+}
+
+impl<'a> Flow<'a, '_> {
+    /// Whether PHPStan reads the walked expression as a `SimpleXMLElement`, once null and false are removed.
+    pub(super) fn is_xml(&self, expr: &Node<'a>) -> bool {
+        self.documented_value(expr)
+            .is_some_and(|known| is_xml_type(&known.keep(|atom| !matches!(atom, Atom::Null | Atom::False))))
+    }
+
+    /// The `SimpleXMLElement` an item or a property of one is, as is an item of the array `xpath()` returns.
+    pub(super) fn xml_child(&self, parent: Option<&Node<'a>>) -> Option<Type> {
+        let parent = parent?;
+        let is_item = || {
+            let known = self.documented_value(parent)?;
+            match known.keep(|atom| !matches!(atom, Atom::Null | Atom::False)).atoms() {
+                [Atom::Array(Some(items))] => items.value.as_ref().map(is_xml_type),
+                _ => None,
+            }
+        };
+        (self.is_xml(parent) || is_item() == Some(true)).then(|| Atom::class("SimpleXMLElement").into())
+    }
+
+    /// What PHPStan reads `iterator_to_array()` of a `SimpleXMLElement` as: an array of them.
+    fn iterated_xml(&self, name: &str, arguments: Option<&[Node<'a>]>) -> Option<Type> {
+        if !name.trim_start_matches('\\').eq_ignore_ascii_case("iterator_to_array") {
+            return None;
+        }
+        let arguments = positional_arguments(arguments?)?;
+        self.is_xml(arguments.first()?.expr.as_ref()?)
+            .then(|| array_of(Atom::class("SimpleXMLElement")))
+    }
+}
+
+fn is_xml_type(known: &Type) -> bool {
+    matches!(known.atoms(), [Atom::Class(name)] if name.eq_ignore_ascii_case("SimpleXMLElement"))
 }
