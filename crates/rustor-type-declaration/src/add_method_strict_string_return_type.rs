@@ -7,13 +7,13 @@
 //! to it. Requires PHP 7.0+.
 //!
 //! A public or protected method is held back when its hierarchy cannot be
-//! proven; as in Rector, an override in a subclass holds nothing back.
+//! proven; as in Rector, an override in a subclass holds nothing back. Functions are typed alike.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use php_parser::ast::Node;
+use php_parser::ast::{Node, StmtReturn};
 use php_parser::version::Version;
 
 use rustor_base::classresolver::Registry;
@@ -22,11 +22,13 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::{Atom, Kind as NativeKind, TypeMap};
 use rustor_base::rule::internal::localvalue::Values;
 use rustor_base::rule::internal::methodreturn::{
-    contains_yield, file_registry, is_written, method_parameter_types, type_overridable_methods,
+    always_returns, collect_returns, contains_yield, file_registry, is_written, method_parameter_types,
+    scalar_parameter_types, type_identifier, type_overridable_methods,
 };
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::nodewalk::inspect;
+use rustor_base::rule::internal::nodeutil::node_id;
+use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::replacecall::returned_replacement_types;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -106,28 +108,79 @@ impl Rule for AddMethodStrictStringReturnType {
             let types = parameter_types
                 .get(&std::ptr::from_ref(method_body))
                 .unwrap_or(&no_types);
-            let mut kinds = HashSet::new();
-            for return_node in returns {
-                let expr = return_node.expr.as_ref()?;
-                if array_concats.contains(&std::ptr::from_ref(expr).addr()) {
-                    return None;
-                }
-                let kind = classify(expr, types, method_body).or_else(|| {
-                    native_strings
-                        .contains(&std::ptr::from_ref(expr).addr())
-                        .then_some(Kind::Operation)
-                })?;
-                kinds.insert(kind);
-            }
-            // returns all of one sibling-covered kind belong to that rule
-            if kinds.len() == 1 && !kinds.contains(&Kind::Operation) {
-                return None;
-            }
-            changed = true;
-            Some("string".to_string())
+            let typed = returns_strings(
+                returns,
+                types,
+                &|name| is_written(method_body, name),
+                &native_strings,
+                &array_concats,
+            );
+            changed |= typed;
+            typed.then(|| "string".to_string())
         });
+
+        let mut functions = HashSet::new();
+        inspect(root, &mut |node| {
+            let Node::StmtFunction(function) = node else {
+                return true;
+            };
+            let statements = function.stmts.as_deref().unwrap_or_default();
+            if function.return_type.is_some()
+                || statements.iter().any(contains_yield)
+                || !statements.last().is_some_and(always_returns)
+            {
+                return true;
+            }
+            let returns: Vec<_> = statements.iter().flat_map(collect_returns).collect();
+            let types = scalar_parameter_types(function.params.as_deref());
+            let written = |name: &str| statements.iter().any(|statement| is_written(statement, name));
+            if !returns.is_empty() && returns_strings(&returns, &types, &written, &native_strings, &array_concats) {
+                functions.insert(node_id(node));
+            }
+            true
+        });
+        if !functions.is_empty() {
+            inspect_mut(root, &mut |node| {
+                let id = node_id(node);
+                if let Node::StmtFunction(function) = node
+                    && functions.contains(&id)
+                {
+                    function.return_type = Some(type_identifier(context.arena, "string"));
+                }
+                true
+            });
+            changed = true;
+        }
         changed
     }
+}
+
+/// Whether every return is a string, of kinds no sibling rule covers alone.
+fn returns_strings(
+    returns: &[&StmtReturn<'_>],
+    parameter_types: &HashMap<String, String>,
+    is_written: &dyn Fn(&str) -> bool,
+    native_strings: &HashSet<usize>,
+    array_concats: &HashSet<usize>,
+) -> bool {
+    let mut kinds = HashSet::new();
+    for return_node in returns {
+        let Some(expr) = return_node.expr.as_ref() else {
+            return false;
+        };
+        let address = std::ptr::from_ref(expr).addr();
+        if array_concats.contains(&address) {
+            return false;
+        }
+        let kind = classify(expr, parameter_types, is_written)
+            .or_else(|| native_strings.contains(&address).then_some(Kind::Operation));
+        let Some(kind) = kind else {
+            return false;
+        };
+        kinds.insert(kind);
+    }
+    // returns all of one sibling-covered kind belong to that rule
+    !(kinds.len() == 1 && !kinds.contains(&Kind::Operation))
 }
 
 /// The returned expressions, by address, whose native type is `string`, as
@@ -202,15 +255,19 @@ fn may_be_array(expr: &Node<'_>, resolver: &Values<'_, '_>, types: &TypeMap, dep
 
 /// Which kind of string an expression is, or none when its syntax does not
 /// make it a string.
-fn classify(expr: &Node<'_>, parameter_types: &HashMap<String, String>, method_body: &Node<'_>) -> Option<Kind> {
+fn classify(
+    expr: &Node<'_>,
+    parameter_types: &HashMap<String, String>,
+    is_written: &dyn Fn(&str) -> bool,
+) -> Option<Kind> {
     match expr {
-        Node::ExprBrackets(node) => classify(node.expr.as_ref()?, parameter_types, method_body),
+        Node::ExprBrackets(node) => classify(node.expr.as_ref()?, parameter_types, is_written),
         Node::ScalarString(_) | Node::ScalarEncapsed(_) | Node::ScalarHeredoc(_) => Some(Kind::Literal),
         Node::ExprCastString(_) => Some(Kind::Cast),
         Node::ExprBinaryConcat(_) => Some(Kind::Operation),
         Node::ExprVariable(node) => {
             let name = identifier_name(node.name.as_ref())?;
-            if parameter_types.get(name).map(String::as_str) != Some("string") || is_written(method_body, name) {
+            if parameter_types.get(name).map(String::as_str) != Some("string") || is_written(name) {
                 return None;
             }
             Some(Kind::Parameter)
@@ -742,5 +799,46 @@ class SpecialRepository extends Repository
             let source = method("private ", "array $items", "", body);
             assert_rule(&AddMethodStrictStringReturnType::new(None), &source, &source);
         }
+    }
+
+    #[test]
+    fn types_a_function_and_an_item_of_a_local_list_of_strings() {
+        // symfony/symfony src/Symfony/Component/Translation/Resources/bin/translation-status.php
+        let source = |return_type: &str| {
+            format!(
+                "<?php\nfunction extractLocale($filePath){return_type}\n{{\n    $parts = explode('.', $filePath);\n\n    return $parts[count($parts) - 2];\n}}\n\nfunction suffix($value){return_type}\n{{\n    return $value . '/';\n}}"
+            )
+        };
+        assert_rule(
+            &AddMethodStrictStringReturnType::new(None),
+            &source(""),
+            &source(": string"),
+        );
+        let method_source = |return_type: &str| {
+            method(
+                "private ",
+                "$path",
+                return_type,
+                "$parts = explode('/', $path);\n        return $parts[0];",
+            )
+        };
+        assert_rule(
+            &AddMethodStrictStringReturnType::new(None),
+            &method_source(""),
+            &method_source(": string"),
+        );
+    }
+
+    #[test]
+    fn leaves_an_item_of_a_list_written_since() {
+        let source = method(
+            "private ",
+            "$path",
+            "",
+            "$parts = explode('/', $path);\n        $parts[0] = 1;\n        return $parts[0];",
+        );
+        assert_rule(&AddMethodStrictStringReturnType::new(None), &source, &source);
+        let function = "<?php\nfunction only($value)\n{\n    return 'none';\n}";
+        assert_rule(&AddMethodStrictStringReturnType::new(None), function, function);
     }
 }

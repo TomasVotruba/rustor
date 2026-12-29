@@ -689,6 +689,12 @@ impl<'a> Flow<'a, '_> {
                 let item = self.item_type(fetch.var.as_ref())?;
                 self.children(expr, item)
             }
+            Node::ExprArrayDimFetch(fetch)
+                if fetch.dim.is_some() && self.held_list_item(fetch.var.as_ref()).is_some() =>
+            {
+                let item = self.held_list_item(fetch.var.as_ref())?;
+                self.children(expr, item)
+            }
             Node::ExprArrayDimFetch(fetch) if fetch.dim.is_some() && matches!(fetch.var, Some(Node::ExprArray(_))) => {
                 let item = self.literal_item_type(fetch.var.as_ref()?);
                 self.optional(fetch.dim.as_ref());
@@ -849,6 +855,26 @@ impl<'a> Flow<'a, '_> {
             [Atom::Array(Some(items))] => items.value.clone(),
             _ => None,
         }
+    }
+
+    /// The item of a local holding the list of strings a native function gave since its last write, as `explode()`:
+    /// PHPStan reads any item of it as a string.
+    fn held_list_item(&self, array: Option<&Node<'a>>) -> Option<Type> {
+        let Some(Node::ExprVariable(variable)) = array else {
+            return None;
+        };
+        let name = identifier_name(variable.name.as_ref())?;
+        if !self.read(name)?.is(&Atom::ARRAY) {
+            return None;
+        }
+        let held = self.env.as_ref()?.values.get(name)?;
+        // an item of a literal is read by its key
+        if self.literal_items.contains_key(held) {
+            return None;
+        }
+        let items = self.iterated.get(held)?;
+        let string = Type::from(Atom::String);
+        (items.key == Some(Atom::Int.into()) && items.value.as_ref() == Some(&string)).then_some(string)
     }
 
     /// The type PHPStan reads a constant a project class declares as, by its literal value, or a case of an enum as
