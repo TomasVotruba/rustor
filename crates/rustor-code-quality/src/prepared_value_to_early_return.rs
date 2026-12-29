@@ -3,8 +3,9 @@
 //! `if (...) { return 1; } return null;`.
 //!
 //! Only a single if is rewritten: with several, the last matching if wins in
-//! the original. The default must be a constant, as it now runs after the
-//! condition, and nothing between it and the return may mention the variable.
+//! the original. Nothing between the default and the return may mention the
+//! variable. A default that is not a constant now runs after the condition, so
+//! the if must follow it and the condition must not be able to change it.
 
 use std::collections::HashSet;
 
@@ -12,10 +13,12 @@ use php_parser::ast::{Arena, ExprAssign, IntoNode, Node, StmtExpression, StmtIf,
 use php_parser::token::TokenId;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodewalk::{
-    comment_text, leading_token, remove_statements, set_leading_trivia, token_comments,
+    comment_text, inspect, leading_token, remove_statements, set_leading_trivia, token_comments,
 };
 use rustor_base::rule::internal::returnscope::{self, variable_name};
+use rustor_base::rule::internal::sideeffect;
 use rustor_base::rule::internal::tokens;
 use rustor_base::rule::internal::variablescope::count_variable;
 
@@ -98,7 +101,45 @@ fn match_at(statements: &[Node<'_>], index: usize, unsafe_names: &HashSet<String
     {
         return None;
     }
-    find_default(&statements[..index - 1], name)
+    let default_index = find_default(&statements[..index - 1], name)?;
+    let Node::StmtExpression(default) = &statements[default_index] else {
+        return None;
+    };
+    let value = assign_of(default, name)?.expr.as_ref()?;
+    let movable = is_constant(value)
+        || default_index + 2 == index && can_move_below(value, if_statement.cond.as_ref()?, unsafe_names);
+    movable.then_some(default_index)
+}
+
+/// Rector's `canMoveBelowIf()`: whether a value reads the same after the condition ran, and can be left out when it
+/// is true.
+fn can_move_below(value: &Node<'_>, condition: &Node<'_>, unsafe_names: &HashSet<String>) -> bool {
+    // a local variable can only be changed by a condition that names it, e.g. as a by-reference argument
+    if let Some(name) = variable_name(value) {
+        return !unsafe_names.contains(name) && count_variable(condition, name) == 0 && !holds_write(condition);
+    }
+    is_pure(value) && is_pure(condition)
+}
+
+fn holds_write(node: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(node, &mut |child| {
+        found |= sideeffect::is_write(child);
+        !found
+    });
+    found
+}
+
+/// Whether the expression runs no code of the project; an item of anything but a variable may be an `ArrayAccess`.
+fn is_pure(node: &Node<'_>) -> bool {
+    let mut reads_foreign_item = false;
+    inspect(node, &mut |child| {
+        if let Node::ExprArrayDimFetch(fetch) = child {
+            reads_foreign_item |= !matches!(fetch.var, Some(Node::ExprVariable(_) | Node::ExprArrayDimFetch(_)));
+        }
+        !reads_foreign_item
+    });
+    !reads_foreign_item && sideeffect::pure_with(Some(node), &nativefunction::has_no_side_effects)
 }
 
 fn apply_at<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, index: usize, default_index: usize) {
@@ -163,9 +204,9 @@ fn sole_assign<'t, 'a>(if_statement: &'t StmtIf<'a>, name: &str) -> Option<(&'t 
 fn find_default(statements: &[Node<'_>], name: &str) -> Option<usize> {
     for (index, statement) in statements.iter().enumerate().rev() {
         if let Node::StmtExpression(expression_statement) = statement
-            && let Some(assign) = assign_of(expression_statement, name)
+            && assign_of(expression_statement, name).is_some()
         {
-            if !assign.expr.as_ref().is_some_and(is_constant) || !comment_text(statement).is_empty() {
+            if !comment_text(statement).is_empty() {
                 return None;
             }
             return Some(index);
@@ -311,6 +352,44 @@ class SomeClass
     #[test]
     fn skips_a_default_that_is_not_a_constant() {
         let source = "<?php\nfunction run() {\n    $value = compute();\n    if (rand(0, 1)) {\n        $value = 1;\n    }\n    return $value;\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn returns_a_property_the_condition_cannot_change() {
+        check(
+            "<?php\nclass A {\n    function run($nick) {\n        $value = $this->name;\n        if ($nick !== null) {\n            $value = $nick;\n        }\n        return $value;\n    }\n}",
+            "<?php\nclass A {\n    function run($nick) {\n        if ($nick !== null) {\n            return $nick;\n        }\n        return $this->name;\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn returns_a_local_variable_after_a_call_in_the_condition() {
+        check(
+            "<?php\nfunction run($param) {\n    $value = $param;\n    if (enabled()) {\n        $value = 'on';\n    }\n    return $value;\n}",
+            "<?php\nfunction run($param) {\n    if (enabled()) {\n        return 'on';\n    }\n    return $param;\n}",
+        );
+    }
+
+    #[test]
+    fn skips_a_value_the_condition_may_change() {
+        for (value, condition) in [
+            ("$param", "preg_match('#a#', 'a', $param)"),
+            ("$param", "$other = load()"),
+            ("$this->position", "$this->next()"),
+            ("$this->items[0]", "$param"),
+            ("$shared", "enabled()"),
+        ] {
+            let source = format!(
+                "<?php\nclass A {{\n    function run($param, &$shared) {{\n        $value = {value};\n        if ({condition}) {{\n            $value = 'on';\n        }}\n        return $value;\n    }}\n}}"
+            );
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn skips_a_value_with_a_statement_before_the_if() {
+        let source = "<?php\nfunction run($param, $flag) {\n    $value = $param;\n    $param = 'new';\n    if ($flag) {\n        $value = 'on';\n    }\n    return $value;\n}";
         check(source, source);
     }
 

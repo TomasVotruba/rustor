@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::nodeutil::has_modifier_in;
 use rustor_base::rule::internal::{includedfile, nodeutil, nodewalk};
 
@@ -99,8 +100,7 @@ fn unused_constants(class_node: &Node<'_>) -> Option<HashSet<usize>> {
             Node::ScalarString(literal) => string_literals.push(nodeutil::text(literal.value)),
             Node::ScalarEncapsedStringPart(part) => string_literals.push(nodeutil::text(part.value)),
             Node::ExprFunctionCall(call) => {
-                if let Some(Node::Name(name)) = call.function.as_ref()
-                    && let Some([Node::NamePart(part)]) = name.parts.as_deref()
+                if let Some(part) = single_name_part(call.function.as_ref())
                     && nodeutil::text(part.value).eq_ignore_ascii_case("constant")
                     && let Some(first) = call.args.as_deref().unwrap_or_default().first()
                 {
@@ -286,6 +286,12 @@ mod tests {
             "<?php\nclass SomeClass\n{\n    private const TYPE_A = 'a';\n\n    /**\n     * @return self::TYPE_*\n     */\n    public function run()\n    {\n    }\n}",
             "<?php\nclass SomeClass\n{\n    private const TYPE_A = 'a';\n\n    /**\n     * @return self::TYPE_*\n     */\n    public function run()\n    {\n    }\n}",
         );
+    }
+
+    #[test]
+    fn keeps_a_constant_read_by_a_fully_qualified_constant_call() {
+        let source = "<?php\nclass SomeClass\n{\n    private const UNUSED = 1;\n\n    public function run($name)\n    {\n        return \\constant('self::' . $name);\n    }\n}";
+        assert_rule(&RemoveUnusedPrivateClassConstant, source, source);
     }
 
     #[test]

@@ -57,21 +57,6 @@ pub fn append<'a>(arena: &'a Arena, statement: &mut Node<'a>, comments: &[Token<
     set_leading_trivia(arena, statement, Some(arena.alloc_slice_copy(&trivia)));
 }
 
-/// Puts the comments ahead of the statement and of its own comments.
-pub fn prepend<'a>(arena: &'a Arena, statement: &mut Node<'a>, comments: &[Token<'a>]) {
-    let line_break = tokens::whitespace(arena, &format!("\n{}", indentation(statement))).unwrap_or_default();
-    let mut trivia = leading_token(statement)
-        .and_then(|token| token.free_floating)
-        .unwrap_or_default()
-        .to_vec();
-    let start = trivia.iter().position(is_comment).unwrap_or(trivia.len());
-    let lines = comments
-        .iter()
-        .flat_map(|comment| std::iter::once(*comment).chain(line_break.iter().copied()));
-    trivia.splice(start..start, lines);
-    set_leading_trivia(arena, statement, Some(arena.alloc_slice_copy(&trivia)));
-}
-
 /// Drops the leading doc comments of the statement the predicate picks, each with the line break after it.
 pub fn drop_docs<'a>(arena: &'a Arena, statement: &mut Node<'a>, is_dropped: &dyn Fn(&str) -> bool) {
     let trivia = leading_token(statement)

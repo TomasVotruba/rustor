@@ -170,7 +170,13 @@ fn convert_operands<'a>(arena: &'a Arena, left: Node<'a>, right: Node<'a>, level
     if !matches!(right, Node::ExprPrint(_)) {
         right = precedence::wrap_loose_right_edge(arena, right, level, false);
     }
-    (precedence::wrap_loose_right_edge(arena, left, level, true), right)
+    // `@include $file` is bracketed whole, as Rector prints it
+    left = if matches!(left, Node::ExprErrorSuppress(_)) && !precedence::binds_tighter(&left, level) {
+        precedence::wrap(arena, left)
+    } else {
+        precedence::wrap_loose_right_edge(arena, left, level, true)
+    };
+    (left, right)
 }
 
 /// Drops the parentheses around an operand, handing the opening one's trivia to the operand; convert_operands
@@ -263,6 +269,14 @@ mod tests {
         check(
             "<?php\ntrue and $x = 42 and false;",
             "<?php\ntrue && ($x = 42) && false;",
+        );
+    }
+
+    #[test]
+    fn parenthesizes_a_silenced_include_whole() {
+        check(
+            "<?php\n(@include_once 'a.php') or die('no');",
+            "<?php\n(@include_once 'a.php') || die('no');",
         );
     }
 
