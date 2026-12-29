@@ -11,6 +11,7 @@
 //! [`AddPrivateMethodExactClassReturnType::function`] types functions.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtReturn};
@@ -20,7 +21,8 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::docclass::{self, Imports};
+use rustor_base::rule::internal::docclass::{self, ClassHierarchy, Imports};
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::funccall::single_name_part;
 use rustor_base::rule::internal::methodreturn::{
     self, add_types, always_returns, collect_returns, contains_yield, file_registry, type_identifier, type_text,
@@ -104,6 +106,9 @@ impl AddPrivateMethodExactClassReturnType {
         // a generator's runtime return type is Generator, not what it returns
         if body.contains_yield() {
             return None;
+        }
+        if returns_native_object(returns, &reads.flow) {
+            return (!self.below(7, 2)).then(|| "object".to_string());
         }
         let type_name = self.resolve_exact_class_return(returns, parameters, body, reads, own_class)?;
         if returns_parameter_of_type(returns, parameters, &type_name) {
@@ -266,6 +271,7 @@ impl AddPrivateMethodExactClassReturnType {
             let reads = Reads {
                 scopes: typescope::collect(root),
                 added: methods_typed_this_run(root),
+                flow: context.file_types_alone(root),
             };
             let imports = docclass::collect(root);
             inspect(root, &mut |node| {
@@ -332,11 +338,6 @@ impl Rule for AddPrivateMethodExactClassReturnType {
         }
 
         let types = {
-            let reads = Reads {
-                scopes: typescope::collect(root),
-                added: methods_typed_this_run(root),
-            };
-            let imports = docclass::collect(root);
             let own_registry;
             let class_registry = match &self.class_registry {
                 Some(class_registry) => class_registry.as_ref(),
@@ -345,6 +346,15 @@ impl Rule for AddPrivateMethodExactClassReturnType {
                     &own_registry
                 }
             };
+            let reads = Reads {
+                scopes: typescope::collect(root),
+                added: methods_typed_this_run(root),
+                flow: match class_registry.signatures() {
+                    Some(signatures) => context.types(root, Some(signatures)),
+                    None => context.file_types_alone(root),
+                },
+            };
+            let imports = docclass::collect(root);
             let public_protected = self.mode == Mode::PublicProtected;
             let accept: Box<dyn Fn(&StmtClassMethod<'a>) -> bool + '_> = if public_protected {
                 Box::new(methodreturn::public_protected_gate(root, class_registry))
@@ -458,16 +468,17 @@ fn returns_new_response(returns: &[&StmtReturn<'_>], class_registry: &Registry) 
 
 /// Whether every return is a parameter declared with the type.
 fn returns_parameter_of_type(returns: &[&StmtReturn<'_>], parameters: Option<&[Node<'_>]>, type_name: &str) -> bool {
-    returns.iter().all(|return_node| {
-        let Some(returned) = variable_name(return_node.expr.as_ref()) else {
-            return false;
-        };
-        parameters.unwrap_or_default().iter().any(|parameter| {
-            matches!(parameter, Node::Parameter(parameter)
+    !returns.is_empty()
+        && returns.iter().all(|return_node| {
+            let Some(returned) = variable_name(return_node.expr.as_ref()) else {
+                return false;
+            };
+            parameters.unwrap_or_default().iter().any(|parameter| {
+                matches!(parameter, Node::Parameter(parameter)
                 if variable_name(parameter.var.as_ref()) == Some(returned)
                     && parameter.r#type.as_ref().and_then(type_text).as_deref() == Some(type_name))
+            })
         })
-    })
 }
 
 /// Whether the returned variables are fit to type: each one a parameter, or assigned a `new` by the last statement
@@ -512,6 +523,16 @@ struct Reads<'t, 'a> {
     scopes: Scopes<'t, 'a>,
     /// The lowercased names of the methods a rule gave a return type in this run, which Rector reads untyped.
     added: HashSet<String>,
+    flow: Rc<TypeMap>,
+}
+
+/// Whether every return is a variable whose native type is `object` of no class, which Rector declares as `object`.
+fn returns_native_object(returns: &[&StmtReturn<'_>], flow: &TypeMap) -> bool {
+    !returns.is_empty()
+        && returns.iter().all(|return_node| {
+            matches!(&return_node.expr, Some(expr @ Node::ExprVariable(_))
+            if flow.get(expr).is_some_and(|known| known.atoms() == [Atom::Object]))
+        })
 }
 
 /// The lowercased names of the methods a rule gave a return type in this run.
@@ -1019,6 +1040,25 @@ mod tests {
     #[test]
     fn function_leaves_new_self_outside_a_class_untouched() {
         let source = "<?php\nfunction create()\n{\n    return new self();\n}";
+        check_function(source, source);
+    }
+
+    #[test]
+    fn function_types_a_returned_local_of_native_type_object() {
+        // laravel/framework src/Illuminate/Reflection/helpers.php
+        let body = "$reflection = new ReflectionClass($class);\n    $instance = $reflection->newLazyGhost(fn () => null);\n    foreach ($eager as $property => $value) {\n        $reflection->getProperty($property)->setRawValueWithoutLazyInitialization($instance, $value);\n    }\n    return $instance;";
+        let source =
+            |return_type: &str| format!("<?php\nfunction lazy($class, $eager = []){return_type}\n{{\n    {body}\n}}");
+        check_function(&source(""), &source(": object"));
+        let copied = |return_type: &str| {
+            format!("<?php\nfunction copy(object $value){return_type}\n{{\n    $copy = $value;\n    return $copy;\n}}")
+        };
+        check_function(&copied(""), &copied(": object"));
+    }
+
+    #[test]
+    fn function_leaves_a_local_of_object_and_a_class_untouched() {
+        let source = "<?php\nfunction pick(object $value, \\Money $money)\n{\n    if ($value) {\n        return $value;\n    }\n    return $money;\n}";
         check_function(source, source);
     }
 
