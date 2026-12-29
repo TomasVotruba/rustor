@@ -165,7 +165,7 @@ mod tests {
     }
 
     #[test]
-    fn leaves_other_trys_untouched() {
+    fn leaves_other_try_statements_untouched() {
         let bodies = [
             // a literal is left to the rules typing literals
             "try {\n            return true;\n        } catch (\\Exception) {\n            return false;\n        }",
