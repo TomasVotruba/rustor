@@ -791,6 +791,11 @@ mod tests {
         ] {
             assert_eq!(with_expression(expression, call_return_type), expected, "{expression}");
         }
+        // of an extension the generating PHP lacks, from PHPStan's function map
+        assert_eq!(
+            with_expression("\\lzf_compress($data)", call_return_type),
+            Some("string")
+        );
         assert!(lookup("mb_convert_case").is_some());
         assert!(parameters("html_entity_decode").is_some());
         // language constructs to the parser

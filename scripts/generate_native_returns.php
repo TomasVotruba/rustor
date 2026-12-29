@@ -5,15 +5,16 @@ declare(strict_types=1);
 /*
  * Generates crates/rustor-types/src/nativefunction/returns.rs from the return types Rector adds.
  *
- * Usage: php scripts/generate_native_returns.php <rector-binary> <new-empty-dir>
+ * Usage: php scripts/generate_native_returns.php <rector-binary> <new-empty-dir> [<phpstan-function-map>]
  *
  * Writes one method per native function and argument kind to <new-empty-dir>, each returning a call of the function,
  * and runs Rector there. Keeps the functions Rector types the same for every kind. Run it on PHP 8.4, then rustfmt
- * formats the file.
+ * formats the file. The functions of extensions this PHP lacks take their parameters from PHPStan's function map,
+ * e.g. phar://vendor/phpstan/phpstan/phpstan.phar/resources/functionMap.php.
  */
 
-if ($argc !== 3 || ! is_dir($argv[2])) {
-    fwrite(STDERR, "Usage: php scripts/generate_native_returns.php <rector-binary> <new-empty-dir>\n");
+if (($argc !== 3 && $argc !== 4) || ! is_dir($argv[2])) {
+    fwrite(STDERR, "Usage: php scripts/generate_native_returns.php <rector-binary> <new-empty-dir> [<phpstan-function-map>]\n");
     exit(1);
 }
 
@@ -25,14 +26,35 @@ const ARGUMENT_DEPENDENT = [
 // handled by the rules for bool, or not valid on every PHP 8 version
 const SKIPPED_TYPES = ['', 'bool', 'null', 'true', 'false', '?false', 'never'];
 
-[, $rector, $directory] = $argv;
+[$rector, $directory] = [$argv[1], $argv[2]];
 $tables = __DIR__ . '/../crates/rustor-types/src/nativefunction';
 
+// the counts of required and of all non-variadic parameters, by function
+$counts = [];
 preg_match_all('~\(\s*"(\w+)",\s*&\[~', (string) file_get_contents($tables . '/parameters.rs'), $matches);
-$functions = array_filter(
-    $matches[1],
-    static fn (string $name): bool => function_exists($name) && (new ReflectionFunction($name))->isInternal()
-);
+foreach ($matches[1] as $name) {
+    if (function_exists($name) && (new ReflectionFunction($name))->isInternal()) {
+        $reflection = new ReflectionFunction($name);
+        $all = count(array_filter($reflection->getParameters(), static fn ($parameter) => ! $parameter->isVariadic()));
+        $counts[$name] = [$reflection->getNumberOfRequiredParameters(), $all];
+    }
+}
+if (isset($argv[3])) {
+    $functionMap = require $argv[3];
+    preg_match_all('~\(r"(\w+)", \d+\)~', (string) file_get_contents($tables . '/signatures.rs'), $matches);
+    foreach ($matches[1] as $name) {
+        if (isset($counts[$name]) || function_exists($name) || ! isset($functionMap[$name])) {
+            continue;
+        }
+        $parameters = array_filter(
+            array_keys($functionMap[$name]),
+            static fn ($key): bool => is_string($key) && ! str_starts_with($key, '...')
+        );
+        $required = array_filter($parameters, static fn (string $key): bool => ! str_ends_with($key, '='));
+        $counts[$name] = [count($required), count($parameters)];
+    }
+}
+$functions = array_keys($counts);
 
 // the functions return_type_of() and union_return_type_of() already know
 $known = (string) file_get_contents($tables . '.rs');
@@ -47,10 +69,7 @@ mkdir($directory . '/src');
 foreach ($kinds as $kind => $type) {
     $methods = '';
     foreach ($functions as $name) {
-        $reflection = new ReflectionFunction($name);
-        $count = $kind === 'All'
-            ? count(array_filter($reflection->getParameters(), static fn ($parameter) => ! $parameter->isVariadic()))
-            : $reflection->getNumberOfRequiredParameters();
+        $count = $counts[$name][$kind === 'All' ? 1 : 0];
         $variables = array_map(static fn (int $i): string => '$p' . $i, $count > 0 ? range(0, $count - 1) : []);
         $parameters = implode(', ', array_map(static fn (string $variable): string => $type . $variable, $variables));
         $arguments = implode(', ', $variables);
