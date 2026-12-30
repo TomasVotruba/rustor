@@ -604,17 +604,22 @@ mod tests {
 
     #[test]
     fn keeps_a_function_returning_a_value_of_an_unknown_type() {
-        for value in [
-            "$this->load($name)",
-            "$name",
-            "call_user_func($name)",
-            "$name ? 'yes' : $name",
-        ] {
+        for value in ["$this->load($name)", "$name", "call_user_func($name)"] {
             let source = format!(
                 "<?php\nclass Demo\n{{\n    public function run($name)\n    {{\n        if ($name === 'one') {{\n            return 'one';\n        }}\n        if ($name) {{\n            return {value};\n        }}\n    }}\n}}"
             );
             check(&source, &source);
         }
+    }
+
+    #[test]
+    fn spells_the_null_next_to_a_value_of_any_type_a_check_proves_falsy() {
+        let source = |end: &str| {
+            format!(
+                "<?php\nclass Demo\n{{\n    public function run($name)\n    {{\n        if ($name === 'one') {{\n            return 'one';\n        }}\n        if ($name) {{\n            return $name ? 'yes' : $name;\n        }}{end}\n    }}\n}}"
+            )
+        };
+        check(&source(""), &source("\n        return null;"));
     }
 
     #[test]

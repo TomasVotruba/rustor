@@ -1034,6 +1034,45 @@ mod tests {
     }
 
     #[test]
+    fn types_a_value_of_any_type_a_check_proves_falsy() {
+        let falsy = "false|int|float|string|array|null";
+        let cases = [
+            (
+                "public function run($value)",
+                "if ($value) {\n            throw new \\RuntimeException();\n        }\n        return $value;",
+                falsy.to_string(),
+            ),
+            (
+                "public function run($value)",
+                "if (! $value) {\n            return $value;\n        }\n        return 1;",
+                falsy.to_string(),
+            ),
+            (
+                "public function run($value)",
+                "if ($value) {\n            return 'a';\n        }\n        return $value;",
+                "string|false|int|float|array|null".to_string(),
+            ),
+            (
+                "public function run($value)",
+                "if ($value && ! $value instanceof \\Countable) {\n            throw new \\RuntimeException();\n        }\n        return $value;",
+                "false|int|float|string|array|\\Countable|null".to_string(),
+            ),
+        ];
+        for (signature, body, union) in cases {
+            check(
+                &method(signature, body),
+                &method(&format!("{signature}: {union}"), body),
+            );
+        }
+        // a declared type is narrowed as before
+        let body = "if ($value) {\n            throw new \\RuntimeException();\n        }\n        return $value;";
+        check(
+            &method("public function run(?string $value)", body),
+            &method("public function run(?string $value)", body),
+        );
+    }
+
+    #[test]
     fn types_a_ternary_by_the_branch_that_holds_the_other() {
         check(
             &method(

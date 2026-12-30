@@ -97,8 +97,21 @@ impl<'a> Flow<'a, '_> {
                 Place::Variable(name) => env.conditions.get(name).cloned(),
                 _ => None,
             };
-            let (mut holds, mut fails) =
-                self.split(env, place, |known| (known.map(Type::truthy), known.map(Type::falsy)));
+            // PHPStan reads a value of any type a check proves falsy as any of `0`, `0.0`, `''`, `'0'`, `[]`, `false`
+            // or `null`
+            let is_any = match place {
+                Place::Variable(name) => {
+                    name != "$this"
+                        && self.facts.tracks(name)
+                        && !env.variables.contains_key(name)
+                        && env.bound(name).is_none()
+                }
+                _ => false,
+            };
+            let (mut holds, mut fails) = self.split(env, place, |known| match known {
+                None if is_any => (None, Some(falsy_of_any_type())),
+                known => (known.map(Type::truthy), known.map(Type::falsy)),
+            });
             if let Some(assigned) = assigned {
                 for (env, narrowed) in [(&mut holds, &assigned.holds), (&mut fails, &assigned.fails)] {
                     for (name, known) in narrowed {
@@ -860,4 +873,18 @@ impl Flow<'_, '_> {
             _ => known(name),
         }
     }
+}
+
+/// What PHPStan reads a value of any type a check proves falsy as, in the order it writes the native types.
+fn falsy_of_any_type() -> Type {
+    [
+        Atom::False,
+        Atom::Int,
+        Atom::Float,
+        Atom::String,
+        Atom::ARRAY,
+        Atom::Null,
+    ]
+    .into_iter()
+    .collect()
 }

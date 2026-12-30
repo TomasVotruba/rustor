@@ -37,6 +37,16 @@ fn reads_the_last_write() {
 }
 
 #[test]
+fn reads_a_value_of_any_type_a_check_proves_falsy() {
+    assert_eq!(
+        returned(
+            "function run($value, ?int $count) { if ($value) { throw new \\Exception(); } if ($count) { return $value; } return $count; }"
+        ),
+        ["false|int|float|string|array|null", "int|null"]
+    );
+}
+
+#[test]
 fn types_a_long_concat_chain() {
     let chain = " . $value . 'a'".repeat(1500);
     let code = format!("function run(int $value) {{ return 'a'{chain}; }}");
