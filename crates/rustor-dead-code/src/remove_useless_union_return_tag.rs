@@ -67,7 +67,7 @@ fn covers_native_type(documented_type: &str, native: &[String]) -> bool {
     {
         return false;
     }
-    let documented = docblock::type_members(documented_type);
+    let documented = docblock::doc_type_members(documented_type);
     let has = |name: &str| documented.iter().any(|member| member == name);
     if has("static") || has("$this") {
         return false;
@@ -107,6 +107,29 @@ final class SomeClass
     private function escape(string $value): string
     {
     }
+}",
+        );
+    }
+
+    #[test]
+    fn removes_a_union_of_scalar_aliases() {
+        assert_rule(
+            &RemoveUselessUnionReturnTag,
+            "<?php
+/**
+ * Sync it.
+ *
+ * @return boolean|false
+ */
+function sync(): bool
+{
+}",
+            "<?php
+/**
+ * Sync it.
+ */
+function sync(): bool
+{
 }",
         );
     }
