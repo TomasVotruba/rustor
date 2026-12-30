@@ -282,7 +282,17 @@ impl<'a> Flow<'a, '_> {
         let iterated = self.optional(foreach.expr.as_ref());
         // the keys of an XML element are the names of its children
         let is_element = foreach.expr.as_ref().is_some_and(|expr| self.is_xml_element(expr));
-        let items = foreach.expr.as_ref().and_then(|expr| self.iterated_items(expr));
+        let items = foreach
+            .expr
+            .as_ref()
+            .and_then(|expr| self.iterated_items(expr))
+            .or_else(|| {
+                // the array a built-in method returns, by the items of its type
+                match iterated.as_ref()?.atoms() {
+                    [Atom::Array(Some(items))] => Some(Items::clone(items)),
+                    _ => None,
+                }
+            });
         let (key, value) = items.map_or((None, None), |items| (items.key, items.value));
         let key_type = is_element.then(|| Type::from(Atom::String)).or(key);
         let item = iterated.filter(|known| known.is(&Atom::class("DirectoryIterator")));

@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use php_parser::ast::{ExprFunctionCall, ExprTernary, Node};
 
 use super::flow::Kind;
-use super::flow::{Type, TypeMap};
+use super::flow::{Atom, Type, TypeMap};
 use super::nativefunction;
 use super::nodeutil::{identifier_name, text};
 use crate::classsignature::Collector;
@@ -74,12 +74,12 @@ fn infer_returned<'a>(
         if let Some(expr) = expr
             && let Some(inferred) = match expr {
                 // a local or a property is what its last write or check on the path left it
-                Node::ExprVariable(_) | Node::ExprPropertyFetch(_) => types.get(expr).map(Type::members),
+                Node::ExprVariable(_) | Node::ExprPropertyFetch(_) => types.get(expr).map(native_members),
                 // the union of each branch, in order of appearance, duplicates kept
                 Node::ExprBrackets(_) | Node::ExprTernary(_) | Node::ExprMatch(_) | Node::ExprBinaryCoalesce(_) => {
                     inferrer
                         .infer(expr, scope)
-                        .or_else(|| types.get(expr).map(Type::members))
+                        .or_else(|| types.get(expr).map(native_members))
                 }
                 // returned on its own, PHPStan reads a call that is not strict as `string` for the rules of one type
                 // and by its native `string|false` in a union: left to the rule that knows which it is
@@ -89,7 +89,7 @@ fn infer_returned<'a>(
                     Some(_) => replacements
                         .get(&address(expr))
                         .map(|type_name| type_members(type_name)),
-                    None => types.get(expr).map(Type::members),
+                    None => types.get(expr).map(native_members),
                 }
                 .or_else(|| inferrer.infer(expr, scope)),
             }
@@ -394,7 +394,7 @@ impl<'t, 'a> Inferrer<'_> {
             Kind::Array => "array",
             Kind::String => "string",
             Kind::Object | Kind::Unknown => {
-                let known = self.types.get(expr).map(Type::members);
+                let known = self.types.get(expr).map(native_members);
                 // narrowed by `instanceof static`, it stays static
                 if known
                     .as_ref()
@@ -551,6 +551,16 @@ fn join(mut members: Members, other: Members) -> Members {
         members.push("array".to_string());
     }
     members
+}
+
+/// The members of a type the flow pass proves, an array or iterable of known items written plain, as a native type.
+fn native_members(known: &Type) -> Members {
+    let plain = |atom: &Atom| match atom {
+        Atom::Array(_) => Atom::ARRAY,
+        Atom::Iterable(_) => Atom::ITERABLE,
+        atom => atom.clone(),
+    };
+    known.atoms().iter().map(plain).collect::<Type>().members()
 }
 
 /// The members as one declared type: `?T` for one type and null, a union with null last otherwise.
