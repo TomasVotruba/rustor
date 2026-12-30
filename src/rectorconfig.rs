@@ -1086,14 +1086,19 @@ fn expand_glob(path: &str) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::mem::DropGuard;
+
     use super::*;
 
     /// A project directory, removed at the end of the test.
-    struct Project(PathBuf);
+    struct Project(DropGuard<PathBuf, fn(PathBuf)>);
 
     impl Project {
         fn new(name: &str, files: &[(&str, &str)]) -> Self {
             let root = std::env::temp_dir().join(format!("rustor-config-{name}-{}", std::process::id()));
+            let root: DropGuard<PathBuf, fn(PathBuf)> = DropGuard::new(root, |root| {
+                let _ = fs::remove_dir_all(root);
+            });
             for (file, content) in files {
                 let file = root.join(file);
                 fs::create_dir_all(file.parent().expect("parent")).expect("create directory");
@@ -1104,12 +1109,6 @@ mod tests {
 
         fn read(&self) -> Result<RectorConfig, String> {
             read_file(&self.0.join("rector.php"), &self.0)
-        }
-    }
-
-    impl Drop for Project {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 
