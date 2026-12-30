@@ -337,6 +337,15 @@ mod tests {
     }
 
     #[test]
+    fn creates_an_object_once() {
+        assert_rule(
+            &SplitDoubleAssign,
+            "<?php\nfunction run()\n{\n    $this->access = $access = (object) ['allowed' => true];\n    $first = $second = [(object) []];\n    $third = $fourth = function () {};\n    $fifth = $sixth = fn () => 1;\n}\n",
+            "<?php\nfunction run()\n{\n    $this->access = (object) ['allowed' => true];\n    $access = $this->access;\n    $first = [(object) []];\n    $second = $first;\n    $third = function () {};\n    $fourth = $third;\n    $fifth = fn () => 1;\n    $sixth = $fifth;\n}\n",
+        );
+    }
+
+    #[test]
     fn skips_destructuring() {
         let source = "<?php\n[$a, $b] = $direct = explode(',', $value);\nlist($c, $d) = $listed = $condition ? explode(',', $value) : [];\n$first = [$e, $f] = explode(',', $value);\n";
         assert_rule(&SplitDoubleAssign, source, source);

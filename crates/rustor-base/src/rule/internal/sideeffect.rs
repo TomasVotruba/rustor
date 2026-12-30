@@ -218,7 +218,8 @@ pub fn is_write(node: &Node<'_>) -> bool {
     write_operands(node).is_some()
 }
 
-/// Whether the value holds, at any depth, a call, a write or a construct that must not run twice.
+/// Whether the value holds, at any depth, a call, a write or a construct that must not run twice,
+/// e.g. `(object) []` or a closure, which create a new object each time.
 pub fn has_side_effect(node: &Node<'_>) -> bool {
     let mut found = false;
     inspect(node, &mut |child| {
@@ -230,6 +231,9 @@ pub fn has_side_effect(node: &Node<'_>) -> bool {
                 | Node::ExprStaticCall(_)
                 | Node::ExprNew(_)
                 | Node::ExprClone(_)
+                | Node::ExprCastObject(_)
+                | Node::ExprClosure(_)
+                | Node::ExprArrowFunction(_)
                 | Node::ExprAssign(_)
                 | Node::ExprAssignBitwiseAnd(_)
                 | Node::ExprAssignBitwiseOr(_)
