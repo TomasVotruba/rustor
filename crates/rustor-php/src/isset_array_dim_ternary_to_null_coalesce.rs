@@ -82,6 +82,14 @@ mod tests {
             "<?php return isset(self::$tree[$parent->id]) ? self::$tree[$parent->id] : [];",
             "<?php return self::$tree[$parent->id] ?? [];",
         );
+        assert(
+            "<?php return isset(static::$reasons[$exitCode]) ? static::$reasons[$exitCode] : 'Unknown';",
+            "<?php return static::$reasons[$exitCode] ?? 'Unknown';",
+        );
+        assert(
+            "<?php $a = isset(static::$statuses[$this->_code]) ? static::$statuses[$this->_code] : '';",
+            "<?php $a = static::$statuses[$this->_code] ?? '';",
+        );
         let source = "<?php $a = isset($class::$tree[1]) ? $class::$tree[1] : [];";
         assert(source, source);
     }
