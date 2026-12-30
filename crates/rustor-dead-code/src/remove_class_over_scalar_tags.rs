@@ -21,20 +21,6 @@ const RESERVED_TYPE_NAMES: [&str; 24] = [
     "list",
 ];
 
-/// Tags declaring a name that stands for another type.
-const ALIAS_TAGS: [&str; 10] = [
-    "@template",
-    "@template-covariant",
-    "@template-contravariant",
-    "@phpstan-template",
-    "@phpstan-template-covariant",
-    "@psalm-template",
-    "@phpstan-type",
-    "@psalm-type",
-    "@phpstan-import-type",
-    "@psalm-import-type",
-];
-
 /// Removes class-only tags over native scalar types.
 pub struct RemoveClassOverScalarTags;
 
@@ -48,22 +34,7 @@ impl Rule for RemoveClassOverScalarTags {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let mut aliases = HashSet::new();
-        nodewalk::inspect(root, &mut |node| {
-            let carrier = match node {
-                Node::StmtClass(class) => docblock::class_leading_token(class),
-                Node::StmtInterface(interface) => docblock::interface_leading_token(interface),
-                Node::StmtTrait(class_trait) => docblock::trait_leading_token(class_trait),
-                Node::StmtClassMethod(method) => docblock::leading_token(method),
-                _ => return true,
-            };
-            if let Some((_, comment)) = docblock::doc_comment(carrier) {
-                for line in comment.split('\n') {
-                    aliases.extend(declared_aliases(line).into_iter().map(|name| name.to_lowercase()));
-                }
-            }
-            true
-        });
+        let aliases = docblock::declared_names(&nodewalk::comment_text(root));
 
         let arena = context.arena;
         let mut changed = false;
@@ -132,26 +103,6 @@ fn prune(
         kept.push(line);
     }
     Some(docblock::tidy(&kept.join("\n")))
-}
-
-/// The names a docblock line declares through a template or type-alias tag,
-/// plus an `as Alias` rename of an imported type.
-fn declared_aliases(line: &str) -> Vec<String> {
-    let text = line.trim();
-    let text = text.strip_prefix("/**").unwrap_or(text);
-    let text = text.strip_prefix('*').unwrap_or(text);
-    let fields: Vec<&str> = text.split_whitespace().collect();
-    let mut names = Vec::new();
-    if fields.len() < 2 || !ALIAS_TAGS.contains(&fields[0]) {
-        return names;
-    }
-    names.push(fields[1].strip_suffix('=').unwrap_or(fields[1]).to_string());
-    for index in 2..fields.len().saturating_sub(1) {
-        if fields[index] == "as" {
-            names.push(fields[index + 1].to_string());
-        }
-    }
-    names
 }
 
 /// Whether a `@param` line holds exactly a type followed by the variable.
@@ -606,6 +557,32 @@ class Repository
     }
 }"#,
         );
+    }
+
+    #[test]
+    fn keeps_an_alias_of_a_docblock_above_the_one_of_the_class() {
+        let source = r#"<?php
+/**
+ * @psalm-type  WorkerData = array{issues: int}
+ * @psalm-type TProperties=array{
+ *      failed?: bool,
+ * }
+ */
+
+/**
+ * @internal
+ */
+final class Analyzer
+{
+    /**
+     * @param WorkerData $data
+     * @return TProperties
+     */
+    public function merge(array $data): array
+    {
+    }
+}"#;
+        assert_rule(&RemoveClassOverScalarTags, source, source);
     }
 
     #[test]
