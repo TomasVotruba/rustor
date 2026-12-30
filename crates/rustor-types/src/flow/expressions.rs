@@ -408,6 +408,12 @@ impl<'a> Flow<'a, '_> {
                 self.env = fails;
                 let other = self.value(ternary.if_false.as_ref());
                 self.env = join(after, self.env.take());
+                let documented = ternary
+                    .if_true
+                    .as_ref()
+                    .zip(ternary.if_false.as_ref())
+                    .and_then(|(if_true, if_false)| self.documented_or_empty(if_true, if_false));
+                self.document(expr, documented);
                 Some(chosen?.union(&other?))
             }
             Node::ExprBinaryPipe(pipe) => {
@@ -763,6 +769,22 @@ impl<'a> Flow<'a, '_> {
         shared.flatten()
     }
 
+    /// The items PHPStan reads `$check ? $items : []` as, either way round: those of the array, as the empty one adds
+    /// none.
+    fn documented_or_empty(&self, left: &Node<'a>, right: &Node<'a>) -> Option<Type> {
+        let is_empty = |node: &Node<'a>| match node {
+            Node::ExprArray(array) => array.items.as_deref().unwrap_or_default().is_empty(),
+            _ => false,
+        };
+        let array = match (is_empty(left), is_empty(right)) {
+            (false, true) => left,
+            (true, false) => right,
+            _ => return None,
+        };
+        self.documented_value(array)
+            .filter(|documented| matches!(documented.atoms(), [Atom::Array(Some(_))]))
+    }
+
     /// The local an item write `$items[...] = ` writes, with the items it documents before.
     fn held_items(&self, target: &Node<'a>) -> Option<(&'a str, Type)> {
         let Node::ExprArrayDimFetch(fetch) = target else {
@@ -830,7 +852,17 @@ impl<'a> Flow<'a, '_> {
                     Atom::Int.into()
                 }
             };
-            let value = self.documented_value(value)?;
+            // an empty literal adds no items to those of the other arrays
+            let value = match value {
+                Node::ExprArray(array) if array.items.as_deref().unwrap_or_default().is_empty() => {
+                    Atom::Array(Some(Rc::new(Items {
+                        key: Some(Type::never()),
+                        value: Some(Type::never()),
+                    })))
+                    .into()
+                }
+                value => self.documented_value(value)?,
+            };
             if value.is_never() {
                 return None;
             }
