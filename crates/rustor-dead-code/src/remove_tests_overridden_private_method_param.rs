@@ -69,7 +69,7 @@ impl Rule for RemoveTestsOverriddenPrivateMethodParam {
             {
                 return true;
             }
-            changed |= remove_private_method_params(arena, node, &imports, overridden_param_indexes);
+            changed |= remove_private_method_params(arena, node, &imports, &HashSet::new(), overridden_param_indexes);
             true
         });
         changed
