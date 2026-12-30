@@ -501,6 +501,7 @@ inline-if-to-explicit-if Rector\CodeQuality\Rector\Expression\InlineIfToExplicit
 inline-is-a-instance-of Rector\CodeQuality\Rector\FuncCall\InlineIsAInstanceOfRector
 inline-stub-property-to-create-stub-method-call Rector\PHPUnit\CodeQuality\Rector\Class_\InlineStubPropertyToCreateStubMethodCallRector
 invokable-command-input-attribute Rector\Symfony\Symfony73\Rector\Class_\InvokableCommandInputAttributeRector
+ip-version-to-constant Rector\Symfony\Symfony52\Rector\Attribute\IpVersionToConstantRector
 is-a-with-string-with-third-argument Rector\CodeQuality\Rector\FuncCall\IsAWithStringWithThirdArgumentRector
 is-countable Rector\Php73\Rector\BooleanOr\IsCountableRector
 is-iterable Rector\Php71\Rector\BooleanOr\IsIterableRector

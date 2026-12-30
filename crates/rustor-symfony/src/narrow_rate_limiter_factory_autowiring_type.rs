@@ -1,10 +1,11 @@
 //! Retypes an autowired RateLimiterFactory, removed as a service type in Symfony 8.0, to RateLimiterFactoryInterface
 //! when only create() is called on it.
 
-use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::Node;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::symfony::{NarrowedType, narrow_autowired_parameters};
 
@@ -19,7 +20,19 @@ const NARROWED: &[(&str, NarrowedType)] = &[(
 
 /// Turns `__construct(private RateLimiterFactory $limiter)` into
 /// `__construct(private \Symfony\Component\RateLimiter\RateLimiterFactoryInterface $limiter)`.
-pub struct NarrowRateLimiterFactoryAutowiringType;
+#[derive(Default)]
+pub struct NarrowRateLimiterFactoryAutowiringType {
+    class_registry: Option<Arc<Registry>>,
+}
+
+impl NarrowRateLimiterFactoryAutowiringType {
+    /// Also finds the controllers whose parent class another file declares.
+    pub fn with_registry(class_registry: Arc<Registry>) -> Self {
+        NarrowRateLimiterFactoryAutowiringType {
+            class_registry: Some(class_registry),
+        }
+    }
+}
 
 impl Rule for NarrowRateLimiterFactoryAutowiringType {
     fn name(&self) -> &'static str {
@@ -27,7 +40,7 @@ impl Rule for NarrowRateLimiterFactoryAutowiringType {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        narrow_autowired_parameters(context.arena, root, NARROWED, &HashSet::new());
+        narrow_autowired_parameters(context, root, NARROWED, self.class_registry.as_deref());
         true
     }
 }
@@ -40,7 +53,7 @@ mod tests {
     #[test]
     fn narrows_a_factory_only_created_from() {
         assert_rule(
-            &NarrowRateLimiterFactoryAutowiringType,
+            &NarrowRateLimiterFactoryAutowiringType::default(),
             "<?php
 use Symfony\\Component\\RateLimiter\\RateLimiterFactory;
 final class SomeService
@@ -91,7 +104,7 @@ final class SomeService
         $registry->add($this->apiLimiter);
     }
 }";
-        assert_rule(&NarrowRateLimiterFactoryAutowiringType, source, source);
+        assert_rule(&NarrowRateLimiterFactoryAutowiringType::default(), source, source);
     }
 
     #[test]
@@ -106,6 +119,29 @@ final class SomeService
     {
     }
 }";
-        assert_rule(&NarrowRateLimiterFactoryAutowiringType, source, source);
+        assert_rule(&NarrowRateLimiterFactoryAutowiringType::default(), source, source);
+    }
+
+    #[test]
+    fn narrows_a_controller_action_only() {
+        let action = |attribute: &str, parameter: &str| {
+            format!(
+                "<?php\nuse Symfony\\Component\\Routing\\Attribute\\Route;\nfinal class SomeController\n{{\n    {attribute}public function run({parameter} $service): void\n    {{\n        $service->create();\n    }}\n}}"
+            )
+        };
+        let old = "\\Symfony\\Component\\RateLimiter\\RateLimiterFactory";
+        assert_rule(
+            &NarrowRateLimiterFactoryAutowiringType::default(),
+            &action("#[Route('/run')] ", old),
+            &action(
+                "#[Route('/run')] ",
+                "\\Symfony\\Component\\RateLimiter\\RateLimiterFactoryInterface",
+            ),
+        );
+        assert_rule(
+            &NarrowRateLimiterFactoryAutowiringType::default(),
+            &action("", old),
+            &action("", old),
+        );
     }
 }

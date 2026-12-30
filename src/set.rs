@@ -1005,6 +1005,7 @@ const SYMFONY_COMPOSER_BASED: &[&str] = &[
     "property-accessor-creation-boolean-to-flags",
     "reflection-extractor-enable-magic-call-extractor",
     "email-mode-to-constant",
+    "ip-version-to-constant",
     "load-validator-metadata-to-attribute",
     "validator-builder-enable-annotation-mapping",
     "kernel-test-case-container-property-deprecation",
