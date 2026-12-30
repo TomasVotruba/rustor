@@ -5,9 +5,10 @@
 //! only trailing params are dropped then; in a final class, a receiver whose
 //! `@param` tag names other classes does not count. A class where the method may be
 //! reached any other way, or a method whose body may read its arguments
-//! without naming them, is left alone.
+//! without naming them, is left alone. So is a method a trait of the class names,
+//! and every method when a trait is not declared in the same file.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use php_parser::ast::{Arena, Node, StmtClass, StmtClassMethod};
 use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
@@ -41,12 +42,16 @@ impl Rule for RemoveUnusedPrivateMethodParam {
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
         let imports = docclass::collect(root);
+        let traits = trait_methods(root);
         let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
             let Node::StmtClass(class) = &*node else {
                 return true;
             };
-            if uses_trait_or_magic_call(class)
+            let Some(trait_names) = used_trait_methods(class, &traits) else {
+                return true;
+            };
+            if has_magic_call(class)
                 // a computed method name may reach any private method
                 || methodusage::collect(Some(&*node), &mut HashSet::new())
                 // so may a `[$this, $name]` callable, invoked with positional arguments
@@ -54,7 +59,7 @@ impl Rule for RemoveUnusedPrivateMethodParam {
             {
                 return true;
             }
-            changed |= remove_private_method_params(arena, node, &imports, unused_params);
+            changed |= remove_private_method_params(arena, node, &imports, &trait_names, unused_params);
             true
         });
         changed
@@ -69,12 +74,63 @@ fn unused_params(method: &StmtClassMethod<'_>) -> (Vec<usize>, HashSet<String>) 
     paramremove::unused_params(method)
 }
 
-/// Runs [`remove_params`] for every private method of the class, one after
-/// the other, reporting whether any method lost a parameter.
+/// The method names each trait of the file declares, calls or holds as a string, in lowercase by the lowercase name of
+/// the trait. Not a trait that may reach a method by another name.
+fn trait_methods(root: &Node<'_>) -> HashMap<String, HashSet<String>> {
+    let mut traits = HashMap::new();
+    nodewalk::inspect(root, &mut |node| {
+        let Node::StmtTrait(declaration) = node else {
+            return true;
+        };
+        let mut names = HashSet::new();
+        let mut is_known = !methodusage::collect(Some(node), &mut names) && !has_dynamic_callable_array(node);
+        for statement in declaration.stmts.iter().flatten() {
+            match statement {
+                Node::StmtTraitUse(_) => is_known = false,
+                Node::StmtClassMethod(method) => {
+                    names.extend(nodeutil::identifier_name(method.name.as_ref()).map(str::to_string));
+                }
+                _ => {}
+            }
+        }
+        if is_known && let Some(name) = attributes_resolved_name(&declaration.attributes) {
+            let names = names.iter().map(|name| method_part(name)).collect();
+            traits.insert(name.trim_start_matches('\\').to_lowercase(), names);
+        }
+        true
+    });
+    traits
+}
+
+/// The names of [`trait_methods`] for the traits the class uses, None when one is unknown or renames a method.
+fn used_trait_methods(class: &StmtClass<'_>, traits: &HashMap<String, HashSet<String>>) -> Option<HashSet<String>> {
+    let mut names = HashSet::new();
+    for statement in class.stmts.iter().flatten() {
+        let Node::StmtTraitUse(used) = statement else {
+            continue;
+        };
+        if used
+            .adaptations
+            .as_ref()
+            .is_some_and(|adaptations| !adaptations.is_empty())
+        {
+            return None;
+        }
+        for used_trait in used.traits.iter().flatten() {
+            let name = resolved_name(used_trait)?.trim_start_matches('\\').to_lowercase();
+            names.extend(traits.get(&name)?.iter().cloned());
+        }
+    }
+    Some(names)
+}
+
+/// Runs [`remove_params`] for every private method of the class but the kept
+/// ones, one after the other, reporting whether any method lost a parameter.
 pub(crate) fn remove_private_method_params<'a>(
     arena: &'a Arena,
     class_node: &mut Node<'a>,
     imports: &Imports,
+    kept: &HashSet<String>,
     select: ParamSelector,
 ) -> bool {
     let count = match &*class_node {
@@ -83,6 +139,15 @@ pub(crate) fn remove_private_method_params<'a>(
     };
     let mut changed = false;
     for index in 0..count {
+        let is_kept = match &*class_node {
+            Node::StmtClass(class) => private_method(class, index)
+                .and_then(|method| nodeutil::identifier_name(method.name.as_ref()))
+                .is_some_and(|name| kept.contains(&name.to_lowercase())),
+            _ => false,
+        };
+        if is_kept {
+            continue;
+        }
         changed |= remove_params(arena, class_node, imports, index, select);
     }
     changed
@@ -366,11 +431,16 @@ fn receiver_calls(class_node: &Node<'_>, imports: &Imports, name: &str) -> (Hash
 /// Whether a string literal may name the method, as a plain `'name'` callable
 /// or a `'self::name'` one.
 fn mentions(value: &str, name: &str) -> bool {
+    method_part(value) == name
+}
+
+/// The method of a `Foo::name` or `name` string, in lowercase.
+fn method_part(value: &str) -> String {
     let lowered = value.to_lowercase();
-    let method = lowered
-        .rfind("::")
-        .map_or(lowered.as_str(), |index| &lowered[index + 2..]);
-    method == name
+    match lowered.rfind("::") {
+        Some(index) => lowered[index + 2..].to_string(),
+        None => lowered,
+    }
 }
 
 /// Whether a nested class calls or names the method.
@@ -494,8 +564,13 @@ fn is_new_std_class(expr: &Node<'_>) -> bool {
 /// Whether the class may call the private method out of sight: from a
 /// property hook, a used trait or `__call`/`__callStatic`.
 pub(crate) fn uses_trait_or_magic_call(class: &StmtClass<'_>) -> bool {
+    let is_trait_use = |statement: &Node<'_>| matches!(statement, Node::StmtTraitUse(_));
+    class.stmts.iter().flatten().any(is_trait_use) || has_magic_call(class)
+}
+
+/// Whether a property hook or `__call`/`__callStatic` may call the private method out of sight.
+fn has_magic_call(class: &StmtClass<'_>) -> bool {
     class.stmts.iter().flatten().any(|statement| match statement {
-        Node::StmtTraitUse(_) => true,
         Node::StmtPropertyList(list) => list.hooks.is_some(),
         Node::StmtClassMethod(method) => nodeutil::identifier_name(method.name.as_ref())
             .is_some_and(|name| name.eq_ignore_ascii_case("__call") || name.eq_ignore_ascii_case("__callstatic")),
@@ -982,6 +1057,33 @@ final class SomeClass
             "<?php\nclass SomeClass\n{\n    use SomeTrait;\n\n    private function map($value, $unused)\n    {\n        return $value;\n    }\n}",
             "<?php\nclass SomeClass\n{\n    use SomeTrait;\n\n    private function map($value, $unused)\n    {\n        return $value;\n    }\n}",
         );
+    }
+
+    #[test]
+    fn drops_a_parameter_a_trait_of_the_file_does_not_need() {
+        let source = |parameters: &str| {
+            format!(
+                "<?php\nnamespace App;\ntrait Formats\n{{\n    abstract private function format($value);\n    public function show()\n    {{\n        return $this->format(1);\n    }}\n}}\nfinal class SomeClass\n{{\n    use Formats;\n\n    private function map({parameters})\n    {{\n        return $value;\n    }}\n}}"
+            )
+        };
+        check(&source("$value, $unused"), &source("$value"));
+    }
+
+    #[test]
+    fn skips_a_method_a_trait_of_the_file_reaches() {
+        let reaching = [
+            "abstract private function map($value, $unused);",
+            "public function run() { return $this->Map(1, 2); }",
+            "public function run() { return array_map([$this, 'map'], [1], [2]); }",
+            "public function run($name) { return $this->$name(1, 2); }",
+            "use Other;",
+        ];
+        for member in reaching {
+            let source = format!(
+                "<?php\ntrait Formats\n{{\n    {member}\n}}\nfinal class SomeClass\n{{\n    use Formats;\n\n    private function map($value, $unused)\n    {{\n        return $value;\n    }}\n}}"
+            );
+            check(&source, &source);
+        }
     }
 
     #[test]
