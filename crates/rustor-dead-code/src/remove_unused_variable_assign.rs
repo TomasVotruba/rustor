@@ -705,7 +705,7 @@ fn has_no_clone_method(signatures: &Collector, class_fqn: &str) -> bool {
 }
 
 /// Whether the file marks anything `#[\NoDiscard]`.
-fn has_no_discard_attribute(root: &Node<'_>) -> bool {
+pub(crate) fn has_no_discard_attribute(root: &Node<'_>) -> bool {
     let mut found = false;
     nodewalk::inspect(root, &mut |node| {
         if let Node::Attribute(attribute) = node

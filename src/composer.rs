@@ -55,8 +55,11 @@ fn release(version: &str) -> Option<Release> {
     Some([major, number(), number()])
 }
 
-/// Whether a release is in a range such as `>=9.0 <11.0`.
+/// Whether a release is in a range such as `>=9.0 <11.0` or `^2.0`, from major version 1 up.
 pub fn satisfies(version: Release, constraint: &str) -> bool {
+    if let Some(lowest) = constraint.strip_prefix('^') {
+        return release(lowest).is_some_and(|lowest| version >= lowest && version[0] == lowest[0]);
+    }
     constraint
         .split_whitespace()
         .all(|bound| match (bound.strip_prefix(">="), bound.strip_prefix('<')) {
@@ -175,6 +178,15 @@ mod tests {
         assert_eq!(lowest_version("8.2.*"), Some(Version::new(8, 2)));
         assert_eq!(lowest_version("^8"), Some(Version::new(8, 0)));
         assert_eq!(lowest_version(">=8.1 <8.5"), Some(Version::new(8, 1)));
+    }
+
+    #[test]
+    fn satisfies_ranges() {
+        assert!(satisfies([2, 72, 0], "^2.0"));
+        assert!(!satisfies([1, 39, 0], "^2.0"));
+        assert!(!satisfies([3, 0, 0], "^2.0"));
+        assert!(satisfies([10, 5, 0], ">=9.0 <11.0"));
+        assert!(!satisfies([11, 0, 0], ">=9.0 <11.0"));
     }
 
     #[test]

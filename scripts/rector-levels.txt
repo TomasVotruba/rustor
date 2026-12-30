@@ -362,6 +362,7 @@ php-version-based RemoveFinfoBufferContextArgRector
 php-version-based NullDebugInfoReturnRector
 php-version-based ColonAfterSwitchCaseRector
 php-version-based ArrayKeyExistsNullToEmptyStringRector
+php-version-based NullArrayOffsetToEmptyStringRector
 php-version-based ChrArgModuloRector
 php-version-based SleepToSerializeRector
 php-version-based OrdSingleByteRector

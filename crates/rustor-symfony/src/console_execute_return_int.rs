@@ -8,21 +8,21 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use php_parser::ast::{
-    Arena, ExprCastInt, ExprPropertyFetch, IntoNode, Node, ScalarLnumber, StmtClass, StmtClassMethod, StmtReturn,
+    Arena, ExprPropertyFetch, IntoNode, Node, ScalarLnumber, StmtClass, StmtClassMethod, StmtReturn,
 };
 use php_parser::token::TokenId;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::cast::cast_int;
 use rustor_base::rule::internal::doctrine::node_address;
 use rustor_base::rule::internal::funccall::is_constant;
 use rustor_base::rule::internal::methodreturn::{
     add_type, always_terminates, collect_returns, contains_yield, type_text,
 };
 use rustor_base::rule::internal::nodeutil::identifier_name;
-use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia, token_comments};
-use rustor_base::rule::internal::precedence;
+use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, token_comments};
 use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::symfony::append_statement;
 use rustor_base::rule::internal::tokens;
@@ -340,27 +340,6 @@ fn integer<'a>(arena: &'a Arena, value: &str, leading: tokens::Trivia<'a>) -> No
 fn replace_with_integer<'a>(arena: &'a Arena, slot: &mut Node<'a>, value: &str) {
     let trivia = leading_token(slot).and_then(|leading| leading.free_floating);
     *slot = integer(arena, value, trivia);
-}
-
-/// Builds `(int) expr`, the cast taking over the leading trivia.
-fn cast_int<'a>(arena: &'a Arena, mut expr: Node<'a>) -> Node<'a> {
-    let mut cast_token = tokens::token(arena, TokenId::T_INT_CAST, "(int)");
-    if let Some(leading) = leading_token(&expr) {
-        cast_token = tokens::with_trivia(arena, cast_token, leading.free_floating);
-        set_leading_trivia(arena, &mut expr, tokens::whitespace(arena, " "));
-    }
-    let mut cast = ExprCastInt {
-        cast_tkn: Some(cast_token),
-        ..Default::default()
-    }
-    .node(arena);
-    if precedence::level(&expr) < precedence::level(&cast) {
-        expr = precedence::wrap(arena, expr);
-    }
-    if let Node::ExprCastInt(typed) = &mut cast {
-        typed.expr = Some(expr);
-    }
-    cast
 }
 
 #[cfg(test)]

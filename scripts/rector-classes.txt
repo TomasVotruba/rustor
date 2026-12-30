@@ -126,6 +126,7 @@ add-tests-void-return-type-where-no-return Rector\TypeDeclaration\Rector\Class_\
 add-try-catch-bool-return-type Rector\TypeDeclaration\Rector\ClassMethod\AddReturnTypeFromTryCatchTypeRector
 add-type-to-const Rector\Php83\Rector\ClassConst\AddTypeToConstRector
 add-union-return-type Rector\TypeDeclaration\Rector\ClassMethod\ReturnUnionTypeRector
+add-unit-string-arg-to-int Rector\Carbon\Rector\MethodCall\AddUnitStringArgToIntRector
 add-var-array-doc-from-constructor-param Rector\TypeDeclarationDocblocks\Rector\Class_\DocblockVarFromParamDocblockInConstructorRector
 add-var-array-doc-from-dim-fetch-assign Rector\TypeDeclarationDocblocks\Rector\Class_\AddVarArrayDocblockFromDimFetchAssignRector
 add-var-array-doc-from-getter-return Rector\TypeDeclarationDocblocks\Rector\Class_\DocblockVarArrayFromGetterReturnRector
@@ -247,6 +248,7 @@ decorate-will-return-map-with-expects-mock Rector\PHPUnit\CodeQuality\Rector\Exp
 definition-alias-set-private-to-set-public Rector\Symfony\Symfony52\Rector\MethodCall\DefinitionAliasSetPrivateToSetPublicRector
 delegate-exception-arguments Rector\PHPUnit\PHPUnit60\Rector\MethodCall\DelegateExceptionArgumentsRector
 depends-annotation-to-attribute Rector\PHPUnit\AnnotationsToAttributes\Rector\ClassMethod\DependsAnnotationWithValueToAttributeRector
+diff-in-explicit-absolute-int Rector\Carbon\Rector\MethodCall\DiffInExplicitAbsoluteIntRector
 direct-instance-over-mock-arg Rector\PHPUnit\CodeQuality\Rector\CallLike\DirectInstanceOverMockArgRector
 direct-return Rector\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector
 dirname-dir-concat-to-direct-path Rector\CodeQuality\Rector\Concat\DirnameDirConcatStringToDirectStringPathRector
@@ -467,6 +469,7 @@ foreach-to-in-array Rector\CodeQuality\Rector\Foreach_\ForeachToInArrayRector
 form-builder-set-data-mapper Rector\Symfony\Symfony52\Rector\MethodCall\FormBuilderSetDataMapperRector
 form-type-get-parent Rector\Symfony\Symfony30\Rector\ClassMethod\FormTypeGetParentRector
 form-type-instance-to-class-const Rector\Symfony\Symfony30\Rector\MethodCall\FormTypeInstanceToClassConstRector
+format-localized-to-translated-format Rector\Carbon\Rector\MethodCall\FormatLocalizedToTranslatedFormatRector
 from-service-public-to-defaults-public Rector\Symfony\Configs\Rector\Closure\FromServicePublicToDefaultsPublicRector
 func-get-args-to-variadic-param Rector\CodingStyle\Rector\ClassMethod\FuncGetArgsToVariadicParamRector
 get-by-symfony-string-to-constructor-injection Rector\Symfony\DependencyInjection\Rector\Class_\GetBySymfonyStringToConstructorInjectionRector
@@ -557,6 +560,7 @@ nested-options-set-default-to-set-options Rector\Symfony\Symfony73\Rector\Method
 new-array-item-concat-assign-to-assign Rector\CodeQuality\Rector\AssignOp\NewArrayItemConcatAssignToAssignRector
 new-static-to-new-self Rector\CodeQuality\Rector\New_\NewStaticToNewSelfRector
 no-setup-with-parent-call-override Rector\PHPUnit\CodeQuality\Rector\ClassMethod\NoSetupWithParentCallOverrideRector
+null-array-offset-to-empty-string Rector\Php85\Rector\ArrayDimFetch\NullArrayOffsetToEmptyStringRector
 null-coalesce-to-coalesce-assign Rector\Php74\Rector\Assign\NullCoalescingOperatorRector
 null-debug-info-return Rector\Php85\Rector\ClassMethod\NullDebugInfoReturnRector
 null-to-strict-int-preg-split-limit-arg Rector\Php81\Rector\FuncCall\NullToStrictIntPregSlitFuncCallLimitArgRector

@@ -5,7 +5,7 @@
 //! property fetch, `&&`, `||`, `??` and a statement carrying a comment stay,
 //! so does a string conversion of what may be an object, as it runs __toString().
 //! A read of an initialized property the class declares goes, unless it may run
-//! __get() or a get hook.
+//! __get() or a get hook. The `(void)` of a dynamic call goes, unless the callee may be `#[\NoDiscard]`.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -25,6 +25,8 @@ use rustor_base::rule::internal::nodewalk::{
     set_leading_trivia, token_text,
 };
 use rustor_base::rule::internal::propertyinit::{has_modifier, variable_name};
+
+use crate::remove_unused_variable_assign::has_no_discard_attribute;
 
 /// Removes expression statements that have no effect.
 #[derive(Default)]
@@ -51,7 +53,11 @@ impl Rule for RemoveDeadStatement {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        let analysis = Analysis::new(root, context.types(root, self.signatures.as_deref()));
+        let analysis = Analysis::new(
+            root,
+            context.types(root, self.signatures.as_deref()),
+            self.signatures.as_deref(),
+        );
         let arena = context.arena;
         let mut changed = false;
         rewrite_statements(root, &mut |statements| changed |= analysis.clean(arena, statements));
@@ -65,18 +71,31 @@ struct Analysis {
     objects: HashSet<usize>,
     /// The property fetches that only read an initialized declared property
     dead_fetches: HashSet<usize>,
+    /// The `(void)` casts of a dynamic call that discards nothing marked `#[\NoDiscard]`
+    needless_voids: HashSet<usize>,
     types: Rc<TypeMap>,
 }
 
 impl Analysis {
-    fn new(root: &Node<'_>, types: Rc<TypeMap>) -> Self {
+    fn new(root: &Node<'_>, types: Rc<TypeMap>, signatures: Option<&Collector>) -> Self {
         let mut objects = HashSet::new();
+        let mut needless_voids = HashSet::new();
+        let has_no_discard = has_no_discard_attribute(root);
         inspect(root, &mut |node| {
             if let Node::ExprArrayDimFetch(dim_fetch) = node
                 && let Some(var) = &dim_fetch.var
                 && types.bound(var).is_some_and(Type::is_object)
             {
                 objects.insert(node_id(var));
+            }
+            if !has_no_discard
+                && let Node::ExprCastVoid(cast) = node
+                && let Some(Node::ExprFunctionCall(call)) = &cast.expr
+                && let Some(callee) = &call.function
+                && !is_name(Some(callee))
+                && !may_be_no_discard(types.bound(callee), signatures)
+            {
+                needless_voids.insert(node_id(node));
             }
             true
         });
@@ -99,6 +118,7 @@ impl Analysis {
         Analysis {
             objects,
             dead_fetches,
+            needless_voids,
             types,
         }
     }
@@ -216,6 +236,9 @@ impl Analysis {
             return Some(living);
         }
         match node {
+            Node::ExprCastVoid(cast) if self.needless_voids.contains(&node_id(node)) => {
+                return self.collect_living(cast.expr.as_ref());
+            }
             Node::ExprArrayDimFetch(dim_fetch) => {
                 if dim_fetch.dim.is_none() || self.may_be_object(dim_fetch.var.as_ref()) {
                     return None;
@@ -570,6 +593,20 @@ fn is_variable_variable(expr: Option<&Node<'_>>) -> bool {
     matches!(expr, Some(Node::ExprVariable(variable)) if !matches!(variable.name, Some(Node::Identifier(_))))
 }
 
+/// Whether calling a value of the type may reach an `__invoke()` marked `#[\NoDiscard]` in another file.
+fn may_be_no_discard(callee: Option<&Type>, signatures: Option<&Collector>) -> bool {
+    callee.is_some_and(|callee| {
+        callee.atoms().iter().any(|atom| match atom {
+            Atom::Class(name) if name.eq_ignore_ascii_case("Closure") => false,
+            Atom::Class(name) => signatures
+                .and_then(|signatures| signatures.method(name, "__invoke"))
+                .is_none_or(|method| method.has_attributes),
+            Atom::Object | Atom::Static | Atom::Intersection(_) => true,
+            _ => false,
+        })
+    })
+}
+
 /// The operand of an operator that runs no user code on it.
 fn unwrap<'t, 'a>(node: &'t Node<'a>) -> Option<Option<&'t Node<'a>>> {
     match node {
@@ -789,6 +826,25 @@ function run($className)
     bar();
 }",
         );
+    }
+
+    #[test]
+    fn unwraps_the_void_cast_of_a_dynamic_call() {
+        check(
+            "<?php\nfinal class A\n{\n    public function __invoke(): int\n    {\n        return 1;\n    }\n\n    public function run(self $service, \\Closure $closure, $unknown): void\n    {\n        // kept comment\n        (void) $service();\n        (void) $closure();\n        (void) $unknown();\n    }\n}",
+            "<?php\nfinal class A\n{\n    public function __invoke(): int\n    {\n        return 1;\n    }\n\n    public function run(self $service, \\Closure $closure, $unknown): void\n    {\n        // kept comment\n        $service();\n        $closure();\n        $unknown();\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_the_void_cast_of_what_may_be_no_discard() {
+        for source in [
+            "<?php\n$closure = #[\\NoDiscard] fn (): int => 1;\n(void) $closure();",
+            "<?php\nfunction run(\\App\\Unknown $service): void\n{\n    (void) $service();\n}",
+            "<?php\nfunction run(object $service): void\n{\n    (void) $service();\n}",
+        ] {
+            check(source, source);
+        }
     }
 
     #[test]

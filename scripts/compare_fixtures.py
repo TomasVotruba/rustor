@@ -124,7 +124,7 @@ def read_package_versions():
     for line in PACKAGE_CONSTRAINTS.read_text().splitlines():
         if not line.startswith("#"):
             rule, package, constraint = line.split(maxsplit=2)
-            versions.setdefault(rule, []).append((package, re.search(r">=(\S+)", constraint)[1]))
+            versions.setdefault(rule, []).append((package, re.search(r"(?:>=|\^)(\S+)", constraint)[1]))
     return versions
 
 

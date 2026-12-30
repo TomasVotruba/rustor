@@ -882,7 +882,7 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         // rustor reads no container dump yet, so only `SomeService::class` lookups resolve
         Box::new(symfony::get_to_constructor_injection::GetToConstructorInjection::new(data.php_version, Some(registry()), service_map())),
         Box::new(symfony::narrow_event_dispatcher_autowiring_type::NarrowEventDispatcherAutowiringType::new()),
-        Box::new(symfony::narrow_json_streamer_autowiring_type::NarrowJsonStreamerAutowiringType),
+        Box::new(symfony::narrow_json_streamer_autowiring_type::NarrowJsonStreamerAutowiringType::with_registry(registry())),
         Box::new(symfony::narrow_rate_limiter_factory_autowiring_type::NarrowRateLimiterFactoryAutowiringType),
         Box::new(symfony::nested_options_set_default_to_set_options::NestedOptionsSetDefaultToSetOptions::with_registry(registry())),
         Box::new(symfony::param_and_env_attribute::ParamAndEnvAttribute),
@@ -1599,6 +1599,19 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             create_function_to_anonymous_function::CreateFunctionToAnonymousFunction::with_version,
         )),
         Box::new(curly_offset_to_square_bracket::CurlyOffsetToSquareBracket),
+        Box::new(add_unit_string_arg_to_int::AddUnitStringArgToInt::with_registry(
+            registry(),
+        )),
+        Box::new(diff_in_explicit_absolute_int::DiffInExplicitAbsoluteInt::with_registry(
+            registry(),
+        )),
+        Box::new(format_localized_to_translated_format::FormatLocalizedToTranslatedFormat::with_registry(registry())),
+        Box::new(
+            null_array_offset_to_empty_string::NullArrayOffsetToEmptyString::with_registry(
+                data.php_version,
+                registry(),
+            ),
+        ),
         Box::new(date_func_call_to_carbon::DateFuncCallToCarbon),
         Box::new(date_time_instance_to_carbon::DateTimeInstanceToCarbon),
         Box::new(date_time_method_call_to_carbon::DateTimeMethodCallToCarbon),

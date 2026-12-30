@@ -1,6 +1,8 @@
 //! Retypes an autowired EventDispatcherInterface of the component, deprecated in Symfony 8.2, to the contracts one
 //! when only dispatch() is called on it.
 
+use std::collections::HashSet;
+
 use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
@@ -50,7 +52,7 @@ impl Rule for NarrowEventDispatcherAutowiringType {
         if !self.enabled {
             return false;
         }
-        narrow_autowired_parameters(context.arena, root, NARROWED);
+        narrow_autowired_parameters(context.arena, root, NARROWED, &HashSet::new());
         true
     }
 }

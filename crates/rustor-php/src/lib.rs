@@ -76,6 +76,7 @@ pub mod myclabs_class_to_enum;
 pub mod myclabs_constructor_call_to_enum_from;
 pub mod myclabs_method_call_to_enum_const;
 pub mod nested_annotation_to_attribute;
+pub mod null_array_offset_to_empty_string;
 pub mod null_coalesce_to_coalesce_assign;
 pub mod null_debug_info_return;
 pub mod null_to_strict_int_preg_split_limit_arg;
