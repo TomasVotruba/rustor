@@ -608,6 +608,24 @@ fn reads_calls_and_properties_on_an_intersection_by_the_class_declaring_them() {
 }
 
 #[test]
+fn reads_a_call_on_a_union_of_classes_declaring_the_method_alike() {
+    let classes = "class A { function name(): string { return ''; } function id(): int { return 1; } function copy(): static { return $this; } }
+        class B { function name(): string { return ''; } function id(): string { return ''; } function copy(): static { return $this; } }";
+    assert_eq!(
+        returned(&format!(
+            "{classes}
+            function name(A|B $value) {{ return $value->name(); }}
+            function id(A|B $value) {{ return $value->id(); }}
+            function copy(A|B $value) {{ return $value->copy(); }}
+            function attributes(\\ReflectionProperty|\\ReflectionMethod $member) {{ return $member->getAttributes(); }}"
+        )),
+        [
+            "string", "int", "static", "string", "string", "static", "string", "-", "-", "array"
+        ]
+    );
+}
+
+#[test]
 fn types_constants_of_the_class() {
     let cases = [
         ("const NAME = 'one';", "string"),

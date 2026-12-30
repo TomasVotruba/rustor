@@ -3260,6 +3260,17 @@ final class Connection
     }
 
     #[test]
+    fn types_a_method_call_on_a_union_of_classes_declaring_it_alike() {
+        // symfony/symfony src/Symfony/Component/Serializer/DependencyInjection/AttributeMetadataPass.php
+        let source = |return_type: &str| {
+            format!(
+                "<?php\nfunction has(\\ReflectionProperty|\\ReflectionMethod $member): bool\n{{\n    return (bool) array_filter(['a'], function (string $attribute) use ($member){return_type} {{\n        return $member->getAttributes($attribute);\n    }});\n}}"
+            )
+        };
+        check(&source(""), &source(": array"));
+    }
+
+    #[test]
     fn leaves_a_native_method_of_an_object_passed_on_untouched() {
         check(
             r#"<?php
