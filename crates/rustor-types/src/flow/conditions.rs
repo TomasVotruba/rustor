@@ -469,6 +469,9 @@ impl<'a> Flow<'a, '_> {
             }
             return (holds, fails);
         }
+        if let Some(split) = self.countable_check(call, &env) {
+            return split;
+        }
         if let Some(place) = self.callable_check(call, &env) {
             let is_callable = |atom: &Atom| *atom == Atom::Callable;
             return self.split(env, place, |known| {
@@ -511,6 +514,51 @@ impl<'a> Flow<'a, '_> {
             name == "array_is_list" || name.ends_with("_exists")
         });
         self.narrow_to(env, place, &checked, &checked, holds_only)
+    }
+
+    /// `is_countable($value)` of a variable only its docblock types, as `int|array|\\Countable`: PHPStan reads it as
+    /// the arrays and `Countable` where it holds, as the other members where it fails.
+    fn countable_check(&self, call: &ExprFunctionCall<'a>, env: &Env<'a>) -> Option<Split<'a>> {
+        let part = single_name_part(call.function.as_ref())?;
+        if !text(part.value).eq_ignore_ascii_case("is_countable") {
+            return None;
+        }
+        let Some([Node::Argument(argument)]) = call.args.as_deref() else {
+            return None;
+        };
+        if argument.name.is_some() || argument.variadic_tkn.is_some() {
+            return None;
+        }
+        let place @ Place::Variable(name) = argument.expr.as_ref().and_then(subject)? else {
+            return None;
+        };
+        let documented = env.documented.get(name)?;
+        if self.known(env, place).is_some() {
+            return None;
+        }
+        let is_countable = |atom: &Atom| {
+            atom.is_array() || matches!(atom, Atom::Class(class) if class.eq_ignore_ascii_case("Countable"))
+        };
+        // another class may be countable or not
+        if documented
+            .atoms()
+            .iter()
+            .any(|atom| atom.is_object() && !is_countable(atom))
+        {
+            return None;
+        }
+        let side = |kept: Type| {
+            let mut env = env.clone();
+            if kept.is_never() {
+                return None;
+            }
+            env.documented.insert(name, kept);
+            Some(env)
+        };
+        Some((
+            side(documented.keep(is_countable)),
+            side(documented.keep(|atom| !is_countable(atom))),
+        ))
     }
 
     /// The variable `is_callable($value)` checks, where it holds a callable or values that never are one: numbers,

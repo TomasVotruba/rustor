@@ -1764,3 +1764,35 @@ fn narrows_by_the_check_a_bool_variable_was_assigned() {
         ]
     );
 }
+
+#[test]
+fn narrows_a_documented_parameter_by_is_countable_and_abs() {
+    let class = |body: &str| {
+        format!("class P {{ /** @param int|array|\\Countable $count */ public function a($count) {{ {body} }} }}")
+    };
+    assert_eq!(
+        documented(&class("if (is_countable($count)) { return $count; } return $count;")),
+        ["array|\\Countable", "int"]
+    );
+    // one path counts, the other leaves the int: PHPStan joins both
+    assert_eq!(
+        documented(&class(
+            "if (is_countable($count)) { $count = count($count); } return $count;"
+        )),
+        ["int"]
+    );
+    assert_eq!(
+        documented(&class(
+            "if (is_countable($count)) { $count = count($count); } return abs($count);"
+        )),
+        ["int<0, max>"]
+    );
+    // another class may be countable or not
+    let other = "class P { /** @param int|\\Foo $count */ public function a($count) { \
+                 if (is_countable($count)) { return $count; } return $count; } }";
+    assert_eq!(documented(other), ["int|\\Foo", "int|\\Foo"]);
+    assert_eq!(
+        documented("function f(float $value) { return abs($value); } function g($value) { return abs($value); }"),
+        ["float", "float|int"]
+    );
+}
