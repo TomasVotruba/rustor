@@ -43,6 +43,8 @@ pub struct TypeMap {
     non_numeric: HashSet<usize>,
     /// The method calls typed by the native return type of a method that returns no template.
     natively_declared_calls: HashSet<usize>,
+    /// The `str_replace()` calls on a subject that may be a string and never an array.
+    replaced_strings: HashSet<usize>,
 }
 
 impl TypeMap {
@@ -64,6 +66,7 @@ impl TypeMap {
             non_numeric: HashSet::new(),
             iterated: HashMap::new(),
             natively_declared_calls: HashSet::new(),
+            replaced_strings: HashSet::new(),
             aside: false,
             last: None,
             class: ClassScope::default(),
@@ -97,6 +100,7 @@ impl TypeMap {
             values: flow.values,
             non_numeric: flow.non_numeric,
             natively_declared_calls: flow.natively_declared_calls,
+            replaced_strings: flow.replaced_strings,
         }
     }
 
@@ -137,6 +141,13 @@ impl TypeMap {
     /// PHPStan would resolve by the generics instead.
     pub fn is_declared_call(&self, expr: &Node<'_>) -> bool {
         self.natively_declared_calls.contains(&node_id(expr))
+    }
+
+    /// Whether the expression is `str_replace()`, `str_ireplace()` or `substr_replace()` on a subject that may be a
+    /// string and never an array, as `?string` or `int|string`. It is typed as declared, `string|array`, as PHPStan
+    /// reads it for a method return type, but PHPStan's extension reads it as `string` for a closure.
+    pub fn replaces_in_string(&self, expr: &Node<'_>) -> bool {
+        self.replaced_strings.contains(&node_id(expr))
     }
 
     /// The one native type of an expression or of its bound, Unknown where the pass proves none or several.
@@ -320,6 +331,7 @@ struct Flow<'a, 's> {
     /// The key and item types of the arrays assigned to a variable, by the id of the assigned expression.
     iterated: HashMap<usize, Items>,
     natively_declared_calls: HashSet<usize>,
+    replaced_strings: HashSet<usize>,
     /// Whether the walk is in code no path reaches, which only gets bounds.
     aside: bool,
     /// Where the last path ended.

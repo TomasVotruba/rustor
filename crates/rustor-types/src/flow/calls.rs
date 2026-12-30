@@ -114,6 +114,11 @@ impl<'a> Flow<'a, '_> {
         }
         // a check of the same call does not narrow it
         if let Some(replacing) = nativefunction::replacing_return_type(expr) {
+            if self.replaces_in_string(name, arguments) {
+                self.replaced_strings.insert(node_id(expr));
+            } else {
+                self.replaced_strings.remove(&node_id(expr));
+            }
             return Type::parse(replacing);
         }
         // in a local or a union PHPStan reads the native signature, whatever the strict flag is
@@ -130,6 +135,26 @@ impl<'a> Flow<'a, '_> {
             return self.project_function_call(name, call);
         };
         self.called(name, Type::parse(known)?)
+    }
+
+    /// Whether the call is `str_replace()`, `str_ireplace()` or `substr_replace()` on a subject that may be a string
+    /// and never an array, as `?string` or `int|string`.
+    fn replaces_in_string(&self, name: &str, arguments: Option<&[Node<'a>]>) -> bool {
+        let position = match name.to_ascii_lowercase().as_str() {
+            "str_replace" | "str_ireplace" => 2,
+            "substr_replace" => 0,
+            _ => return false,
+        };
+        let subject = positional_arguments(arguments.unwrap_or_default())
+            .and_then(|arguments| arguments.get(position)?.expr.as_ref())
+            .and_then(|subject| self.types.get(&node_id(subject)));
+        subject.is_some_and(|subject| {
+            let atoms = subject.atoms();
+            atoms.iter().any(|atom| atom.base() == Atom::String)
+                && !atoms
+                    .iter()
+                    .any(|atom| matches!(atom, Atom::Array(_) | Atom::Iterable(_)))
+        })
     }
 
     /// The parameters of the closure or arrow function a call calls, written there or assigned to the variable called.
