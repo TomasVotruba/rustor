@@ -2927,7 +2927,7 @@ class NodeBuilder implements NodeParentInterface
             // the sign of a call of a callable, mixed to PHPStan
             (
                 "$f = static fn (callable $sort, Item $a) => -$sort($a)",
-                "$f = static fn (callable $sort, Item $a): float|int => -$sort($a)",
+                "$f = static fn (callable $sort, Item $a): int|float => -$sort($a)",
             ),
             (
                 "$f = static fn (callable $sort) => +$sort()",

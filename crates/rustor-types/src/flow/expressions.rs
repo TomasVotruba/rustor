@@ -380,7 +380,7 @@ impl<'a> Flow<'a, '_> {
                 let (left, right) = self.operands(binary.left.as_ref(), binary.right.as_ref());
                 bitwise(&left?, &right?)
             }
-            Node::ExprUnaryMinus(minus) => self.signed_operand(minus.expr.as_ref()).map(negated),
+            Node::ExprUnaryMinus(minus) => self.signed_operand(minus.expr.as_ref()),
             Node::ExprUnaryPlus(plus) => self.signed_operand(plus.expr.as_ref()),
             Node::ExprPreInc(step) => self.step(step.var.as_ref()).1,
             Node::ExprPreDec(step) => self.step(step.var.as_ref()).1,
@@ -1353,9 +1353,6 @@ impl<'a> Flow<'a, '_> {
                     env.closures.insert(name, returned.clone());
                 }
                 if used.ampersand_tkn.is_none() {
-                    if let Some(names) = outer.names.get(name) {
-                        env.names.insert(name, names.clone());
-                    }
                     if let Some(documented) = outer.documented.get(name) {
                         env.documented.insert(name, documented.clone());
                     }
@@ -1585,14 +1582,6 @@ fn signed(known: Type) -> Option<Type> {
         .map(number_atom)
         .collect::<Option<Vec<_>>>()
         .map(|atoms| atoms.into_iter().collect())
-}
-
-/// The number a unary `-` gives: PHPStan names the float first, in whatever order the operand names them.
-fn negated(number: Type) -> Type {
-    match number.atoms() {
-        [Atom::Int, Atom::Float] => [Atom::Float, Atom::Int].into_iter().collect(),
-        _ => number,
-    }
 }
 
 fn math(operator: Math, left: &Type, right: &Type) -> Option<Type> {

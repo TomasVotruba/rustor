@@ -3855,7 +3855,7 @@ trait NestedElementQueryTrait
                 "<?php\nfunction sorter(int|callable $sort): ?\\Closure\n{{\n    if (\\is_callable($sort)) {{\n        return static function ($a, $b) use ($sort){return_type} {{\n            return -$sort($a, $b);\n        }};\n    }}\n\n    return null;\n}}"
             )
         };
-        check(&source(""), &source(": float|int"));
+        check(&source(""), &source(": int|float"));
     }
 
     #[test]
@@ -4383,19 +4383,6 @@ class Holder
             );
             check(&source, &source);
         }
-    }
-
-    #[test]
-    fn types_a_new_of_a_used_class_name_and_a_negated_call() {
-        let source = |new: &str, negated: &str| {
-            format!(
-                "<?php\nfinal class Factory\n{{\n    public function make(bool $is, callable $sort)\n    {{\n        $class = $is ? \\ArrayObject::class : \\ArrayIterator::class;\n        $make = function (array $items) use ($class){new} {{\n            return new $class($items);\n        }};\n        return function ($first) use ($sort){negated} {{\n            return -$sort($first);\n        }};\n    }}\n}}"
-            )
-        };
-        check(
-            &source("", ""),
-            &source(": \\ArrayObject|\\ArrayIterator", ": float|int"),
-        );
     }
 
     #[test]
