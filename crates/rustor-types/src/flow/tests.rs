@@ -620,7 +620,16 @@ fn reads_a_call_on_a_union_of_classes_declaring_the_method_alike() {
             function attributes(\\ReflectionProperty|\\ReflectionMethod $member) {{ return $member->getAttributes(); }}"
         )),
         [
-            "string", "int", "static", "string", "string", "static", "string", "-", "-", "array"
+            "string",
+            "int",
+            "static",
+            "string",
+            "string",
+            "static",
+            "string",
+            "-",
+            "-",
+            "array<\\ReflectionAttribute>"
         ]
     );
 }

@@ -117,7 +117,11 @@ impl RemoveRecasting {
                 let (native, documented) = argument.expr.as_ref().map_or((None, None), known);
                 native != documented
             });
-            if is_documented {
+            // as Rector does, only for a function declaring no type, e.g. `end()` or `max()`, not `abs()`
+            let is_declared = nativefunction::return_type(operand)
+                .or_else(|| nativefunction::union_return_type(operand))
+                .is_some();
+            if is_documented && !is_declared {
                 return Kind::Unknown;
             }
             known(operand).1.map_or(Kind::Unknown, Type::kind)
