@@ -1,9 +1,9 @@
 //! Drops the variable of a `catch (E $e)` when nothing in the same function
-//! scope reads it, leaving the PHP 8.0 `catch (E)` form. A scope reaching
-//! variables by a runtime name keeps every one, and code outside a function is
-//! left alone.
+//! scope reads it, leaving the PHP 8.0 `catch (E)` form. Another catch setting
+//! the same variable reads its own exception. A scope reaching variables by a
+//! runtime name keeps every one, and code outside a function is left alone.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use php_parser::ast::{ExprFunctionCall, Node, StmtCatch};
 use php_parser::token::TokenId;
@@ -79,65 +79,87 @@ fn process_scope(scope: &mut Node<'_>) -> bool {
 fn removable_catches(scope: &Node<'_>) -> HashSet<usize> {
     let mut caught_vars = HashSet::new();
     let mut catches = Vec::new();
-    let mut read_count: HashMap<&str, usize> = HashMap::new();
-    let mut compacted: HashSet<&str> = HashSet::new();
-    let mut dynamic_access = false;
     inspect(scope, &mut |node| {
+        if let Node::StmtCatch(catch) = node
+            && let Some(variable) = catch.var.as_ref()
+            && let Some(name) = caught_name(catch)
+        {
+            caught_vars.insert(variable as *const Node<'_> as usize);
+            catches.push((&**catch, name, variable));
+        }
+        true
+    });
+    catches
+        .into_iter()
+        .filter(|(catch, name, variable)| !has_comment(variable) && !is_read(scope, catch, name, &caught_vars))
+        .map(|(catch, _, _)| catch as *const StmtCatch<'_> as usize)
+        .collect()
+}
+
+/// Whether the scope may read the variable the catch sets.
+fn is_read<'a>(scope: &Node<'a>, catch: &StmtCatch<'a>, name: &str, caught_vars: &HashSet<usize>) -> bool {
+    let mut read = false;
+    inspect(scope, &mut |node| {
+        if read {
+            return false;
+        }
         match node {
-            Node::ExprFunctionCall(call) => {
-                let function = single_name_part(call.function.as_ref())
-                    .map(|part| text(part.value).to_lowercase())
-                    .unwrap_or_default();
-                match function.as_str() {
-                    "compact" => match compacted_names(call) {
-                        Some(names) => compacted.extend(names),
-                        None => dynamic_access = true,
-                    },
-                    "extract" | "get_defined_vars" | "parse_str" => dynamic_access = true,
-                    _ => {}
-                }
+            // sets the variable itself, so a read inside never gets the exception of the given catch
+            Node::StmtCatch(other) if caught_name(other) == Some(name) && !contains(node, catch) => return false,
+            Node::ExprVariable(variable) if !caught_vars.contains(&(node as *const Node<'_> as usize)) => {
+                read = identifier_name(variable.name.as_ref()).is_none_or(|read_name| read_name == name);
             }
+            Node::ExprFunctionCall(call) => read = call_reads(call, name),
             Node::ExprEval(_)
             | Node::ExprInclude(_)
             | Node::ExprIncludeOnce(_)
             | Node::ExprRequire(_)
-            | Node::ExprRequireOnce(_) => dynamic_access = true,
-            Node::StmtCatch(catch) => {
-                if let Some(variable @ Node::ExprVariable(expr_variable)) = catch.var.as_ref()
-                    && let Some(name) = identifier_name(expr_variable.name.as_ref())
-                {
-                    caught_vars.insert(variable as *const Node<'_> as usize);
-                    catches.push((&**catch as *const StmtCatch<'_> as usize, name, variable));
-                }
-            }
-            Node::ExprVariable(variable) if !caught_vars.contains(&(node as *const Node<'_> as usize)) => {
-                match identifier_name(variable.name.as_ref()) {
-                    Some(name) => *read_count.entry(name).or_default() += 1,
-                    None => dynamic_access = true,
-                }
-            }
+            | Node::ExprRequireOnce(_) => read = true,
             _ => {}
         }
-        true
+        !read
     });
-    if dynamic_access {
-        return HashSet::new();
+    read
+}
+
+/// Whether a function call may read the variable by its runtime name.
+fn call_reads(call: &ExprFunctionCall<'_>, name: &str) -> bool {
+    let function = single_name_part(call.function.as_ref())
+        .map(|part| text(part.value).to_lowercase())
+        .unwrap_or_default();
+    match function.as_str() {
+        "compact" => compacted_names(call).is_none_or(|names| names.contains(&name.trim_start_matches('$'))),
+        "extract" | "get_defined_vars" => true,
+        // given a result array, it writes no local variable
+        "parse_str" => call.args.as_ref().is_none_or(|args| args.len() < 2),
+        _ => false,
     }
-    catches
-        .into_iter()
-        .filter(|(_, name, variable)| {
-            read_count.get(name).copied().unwrap_or_default() == 0
-                && !compacted.contains(name.trim_start_matches('$'))
-                && leading_token(variable).is_some_and(|leading| {
-                    !leading
-                        .free_floating
-                        .unwrap_or_default()
-                        .iter()
-                        .any(|trivia| trivia.id == TokenId::T_COMMENT || trivia.id == TokenId::T_DOC_COMMENT)
-                })
-        })
-        .map(|(address, _, _)| address)
-        .collect()
+}
+
+fn contains<'a>(node: &Node<'a>, catch: &StmtCatch<'a>) -> bool {
+    let mut found = false;
+    inspect(node, &mut |node| {
+        found |= matches!(node, Node::StmtCatch(inner) if std::ptr::eq(&**inner, catch));
+        !found
+    });
+    found
+}
+
+fn caught_name<'a>(catch: &StmtCatch<'a>) -> Option<&'a str> {
+    match catch.var.as_ref() {
+        Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()),
+        _ => None,
+    }
+}
+
+fn has_comment(variable: &Node<'_>) -> bool {
+    leading_token(variable).is_none_or(|leading| {
+        leading
+            .free_floating
+            .unwrap_or_default()
+            .iter()
+            .any(|trivia| trivia.id == TokenId::T_COMMENT || trivia.id == TokenId::T_DOC_COMMENT)
+    })
 }
 
 /// The variables a `compact()` call reads, when all its arguments are plain strings.
@@ -242,6 +264,51 @@ mod tests {
     #[test]
     fn keeps_a_variable_when_the_scope_uses_a_variable_variable() {
         let source = "<?php function run($name) { try { work(); } catch (E $exception) { log($$name); } }";
+        assert_case(source, source);
+    }
+
+    #[test]
+    fn removes_a_variable_only_another_catch_reads() {
+        assert_case(
+            "<?php function run() { try { work(); } catch (A $e) { log($e); } try { work(); } catch (B $e) {} }",
+            "<?php function run() { try { work(); } catch (A $e) { log($e); } try { work(); } catch (B) {} }",
+        );
+        assert_case(
+            "<?php function run() { try { work(); } catch (A $e) {} catch (B $e) { log($e); } }",
+            "<?php function run() { try { work(); } catch (A) {} catch (B $e) { log($e); } }",
+        );
+    }
+
+    #[test]
+    fn removes_a_variable_of_a_catch_in_the_try_of_a_reading_catch() {
+        assert_case(
+            "<?php function run() { try { try { work(); } catch (A $e) {} } catch (B $e) { log($e); } }",
+            "<?php function run() { try { try { work(); } catch (A) {} } catch (B $e) { log($e); } }",
+        );
+    }
+
+    #[test]
+    fn removes_a_variable_only_a_catch_nested_inside_reads() {
+        assert_case(
+            "<?php function run() { try { work(); } catch (A $e) { try { retry(); } catch (B $e) { log($e); } } }",
+            "<?php function run() { try { work(); } catch (A) { try { retry(); } catch (B $e) { log($e); } } }",
+        );
+    }
+
+    #[test]
+    fn keeps_a_variable_the_enclosing_catch_reads_later() {
+        let source =
+            "<?php function run() { try { work(); } catch (A $e) { try { retry(); } catch (B $e) {} log($e); } }";
+        assert_case(source, source);
+    }
+
+    #[test]
+    fn removes_a_variable_next_to_parse_str_with_a_result() {
+        assert_case(
+            "<?php function run($query) { try { parse_str($query, $params); } catch (E $e) {} }",
+            "<?php function run($query) { try { parse_str($query, $params); } catch (E) {} }",
+        );
+        let source = "<?php function run($query) { try { parse_str($query); } catch (E $e) {} }";
         assert_case(source, source);
     }
 
