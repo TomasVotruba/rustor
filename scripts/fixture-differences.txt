@@ -1,4 +1,7 @@
 rector-phpunit/tests/Issues/PHPUnit10DataProvider/Fixture/some_test.php.inc
+rector-src/rules-tests/DeadCode/Rector/ClassMethod/RemoveUnusedPrivateMethodParameterRector/Fixture/remove_param_not_required_by_trait.php.inc
+rector-src/rules-tests/DeadCode/Rector/FunctionLike/NarrowWideUnionReturnTypeRector/Fixture/skip_variable_after_dynamic_call.php.inc
+rector-src/rules-tests/TypeDeclaration/Rector/Closure/ClosureReturnTypeRector/Fixture/skip_variable_after_dynamic_call.php.inc
 rector-src/rules-tests/TypeDeclaration/Rector/StmtsAwareInterface/SafeDeclareStrictTypesRector/Fixture/throw_after_exhaustive_switch_in_property_hook.php.inc
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_arg_value.php.inc
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_attribute_value.php.inc
