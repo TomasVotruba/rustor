@@ -86,6 +86,14 @@ impl<'a> Flow<'a, '_> {
     }
 
     fn narrow(&mut self, condition: &Node<'a>, env: Option<Env<'a>>) -> Split<'a> {
+        let (mut holds, fails) = self.narrow_checked(condition, env);
+        if let (Some(holds), Some(place)) = (&mut holds, non_empty_check(condition)) {
+            holds.prove_non_empty(place);
+        }
+        (holds, fails)
+    }
+
+    fn narrow_checked(&mut self, condition: &Node<'a>, env: Option<Env<'a>>) -> Split<'a> {
         let Some(env) = env else {
             return (None, None);
         };
@@ -121,6 +129,9 @@ impl<'a> Flow<'a, '_> {
                     }
                 }
             }
+            if let Some(holds) = &mut holds {
+                holds.prove_non_empty(place);
+            }
             return (holds, fails);
         }
         if let Some(place) = nullsafe_object(condition) {
@@ -145,7 +156,14 @@ impl<'a> Flow<'a, '_> {
                 (other, null)
             }
             Node::ExprEmpty(empty) => match empty.expr.as_ref().and_then(subject) {
-                Some(place) => self.split(env, place, |known| (known.map(Type::falsy), known.map(Type::truthy))),
+                Some(place) => {
+                    let (holds, mut fails) =
+                        self.split(env, place, |known| (known.map(Type::falsy), known.map(Type::truthy)));
+                    if let Some(fails) = &mut fails {
+                        fails.prove_non_empty(place);
+                    }
+                    (holds, fails)
+                }
                 None => both(env),
             },
             Node::ExprIsset(isset) => {
@@ -842,6 +860,64 @@ fn subject<'a>(expr: &Node<'a>) -> Option<Place<'a>> {
         Node::ExprArrayDimFetch(_) => Place::item(expr),
         _ => Place::of(expr),
     }
+}
+
+/// The variable a check proves a non-empty array where it holds: `$items !== []`, `count($items) > 0` and alike.
+fn non_empty_check<'a>(condition: &Node<'a>) -> Option<Place<'a>> {
+    let is_empty_array = |node: &Node<'a>| match node {
+        Node::ExprArray(array) => array.items.as_deref().unwrap_or_default().is_empty(),
+        _ => false,
+    };
+    let is_int =
+        |node: &Node<'a>, value: &str| matches!(node, Node::ScalarLnumber(_)) && literal_of(node).value == value;
+    let (left, right) = match condition {
+        Node::ExprBinaryNotIdentical(binary) => (binary.left.as_ref()?, binary.right.as_ref()?),
+        Node::ExprBinaryNotEqual(binary) => (binary.left.as_ref()?, binary.right.as_ref()?),
+        Node::ExprBinaryGreater(binary) => {
+            let (left, right) = (binary.left.as_ref()?, binary.right.as_ref()?);
+            return is_int(right, "0").then(|| counted(left)).flatten();
+        }
+        Node::ExprBinarySmaller(binary) => {
+            let (left, right) = (binary.left.as_ref()?, binary.right.as_ref()?);
+            return is_int(left, "0").then(|| counted(right)).flatten();
+        }
+        Node::ExprBinaryGreaterOrEqual(binary) => {
+            let (left, right) = (binary.left.as_ref()?, binary.right.as_ref()?);
+            return is_int(right, "1").then(|| counted(left)).flatten();
+        }
+        Node::ExprBinarySmallerOrEqual(binary) => {
+            let (left, right) = (binary.left.as_ref()?, binary.right.as_ref()?);
+            return is_int(left, "1").then(|| counted(right)).flatten();
+        }
+        _ => return None,
+    };
+    for (checked, other) in [(left, right), (right, left)] {
+        if is_empty_array(other) {
+            return Place::of(checked).filter(|place| matches!(place, Place::Variable(_)));
+        }
+        if is_int(other, "0") {
+            return counted(checked);
+        }
+    }
+    None
+}
+
+/// The variable a `count()` or `sizeof()` call counts.
+fn counted<'a>(expr: &Node<'a>) -> Option<Place<'a>> {
+    let Node::ExprFunctionCall(call) = expr else {
+        return None;
+    };
+    let name = text(single_name_part(call.function.as_ref())?.value);
+    if !name.eq_ignore_ascii_case("count") && !name.eq_ignore_ascii_case("sizeof") {
+        return None;
+    }
+    let [Node::Argument(argument)] = call.args.as_deref()? else {
+        return None;
+    };
+    if argument.name.is_some() || argument.variadic_tkn.is_some() {
+        return None;
+    }
+    Place::of(argument.expr.as_ref()?).filter(|place| matches!(place, Place::Variable(_)))
 }
 
 /// The variable or property a nullsafe fetch or call reads from.

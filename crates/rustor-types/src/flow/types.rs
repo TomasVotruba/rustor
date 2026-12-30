@@ -34,6 +34,8 @@ pub enum Atom {
 pub struct Items {
     pub key: Option<Type>,
     pub value: Option<Type>,
+    /// A `non-empty-array` or `non-empty-list`, PHPStan's intersection with an accessory type.
+    pub non_empty: bool,
 }
 
 impl Atom {
@@ -126,7 +128,9 @@ impl Items {
             (None, Some(_)) => false,
             (Some(known), Some(other)) => known.is_subtype_of(other),
         };
-        items.is_some_and(|items| fits(&items.key, &other.key) && fits(&items.value, &other.value))
+        items.is_some_and(|items| {
+            (items.non_empty || !other.non_empty) && fits(&items.key, &other.key) && fits(&items.value, &other.value)
+        })
     }
 
     /// The items of both, any where either takes any.
@@ -139,6 +143,7 @@ impl Items {
         Some(Rc::new(Items {
             key: join(&left.key, &right.key),
             value: join(&left.value, &right.value),
+            non_empty: left.non_empty && right.non_empty,
         }))
     }
 
@@ -306,11 +311,13 @@ impl Type {
                 Atom::Array(Some(items)) => Atom::Array(Some(Rc::new(Items {
                     key: swap(&items.key)?,
                     value: swap(&items.value)?,
+                    non_empty: items.non_empty,
                 })))
                 .into(),
                 Atom::Iterable(Some(items)) => Atom::Iterable(Some(Rc::new(Items {
                     key: swap(&items.key)?,
                     value: swap(&items.value)?,
+                    non_empty: false,
                 })))
                 .into(),
                 atom => atom.clone().into(),
@@ -350,7 +357,36 @@ impl Type {
                 atom => truthy.push(atom.clone()),
             }
         }
-        Type(truthy)
+        Type(truthy).non_empty()
+    }
+
+    /// The type with each array of known items proven to hold one at least.
+    pub fn non_empty(&self) -> Type {
+        let atoms = self.0.iter().map(|atom| match atom {
+            Atom::Array(Some(items)) if !items.non_empty => Atom::Array(Some(Rc::new(Items {
+                non_empty: true,
+                ..(**items).clone()
+            }))),
+            atom => atom.clone(),
+        });
+        Type(atoms.collect())
+    }
+
+    /// The type without the proof that its arrays hold an item.
+    pub fn maybe_empty(&self) -> Type {
+        let atoms = self.0.iter().map(|atom| match atom {
+            Atom::Array(Some(items)) if items.non_empty => Atom::Array(Some(Rc::new(Items {
+                non_empty: false,
+                ..(**items).clone()
+            }))),
+            atom => atom.clone(),
+        });
+        Type(atoms.collect())
+    }
+
+    /// The type as Rector's `getType` reads it: a non-empty array alone is an array of mixed.
+    pub fn corrected(&self) -> Option<Type> {
+        matches!(self.0.as_slice(), [Atom::Array(Some(items))] if items.non_empty).then(|| Atom::ARRAY.into())
     }
 
     /// What is left once `=== $value` fails: an int is split into the ranges around the value, as in PHPStan.
@@ -434,7 +470,8 @@ impl Type {
                     continue;
                 }
                 Atom::Array(Some(items)) => {
-                    members.push(format!("array{}", items.generic()));
+                    let name = if items.non_empty { "non-empty-array" } else { "array" };
+                    members.push(format!("{name}{}", items.generic()));
                     continue;
                 }
                 Atom::Iterable(Some(items)) => {
@@ -576,7 +613,10 @@ impl<'s> Parser<'s, '_> {
                 Atom::ClassString(Some(Rc::from((self.resolve)(class).trim_start_matches('\\'))))
             }
             "class-string" => Atom::ClassString(None),
-            "array" | "non-empty-array" if self.eat("<") => Atom::Array(Some(Rc::new(self.items()?))),
+            "array" | "non-empty-array" if self.eat("<") => Atom::Array(Some(Rc::new(Items {
+                non_empty: lowered == "non-empty-array",
+                ..self.items()?
+            }))),
             "array" if self.eat("{") => Atom::Array(Some(Rc::new(self.shape()?))),
             "array" | "non-empty-array" => Atom::ARRAY,
             "list" | "non-empty-list" if self.eat("<") => {
@@ -587,11 +627,13 @@ impl<'s> Parser<'s, '_> {
                 Atom::Array(Some(Rc::new(Items {
                     key: Some(Atom::Int.into()),
                     value: items.value,
+                    non_empty: lowered == "non-empty-list",
                 })))
             }
             "list" | "non-empty-list" => Atom::Array(Some(Rc::new(Items {
                 key: Some(Atom::Int.into()),
                 value: None,
+                non_empty: false,
             }))),
             "iterable" if self.eat("<") => Atom::Iterable(Some(Rc::new(self.items()?))),
             "iterable" => Atom::ITERABLE,
@@ -610,6 +652,7 @@ impl<'s> Parser<'s, '_> {
             member = Atom::Array(Some(Rc::new(Items {
                 key: None,
                 value: Some(member),
+                non_empty: false,
             })))
             .into();
         }
@@ -647,11 +690,13 @@ impl<'s> Parser<'s, '_> {
             Items {
                 key: first,
                 value: self.union()?,
+                non_empty: false,
             }
         } else {
             Items {
                 key: None,
                 value: first,
+                non_empty: false,
             }
         };
         self.eat(">").then_some(items)
@@ -692,7 +737,11 @@ impl<'s> Parser<'s, '_> {
                 break;
             }
         }
-        self.eat("}").then_some(Items { key, value: value? })
+        self.eat("}").then_some(Items {
+            key,
+            value: value?,
+            non_empty: false,
+        })
     }
 }
 

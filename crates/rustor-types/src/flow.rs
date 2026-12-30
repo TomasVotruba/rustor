@@ -45,6 +45,8 @@ pub struct TypeMap {
     natively_declared_calls: HashSet<usize>,
     /// The `str_replace()` calls on a subject that may be a string and never an array.
     replaced_strings: HashSet<usize>,
+    /// The expressions of a non-empty array type, which Rector reads as an array of mixed.
+    non_empty: HashSet<usize>,
 }
 
 impl TypeMap {
@@ -92,6 +94,15 @@ impl TypeMap {
         };
         flow.statement(root);
         flow.attributes(root);
+        let mut non_empty = HashSet::new();
+        for map in [&mut flow.types, &mut flow.bounds, &mut flow.documented] {
+            for (id, known) in map.iter_mut() {
+                if let Some(corrected) = known.corrected() {
+                    *known = corrected;
+                    non_empty.insert(*id);
+                }
+            }
+        }
         TypeMap {
             types: flow.types,
             maybe_undefined: flow.maybe_undefined,
@@ -101,6 +112,15 @@ impl TypeMap {
             non_numeric: flow.non_numeric,
             natively_declared_calls: flow.natively_declared_calls,
             replaced_strings: flow.replaced_strings,
+            non_empty,
+        }
+    }
+
+    /// Whether the pass proved a non-empty array, which it gives as an array of mixed, as Rector's `getType` does.
+    pub fn is_non_empty_array(&self, expr: &Node<'_>) -> bool {
+        match expr {
+            Node::ExprBrackets(brackets) => brackets.expr.as_ref().is_some_and(|expr| self.is_non_empty_array(expr)),
+            _ => self.non_empty.contains(&node_id(expr)),
         }
     }
 
@@ -638,6 +658,21 @@ impl<'a> Env<'a> {
             Some(bound) => self.bounds.insert(name, bound),
             None => self.bounds.remove(name),
         };
+    }
+
+    /// Notes that a variable holds a non-empty array, in what PHPStan reads it as too.
+    fn prove_non_empty(&mut self, place: Place<'a>) {
+        let Place::Variable(name) = place else {
+            return;
+        };
+        if let Some(known) = self.variables.get(name) {
+            let proven = known.non_empty();
+            self.variables.insert(name, proven);
+        }
+        if let Some(documented) = self.documented.get(name) {
+            let proven = documented.non_empty();
+            self.documented.insert(name, proven);
+        }
     }
 
     /// Narrows a place; None stops knowing it.

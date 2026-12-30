@@ -722,6 +722,7 @@ impl<'a> Flow<'a, '_> {
                     let items = Items {
                         key: Type::parse("int|string"),
                         value: Some(item),
+                        non_empty: false,
                     };
                     env.documented.insert(name, Atom::Array(Some(Rc::new(items))).into());
                 }

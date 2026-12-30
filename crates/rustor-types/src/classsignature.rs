@@ -137,6 +137,8 @@ pub struct Method {
     pub doc_return_array_items: String,
     /// The native type of the keys of the array documented so, `int` of a list; empty for any key or none known.
     pub doc_return_array_keys: String,
+    /// Set when that array is a `non-empty-array` or `non-empty-list`.
+    pub doc_return_non_empty: bool,
     /// For a function, the `@phpstan-return`, `@psalm-return` or `@return`
     /// type as written, generics and shapes kept; empty when absent.
     pub raw_doc_return_type: String,

@@ -827,6 +827,7 @@ impl<'a> Flow<'a, '_> {
         let written: Type = Atom::Array(Some(Rc::new(Items {
             key,
             value: Some(value),
+            non_empty: false,
         })))
         .into();
         if let Some(env) = &mut self.env {
@@ -864,6 +865,7 @@ impl<'a> Flow<'a, '_> {
                     Atom::Array(Some(Rc::new(Items {
                         key: Some(Type::never()),
                         value: Some(Type::never()),
+                        non_empty: false,
                     })))
                     .into()
                 }
@@ -881,6 +883,7 @@ impl<'a> Flow<'a, '_> {
         let items = Items {
             key: Some(keys?),
             value: Some(values),
+            non_empty: false,
         };
         Some(Atom::Array(Some(Rc::new(items))).into())
     }

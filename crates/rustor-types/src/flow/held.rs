@@ -30,6 +30,7 @@ impl<'a> Flow<'a, '_> {
         let empty = Items {
             key: Some(Type::never()),
             value: Some(Type::never()),
+            non_empty: false,
         };
         let documented = self
             .documented_value(value)
@@ -134,6 +135,7 @@ impl<'a> Flow<'a, '_> {
                 value.map(|value| Items {
                     key: Some(Atom::Int.into()),
                     value: Some(value),
+                    non_empty: false,
                 })
             }
             _ => None,
@@ -264,7 +266,11 @@ impl<'a> Flow<'a, '_> {
             key = key.zip(item_key).map(|(known, item)| known.union(&item));
             value = value.zip(item_value).map(|(known, item)| known.union(&item));
         }
-        (!is_empty && (key.is_some() || value.is_some())).then_some(Items { key, value })
+        (!is_empty && (key.is_some() || value.is_some())).then_some(Items {
+            key,
+            value,
+            non_empty: false,
+        })
     }
 
     /// What a call of a variable returns: what the closure it holds returns, or when every function name it may hold
@@ -369,6 +375,7 @@ impl<'a> Flow<'a, '_> {
             Atom::Array(Some(Rc::new(Items {
                 key: Some(Atom::Int.into()),
                 value: Some(keys),
+                non_empty: false,
             })))
             .into(),
         )
@@ -400,6 +407,7 @@ impl<'a> Flow<'a, '_> {
                 .filter(|value| !value.is_never() && is_key(value))
                 .map(|value| value.base()),
             value: Some(key.unwrap_or_else(|| Type::from(Atom::Int).union(&Atom::String.into()))),
+            non_empty: false,
         };
         Some(Atom::Array(Some(Rc::new(items))).into())
     }
@@ -467,6 +475,7 @@ impl<'a> Flow<'a, '_> {
         let items = Items {
             key: Some(Atom::Int.into()),
             value: items.value.clone(),
+            non_empty: false,
         };
         Some(Atom::Array(Some(Rc::new(items))).into())
     }
@@ -515,6 +524,7 @@ fn built(key: Option<Type>, value: Type) -> Type {
     Atom::Array(Some(Rc::new(Items {
         key,
         value: Some(value),
+        non_empty: false,
     })))
     .into()
 }
@@ -587,6 +597,7 @@ pub(super) fn mapped(value: &Node<'_>) -> Option<Type> {
         let items = Items {
             key: None,
             value: Some(item),
+            non_empty: false,
         };
         Atom::Array(Some(Rc::new(items))).into()
     })

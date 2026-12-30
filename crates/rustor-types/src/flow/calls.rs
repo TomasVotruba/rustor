@@ -359,6 +359,7 @@ impl<'a> Flow<'a, '_> {
                     let returned: Type = Atom::Array(Some(Rc::new(Items {
                         key: None,
                         value: Some(items),
+                        non_empty: false,
                     })))
                     .into();
                     self.declared_call = Some(returned.clone());
@@ -397,6 +398,7 @@ impl<'a> Flow<'a, '_> {
                 Atom::Array(Some(Rc::new(Items {
                     key: Some(Atom::Int.into()),
                     value: Some(Atom::class(&receiver.class_name).into()),
+                    non_empty: false,
                 })))
                 .into(),
             );
@@ -405,7 +407,7 @@ impl<'a> Flow<'a, '_> {
         if let Some(classes) = declared.and_then(documented_classes) {
             return Some(classes);
         }
-        let (key, items) = match declared {
+        let (key, items, non_empty) = match declared {
             Some(declared) if declared.doc_return_array_items.is_empty() => {
                 if let Some(templated) = &declared.doc_return_templated {
                     return self.templated_return(templated, arguments);
@@ -424,24 +426,31 @@ impl<'a> Flow<'a, '_> {
                 (
                     Type::parse(&inherited.doc_return_array_keys),
                     Type::parse(&inherited.doc_return_array_items)?,
+                    inherited.doc_return_non_empty,
                 )
             }
             Some(declared) => (
                 Type::parse(&declared.doc_return_array_keys),
                 Type::parse(&declared.doc_return_array_items)?,
+                declared.doc_return_non_empty,
             ),
             None => {
                 let owner = signatures.builtin_method_owner(&receiver.class_name, name)?;
                 if let Some(item) = nativefunction::method_array_item_type(&owner, name) {
                     return Some(array_of(Atom::class(item)).union(&Type::parse("false|null")?));
                 }
-                (None, Type::parse(nativefunction::method_array_items(&owner, name)?)?)
+                (
+                    None,
+                    Type::parse(nativefunction::method_array_items(&owner, name)?)?,
+                    false,
+                )
             }
         };
         Some(
             Atom::Array(Some(Rc::new(Items {
                 key,
                 value: Some(items),
+                non_empty,
             })))
             .into(),
         )
@@ -1181,6 +1190,7 @@ fn array_of(item: Atom) -> Type {
     Atom::Array(Some(Rc::new(Items {
         key: None,
         value: Some(item.into()),
+        non_empty: false,
     })))
     .into()
 }

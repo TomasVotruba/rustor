@@ -34,6 +34,7 @@ pub(super) fn record_doc_return(method: &mut Method, node: &StmtClassMethod<'_>,
             .unwrap_or_default();
         if !method.doc_return_array_items.is_empty() {
             method.doc_return_array_keys = returned.and_then(array_keys).unwrap_or_default();
+            method.doc_return_non_empty = returned.is_some_and(|type_text| type_text.trim().starts_with("non-empty-"));
         }
     }
     let returned = tag_type_text(doc, "@return");
@@ -465,8 +466,17 @@ pub(super) fn record_property_var_types(
         };
         flow::Type::parse_doc(type_text, &keep).map(|generic| generic.members().join("|"))
     });
+    // PHPStan reads a readonly property by what the constructor assigns it, Rector a non-empty array as mixed items
+    let is_readonly = declared.is_readonly || has_modifier_in(list.modifiers.as_deref(), "readonly");
     let documented = bound
         .and_then(|type_text| flow::Type::parse_doc(&type_text, &resolve))
+        .map(|documented| {
+            if is_readonly {
+                documented.maybe_empty()
+            } else {
+                documented
+            }
+        })
         .map(|documented| documented.members().join("|"));
     for property in list.props.iter().flatten() {
         if let Node::StmtProperty(property) = property
