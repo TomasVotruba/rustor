@@ -882,7 +882,7 @@ pub fn symfony_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         // rustor reads no container dump yet, so only `SomeService::class` lookups resolve
         Box::new(symfony::get_to_constructor_injection::GetToConstructorInjection::new(data.php_version, Some(registry()), service_map())),
         Box::new(symfony::narrow_event_dispatcher_autowiring_type::NarrowEventDispatcherAutowiringType::new()),
-        Box::new(symfony::narrow_json_streamer_autowiring_type::NarrowJsonStreamerAutowiringType),
+        Box::new(symfony::narrow_json_streamer_autowiring_type::NarrowJsonStreamerAutowiringType::with_registry(registry())),
         Box::new(symfony::narrow_rate_limiter_factory_autowiring_type::NarrowRateLimiterFactoryAutowiringType),
         Box::new(symfony::nested_options_set_default_to_set_options::NestedOptionsSetDefaultToSetOptions::with_registry(registry())),
         Box::new(symfony::param_and_env_attribute::ParamAndEnvAttribute),

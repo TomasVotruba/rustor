@@ -4,7 +4,8 @@
 Usage: scripts/compare_output.py <rustor-binary> <rector-binary> <corpus-dir> [--jobs 2]
 
 Applies the rules, a group of them at a time, with both tools, to copies of <corpus-dir>/src and compares
-every file. Fails when a single file differs, naming the rules of its group.
+every file. Fails when a single file differs, naming the rules of its group. A `@return $this` only rustor keeps
+is no difference, see "Rector parity" in the README.
 """
 
 import argparse
@@ -88,6 +89,12 @@ def php_files(directory):
     return {str(path.relative_to(directory)): path.read_bytes() for path in directory.rglob("*.php")}
 
 
+def is_kept_this_tag(rector_lines, rustor_lines):
+    """Whether rustor only keeps `@return $this` tags, with the empty line above, that Rector removes."""
+    changed = [line for line in difflib.ndiff(rector_lines, rustor_lines) if line[0] in "+-"]
+    return all(line[0] == "+" and line[1:].strip() in ("*", "* @return $this") for line in changed)
+
+
 def compare(rules, args):
     """Number of files Rector and rustor changed, and the diff of each file they disagree on."""
     original = php_files(args.corpus / "src")
@@ -112,6 +119,8 @@ def compare(rules, args):
     for path in sorted(original):
         if rector[path] != rustor[path]:
             lines = [output[path].decode(errors="replace").splitlines() for output in outputs]
+            if is_kept_this_tag(*lines):
+                continue
             differences[path] = "\n".join(
                 difflib.unified_diff(*lines, f"rector/{path}", f"rustor/{path}", lineterm="")
             )

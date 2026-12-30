@@ -1,6 +1,8 @@
 //! Retypes an autowired RateLimiterFactory, removed as a service type in Symfony 8.0, to RateLimiterFactoryInterface
 //! when only create() is called on it.
 
+use std::collections::HashSet;
+
 use php_parser::ast::Node;
 
 use rustor_base::rector::{FileContext, Rule};
@@ -25,7 +27,7 @@ impl Rule for NarrowRateLimiterFactoryAutowiringType {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        narrow_autowired_parameters(context.arena, root, NARROWED);
+        narrow_autowired_parameters(context.arena, root, NARROWED, &HashSet::new());
         true
     }
 }

@@ -1,4 +1,4 @@
-//! Narrows the type of autowired constructor parameters only ever called one method on.
+//! Narrows the type of autowired parameters only ever called one method on.
 
 use std::collections::{HashMap, HashSet};
 
@@ -9,7 +9,7 @@ use crate::rule::internal::doctrine::node_address;
 use crate::rule::internal::nodeutil::{fully_qualified_name, has_modifier_in, identifier_name, name_text};
 use crate::rule::internal::nodewalk::{inspect, inspect_mut, leading_token};
 
-/// The type an autowired constructor parameter of a deprecated type narrows to, when method is the only method
+/// The type an autowired parameter of a deprecated type narrows to, when method is the only method
 /// called on it.
 #[derive(Clone, Copy, Debug)]
 pub struct NarrowedType {
@@ -17,18 +17,32 @@ pub struct NarrowedType {
     pub method: &'static str,
 }
 
-/// Retypes each constructor parameter typed with a deprecated type of narrowed to its new type, when the parameter -
+/// Retypes each parameter of a constructor, or of a method whose address is in actions, typed with a deprecated type of narrowed to its new type, when the parameter -
 /// or the private promoted property it declares - is only ever the receiver of a call to its method.
-pub fn narrow_autowired_parameters<'a>(arena: &'a Arena, root: &mut Node<'a>, narrowed: &[(&str, NarrowedType)]) {
+pub fn narrow_autowired_parameters<'a>(
+    arena: &'a Arena,
+    root: &mut Node<'a>,
+    narrowed: &[(&str, NarrowedType)],
+    actions: &HashSet<usize>,
+) {
     let mut retyped: HashMap<usize, &'static str> = HashMap::new();
     inspect(root, &mut |node| {
         let Node::StmtClass(class) = node else {
             return true;
         };
-        let Some(constructor) = own_method(class, "__construct") else {
-            return true;
-        };
-        for parameter_node in constructor.params.iter().flatten() {
+        let methods = class.stmts.iter().flatten().filter_map(|statement| match statement {
+            Node::StmtClassMethod(method)
+                if actions.contains(&node_address(statement))
+                    || identifier_name(method.name.as_ref())
+                        .is_some_and(|name| name.eq_ignore_ascii_case("__construct")) =>
+            {
+                Some(&**method)
+            }
+            _ => None,
+        });
+        for (method, parameter_node) in
+            methods.flat_map(|method| method.params.iter().flatten().map(move |parameter| (method, parameter)))
+        {
             let Node::Parameter(parameter) = parameter_node else {
                 continue;
             };
@@ -42,7 +56,7 @@ pub fn narrow_autowired_parameters<'a>(arena: &'a Arena, root: &mut Node<'a>, na
             else {
                 continue;
             };
-            if is_only_called_with(class, constructor, parameter, narrowed_type.method) {
+            if is_only_called_with(class, method, parameter, narrowed_type.method) {
                 retyped.insert(node_address(parameter_node), narrowed_type.new_type);
             }
         }
@@ -67,11 +81,11 @@ pub fn narrow_autowired_parameters<'a>(arena: &'a Arena, root: &mut Node<'a>, na
     });
 }
 
-/// Whether every read of the parameter in the constructor, and of its promoted property across the class, is the
+/// Whether every read of the parameter in its method, and of its promoted property across the class, is the
 /// receiver of a call to the method.
 fn is_only_called_with(
     class: &StmtClass<'_>,
-    constructor: &StmtClassMethod<'_>,
+    declaring: &StmtClassMethod<'_>,
     parameter: &Parameter<'_>,
     method: &str,
 ) -> bool {
@@ -123,7 +137,7 @@ fn is_only_called_with(
     }
 
     let mut only_receivers = true;
-    if let Some(body) = constructor.stmt.as_ref() {
+    if let Some(body) = declaring.stmt.as_ref() {
         inspect(body, &mut |node| {
             if variable_name(Some(node)) == Some(parameter_name) && !receivers.contains(&node_address(node)) {
                 only_receivers = false;
@@ -176,18 +190,6 @@ fn reads_variables_by_name(name: &str) -> bool {
         name.to_lowercase().as_str(),
         "compact" | "extract" | "get_defined_vars" | "get_object_vars" | "func_get_args" | "func_get_arg"
     )
-}
-
-/// The method the class itself declares under the name, in any casing.
-pub(super) fn own_method<'t, 'a>(class: &'t StmtClass<'a>, name: &str) -> Option<&'t StmtClassMethod<'a>> {
-    class.stmts.iter().flatten().find_map(|statement| match statement {
-        Node::StmtClassMethod(method)
-            if identifier_name(method.name.as_ref()).is_some_and(|own| own.eq_ignore_ascii_case(name)) =>
-        {
-            Some(&**method)
-        }
-        _ => None,
-    })
 }
 
 /// The name, `$` included, of a variable node.
