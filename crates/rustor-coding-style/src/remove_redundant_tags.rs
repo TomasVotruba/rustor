@@ -322,7 +322,10 @@ impl Pruner<'_> {
             && let Some(native_return) = &signature.native_return
             && !ancestor_documents_another_return(&new_value, signature)
             && let Some(pruned) = prune_return_lines(&new_value, native_return, &self.imports, &|doc| {
-                !says_static_over_another(doc, native_return) && self.same_type(native_return, doc, signature)
+                !says_static_over_another(doc, native_return)
+                    && !has_member(doc, "$this")
+                    && !self.names_another_class(native_return, doc, signature)
+                    && self.same_type(native_return, doc, signature)
                     || self.rector && replaces_scalar(native_return, doc, false)
             })
         {
@@ -416,6 +419,22 @@ impl Pruner<'_> {
             &as_class(docblock_spelling, self_class),
             self.class_registry,
         )
+    }
+
+    /// Whether a return tag names a class the native type leaves out, as `Base|Child` over `Base` does: the
+    /// subtype tells what comes back.
+    fn names_another_class(&self, native_spelling: &str, docblock_spelling: &str, signature: &Signature) -> bool {
+        let resolved = |spelling: &str| {
+            let spelling = match signature.self_class.as_deref() {
+                Some(self_class) => as_class(spelling, self_class),
+                None => spelling.to_string(),
+            };
+            class_member_spellings(&spelling).map(|classes| self.imports.resolve_all(&classes))
+        };
+        match (resolved(native_spelling), resolved(docblock_spelling)) {
+            (Some(native), Some(docblock)) => docblock.iter().any(|class| !native.contains(class)),
+            _ => false,
+        }
     }
 
     /// Removes `@param` lines whose type restates the declared type of the
@@ -2224,6 +2243,40 @@ class Method
     }
 
     #[test]
+    fn keeps_a_return_tag_naming_a_subtype_of_the_native_class() {
+        let source = r##"<?php
+namespace App;
+
+class TArray
+{
+}
+
+final class TNonEmptyArray extends TArray
+{
+}
+
+final class TKeyedArray
+{
+    /**
+     * @return TArray|TNonEmptyArray
+     */
+    public function getGenericArrayType(): TArray
+    {
+    }
+}"##;
+        assert_rule(&RemoveRedundantTags::new().return_only(), source, source);
+    }
+
+    #[test]
+    fn removes_a_return_tag_naming_fewer_classes_than_the_native_union() {
+        assert_rule(
+            &RemoveRedundantTags::new().return_only(),
+            "<?php\nclass A\n{\n    /**\n     * @return \\UnitEnum|string\n     */\n    public function key(): \\BackedEnum|\\UnitEnum|string\n    {\n    }\n}",
+            "<?php\nclass A\n{\n    public function key(): \\BackedEnum|\\UnitEnum|string\n    {\n    }\n}",
+        );
+    }
+
+    #[test]
     fn rector_removes_return_tags_naming_the_declaring_class() {
         assert_rule(
             &RemoveRedundantTags::new().return_only(),
@@ -2274,6 +2327,8 @@ class Numeric
 {
     /**
      * Between.
+     *
+     * @return $this
      */
     public function between(): Numeric
     {

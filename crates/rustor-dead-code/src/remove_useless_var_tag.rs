@@ -42,7 +42,8 @@ impl RemoveUselessVarTag {
 struct HierarchyContext<'r> {
     registry: &'r Registry,
     imports: Imports,
-    templates: HashSet<String>,
+    /// Lowercased `@template` and type alias names, which name no class.
+    doc_names: HashSet<String>,
 }
 
 impl Rule for RemoveUselessVarTag {
@@ -61,7 +62,7 @@ impl Rule for RemoveUselessVarTag {
         let hierarchy = self.class_registry.as_deref().map(|registry| HierarchyContext {
             registry,
             imports: docclass::collect(root),
-            templates: template_names(root),
+            doc_names: docblock::declared_names(&comment_text(root)),
         });
         let mut namespace = String::new();
         let mut changed = false;
@@ -283,7 +284,7 @@ fn is_needless_class(hierarchy: &HierarchyContext<'_>, documented_type: &str, na
     // an unqualified name nothing imports points into the file's own namespace,
     // whose classes the run scans
     if !documented_type.contains('\\')
-        && !hierarchy.templates.contains(&documented_type.to_lowercase())
+        && !hierarchy.doc_names.contains(&documented_type.to_lowercase())
         && documented_class.contains('\\')
         && !hierarchy.imports.known_in(&documented_class, Some(hierarchy.registry))
     {
@@ -300,44 +301,6 @@ fn is_needless_class(hierarchy: &HierarchyContext<'_>, documented_type: &str, na
     };
     !native_class.eq_ignore_ascii_case(&documented_class)
         && hierarchy.registry.is_subtype_of(native_class, &documented_class)
-}
-
-/// The lowercased template type names the file's docblocks declare with a
-/// `@template` tag or one of its variants.
-fn template_names(root: &Node<'_>) -> HashSet<String> {
-    let comments = comment_text(root);
-    let bytes = comments.as_bytes();
-    let mut names = HashSet::new();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] != b'@' {
-            index += 1;
-            continue;
-        }
-        let tag_start = index + 1;
-        let mut end = tag_start;
-        while end < bytes.len() && (bytes[end].is_ascii_lowercase() || bytes[end] == b'-') {
-            end += 1;
-        }
-        let mut name_start = end;
-        while name_start < bytes.len() && matches!(bytes[name_start], b' ' | b'\t' | b'\n' | b'\r' | b'\x0c') {
-            name_start += 1;
-        }
-        let mut name_end = name_start;
-        if name_end < bytes.len() && (bytes[name_end].is_ascii_alphabetic() || bytes[name_end] == b'_') {
-            name_end += 1;
-            while name_end < bytes.len() && (bytes[name_end].is_ascii_alphanumeric() || bytes[name_end] == b'_') {
-                name_end += 1;
-            }
-        }
-        if comments[tag_start..end].contains("template") && name_start > end && name_end > name_start {
-            names.insert(comments[name_start..name_end].to_lowercase());
-            index = name_end;
-        } else {
-            index += 1;
-        }
-    }
-    names
 }
 
 /// Whether a resolved docblock name is a type keyword rather than a class,
@@ -817,6 +780,21 @@ $now = $factory->create();";
     fn keeps_a_tag_naming_a_template_type() {
         let source = "<?php\nnamespace App;\n\n/**\n * @template TValue of \\stdClass\n */\nfinal class SomeClass\n{\n    /** @var TValue */\n    private \\stdClass $value;\n}";
         assert_with_registry(source, source);
+    }
+
+    #[test]
+    fn keeps_a_tag_naming_a_type_alias() {
+        for alias in [
+            "@psalm-type CapabilitySet = int-mask<1, 2>",
+            "@phpstan-type CapabilitySet=int",
+            "@psalm-import-type CapabilitySet from Capabilities",
+            "@phpstan-import-type Mask from Capabilities as CapabilitySet",
+        ] {
+            let source = format!(
+                "<?php\nnamespace App;\n\n/**\n * {alias}\n */\nfinal class SomeClass\n{{\n    /** @var CapabilitySet */\n    public int $capabilities = 0;\n}}"
+            );
+            assert_with_registry(&source, &source);
+        }
     }
 
     #[test]

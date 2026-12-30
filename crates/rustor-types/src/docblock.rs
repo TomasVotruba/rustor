@@ -2,6 +2,8 @@
 //! finding the doc comment of a declaration, parsing its tags, printing a
 //! declared type and writing a rewritten docblock back.
 
+use std::collections::HashSet;
+
 use php_parser::ast::{Arena, Node, StmtClass, StmtClassMethod, StmtFunction, StmtPropertyList, Vec};
 use php_parser::token::{Token, TokenId};
 use php_parser::visitor::printer::{Printer, PrinterState};
@@ -879,6 +881,40 @@ pub fn trait_leading_token_mut<'t, 'a>(node: &'t mut php_parser::ast::StmtTrait<
         return Some(token);
     }
     node.trait_tkn.as_mut()
+}
+
+/// The lowercased names docblocks declare with a `@template` tag, or declare or import as a type alias,
+/// in any variant.
+pub fn declared_names(comments: &str) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for tag in comments.split('@').skip(1) {
+        let mut fields = tag.split_whitespace();
+        let Some(tag_name) = fields.next() else {
+            continue;
+        };
+        let is_alias = matches!(
+            tag_name,
+            "phpstan-type" | "psalm-type" | "phan-type" | "phpstan-import-type" | "psalm-import-type"
+        );
+        if !is_alias && !tag_name.contains("template") {
+            continue;
+        }
+        names.extend(fields.next().and_then(leading_name));
+        // `@psalm-import-type Name from Other as Alias`
+        if tag_name.ends_with("import-type") && fields.next() == Some("from") && fields.nth(1) == Some("as") {
+            names.extend(fields.next().and_then(leading_name));
+        }
+    }
+    names
+}
+
+/// The lowercased identifier the text starts with, `Name` of `Name=int`.
+fn leading_name(text: &str) -> Option<String> {
+    let end = text
+        .find(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
+        .unwrap_or(text.len());
+    let starts_well = text.starts_with(|character: char| character.is_ascii_alphabetic() || character == '_');
+    starts_well.then(|| text[..end].to_lowercase())
 }
 
 #[cfg(test)]
