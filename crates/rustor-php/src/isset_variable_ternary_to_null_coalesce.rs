@@ -1,4 +1,4 @@
-//! Rewrites an `isset()` ternary over a variable or property fetch into the
+//! Rewrites an `isset()` ternary over a variable, property or static property fetch into the
 //! null coalescing operator `??` (requires PHP 7.0+). A ternary testing any
 //! expression against null - `=== null`, `!== null` or is_null() - collapses
 //! the same way, as Rector's TernaryToNullCoalescingRector does.
@@ -167,10 +167,13 @@ fn is_statement(node: &Node<'_>) -> bool {
     )
 }
 
-/// Whether the tested expression is outermost a variable or a property fetch. `isset($this)` is false
+/// Whether the tested expression is outermost a variable, a property or a static property fetch. `isset($this)` is false
 /// in a closure called without an object, where `$this ?? ...` throws an Error.
 fn is_variable_or_property(tested: &Node<'_>) -> bool {
-    matches!(tested, Node::ExprVariable(_) | Node::ExprPropertyFetch(_)) && !localcallee::is_this(Some(tested))
+    matches!(
+        tested,
+        Node::ExprVariable(_) | Node::ExprPropertyFetch(_) | Node::ExprStaticPropertyFetch(_)
+    ) && !localcallee::is_this(Some(tested))
 }
 
 /// The `$x ?? fallback` a null-check ternary collapses to: `$x === null ?
@@ -440,6 +443,32 @@ mod tests {
         assert(
             r#"<?php $value = isset($this->config->host) ? $this->config->host : 'localhost';"#,
             r#"<?php $value = $this->config->host ?? 'localhost';"#,
+        );
+    }
+
+    #[test]
+    fn rewrites_a_dynamic_property_fetch_ternary() {
+        assert(
+            "<?php return isset($params->{$name}) ? $params->{$name} : $defaultValue;",
+            "<?php return $params->{$name} ?? $defaultValue;",
+        );
+        assert(
+            "<?php return isset($params->$name) ? $params->$name : $defaultValue;",
+            "<?php return $params->$name ?? $defaultValue;",
+        );
+        let source = "<?php return isset($params->{next_name()}) ? $params->{next_name()} : 1;";
+        assert(source, source);
+    }
+
+    #[test]
+    fn rewrites_a_static_property_fetch_ternary() {
+        assert(
+            "<?php return isset(static::$params) ? static::$params : [];",
+            "<?php return static::$params ?? [];",
+        );
+        assert(
+            "<?php return isset(self::$params) ? self::$params : [];",
+            "<?php return self::$params ?? [];",
         );
     }
 

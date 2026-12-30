@@ -6,6 +6,7 @@
 use php_parser::ast::{Arena, ExprBinaryCoalesce, IntoNode, Node};
 use php_parser::token::TokenId;
 
+use super::nodeutil::text;
 use super::{nodewalk, sideeffect, tokens};
 
 /// The coalescing expression an `isset()` ternary collapses to, or none for any
@@ -79,5 +80,28 @@ pub fn convertible(node: &Node<'_>, accept: &dyn Fn(&Node<'_>) -> bool) -> bool 
     let [tested] = isset.vars.as_deref().unwrap_or_default() else {
         return false;
     };
-    accept(tested) && sideeffect::free(tested) && nodewalk::token_text(tested) == nodewalk::token_text(if_true)
+    accept(tested) && repeatable(tested) && nodewalk::token_text(tested) == nodewalk::token_text(if_true)
+}
+
+/// Whether reading the tested expression once instead of twice changes nothing: [`sideeffect::free`]
+/// extended with `static::$name` and with a property named by such an expression, `$object->{$name}`.
+fn repeatable(node: &Node<'_>) -> bool {
+    match node {
+        Node::ExprPropertyFetch(fetch) => {
+            fetch
+                .prop
+                .as_ref()
+                .is_some_and(|prop| matches!(prop, Node::Identifier(_)) || repeatable(prop))
+                && fetch.var.as_ref().is_some_and(repeatable)
+        }
+        Node::ExprArrayDimFetch(fetch) => {
+            fetch.dim.as_ref().is_none_or(repeatable) && fetch.var.as_ref().is_some_and(repeatable)
+        }
+        Node::ExprStaticPropertyFetch(fetch) => {
+            sideeffect::free(node)
+                || matches!(fetch.prop, Some(Node::ExprVariable(_)))
+                    && matches!(&fetch.class, Some(Node::Identifier(class)) if text(class.value).eq_ignore_ascii_case("static"))
+        }
+        _ => sideeffect::free(node),
+    }
 }
