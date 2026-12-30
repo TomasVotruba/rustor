@@ -1,17 +1,15 @@
 //! Compares with the strict toBe() matcher instead of `===` - port of Rector's
 //! ExpectIdenticalToToBeRector.
 
-use php_parser::ast::{Arena, Argument, ExprMethodCall, ExprPropertyFetch, IntoNode, Node, Vec};
-use php_parser::token::TokenId;
+use php_parser::ast::{Arena, ExprMethodCall, Node};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::positional_arguments;
-use rustor_base::rule::internal::nodeutil::{identifier, identifier_name, move_leading_trivia};
-use rustor_base::rule::internal::nodewalk::set_leading_trivia;
+use rustor_base::rule::internal::nodeutil::{identifier_name, move_leading_trivia};
 use rustor_base::rule::internal::pest::{
-    expected_value, expected_value_mut, is_not, rename_method, rewrite_last_matchers,
+    expected_value, expected_value_mut, is_literal, is_not, negate, prepend_argument, rename_method,
+    rewrite_last_matchers,
 };
-use rustor_base::rule::internal::tokens;
 
 /// Turns `expect($name === 'Tom')->toBeTrue()` into `expect($name)->toBe('Tom')`.
 pub struct PestExpectIdenticalToToBe;
@@ -46,7 +44,7 @@ fn rewrite_matcher<'a>(arena: &'a Arena, call: &mut ExprMethodCall<'a>) -> Optio
         Node::ExprBinaryNotIdentical(binary) => (binary.left.take()?, binary.right.take()?),
         _ => return None,
     };
-    let (actual, mut expected) = if is_literal(&left) {
+    let (actual, expected) = if is_literal(&left) {
         let mut actual = right;
         move_leading_trivia(arena, &left, &mut actual);
         (actual, left)
@@ -59,49 +57,8 @@ fn rewrite_matcher<'a>(arena: &'a Arena, call: &mut ExprMethodCall<'a>) -> Optio
         negate(arena, call);
     }
     rename_method(arena, call, "toBe");
-    prepend_argument(arena, call, &mut expected);
-    call.args.as_mut()?.insert(
-        0,
-        Argument {
-            expr: Some(expected),
-            ..Default::default()
-        }
-        .node(arena),
-    );
+    prepend_argument(arena, call, expected);
     Some(())
-}
-
-fn is_literal(expr: &Node<'_>) -> bool {
-    matches!(
-        expr,
-        Node::ScalarString(_) | Node::ScalarLnumber(_) | Node::ScalarDnumber(_) | Node::ExprConstFetch(_)
-    )
-}
-
-/// Puts `->not` before the matcher.
-fn negate<'a>(arena: &'a Arena, call: &mut ExprMethodCall<'a>) {
-    let not = ExprPropertyFetch {
-        var: call.var.take(),
-        object_operator_tkn: call.object_operator_tkn,
-        prop: Some(identifier(arena, TokenId::T_STRING, "not")),
-        ..Default::default()
-    };
-    call.var = Some(not.node(arena));
-    call.object_operator_tkn = Some(tokens::token(arena, TokenId::T_OBJECT_OPERATOR, "->"));
-}
-
-/// Makes room for a first argument: it takes the whitespace of the message, which moves behind a comma.
-fn prepend_argument<'a>(arena: &'a Arena, call: &mut ExprMethodCall<'a>, argument: &mut Node<'a>) {
-    set_leading_trivia(arena, argument, None);
-    let arguments = call.args.get_or_insert_with(|| Vec::new_in(arena));
-    let Some(message) = arguments.first_mut() else {
-        return;
-    };
-    move_leading_trivia(arena, message, argument);
-    set_leading_trivia(arena, message, tokens::whitespace(arena, " "));
-    call.separator_tkns
-        .get_or_insert_with(|| Vec::new_in(arena))
-        .insert(0, tokens::char_token(arena, b','));
 }
 
 #[cfg(test)]

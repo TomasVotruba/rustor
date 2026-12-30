@@ -753,7 +753,33 @@ pub fn pest_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         )),
         Box::new(pest_expect_identical_to_to_be::PestExpectIdenticalToToBe),
         Box::new(pest_to_be_to_specific_matcher::PestToBeToSpecificMatcher),
-        Box::new(pest_expect_count_to_have_count::PestExpectCountToHaveCount),
+        Box::new(pest_expect_type_check_to_matcher::PestExpectTypeCheckToMatcher::with_signatures(data.signatures())),
+        Box::new(
+            pest_expect_comparison_to_matcher::PestExpectComparisonToMatcher::with_project(
+                data.signatures(),
+                data.registry(),
+            ),
+        ),
+        Box::new(
+            pest_expect_string_function_to_matcher::PestExpectStringFunctionToMatcher::with_signatures(
+                data.signatures(),
+            ),
+        ),
+        // before the count rule, to compare two counts with toHaveSameSize()
+        Box::new(
+            pest_expect_array_function_to_matcher::PestExpectArrayFunctionToMatcher::with_signatures(data.signatures()),
+        ),
+        Box::new(
+            pest_expect_count_to_have_count::PestExpectCountToHaveCount::with_project(
+                data.signatures(),
+                data.registry(),
+            ),
+        ),
+        Box::new(pest_simplify_bool_expectation::PestSimplifyBoolExpectation::with_signatures(data.signatures())),
+        Box::new(pest_skip_os_family_to_skip_on_os::PestSkipOsFamilyToSkipOnOs),
+        Box::new(
+            pest_throws_if_not_to_throws_unless::PestThrowsIfNotToThrowsUnless::with_signatures(data.signatures()),
+        ),
     ]
 }
 

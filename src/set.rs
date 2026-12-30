@@ -415,7 +415,14 @@ const PEST_CODE_QUALITY: &[&str] = &[
     "pest-to-equal-to-to-be",
     "pest-expect-identical-to-to-be",
     "pest-to-be-to-specific-matcher",
+    "pest-expect-type-check-to-matcher",
+    "pest-expect-comparison-to-matcher",
+    "pest-expect-string-function-to-matcher",
+    "pest-expect-array-function-to-matcher",
     "pest-expect-count-to-have-count",
+    "pest-simplify-bool-expectation",
+    "pest-skip-os-family-to-skip-on-os",
+    "pest-throws-if-not-to-throws-unless",
 ];
 
 /// Rector set `pest-composer-based`.
