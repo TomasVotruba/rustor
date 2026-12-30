@@ -22,6 +22,7 @@ const PURE_FUNCTIONS: &[&str] = &[
     "is_null",
     "is_numeric",
     "is_object",
+    "is_resource",
     "is_scalar",
     "is_string",
     "key_exists",

@@ -662,6 +662,34 @@ fn adds_an_untyped_read_to_a_number_as_mixed() {
 }
 
 #[test]
+fn narrows_by_is_resource_and_reads_a_finally_by_what_its_try_may_leave() {
+    assert_eq!(
+        returned(
+            "function f($stream) { if (!is_resource($stream)) { return 1; } if (a()) { return $stream; } \
+             return is_resource($stream); }"
+        ),
+        ["int", "resource", "true"]
+    );
+    // the finally may run from anywhere in its try: it reads what the start and every write there leave
+    assert_eq!(
+        returned(
+            "class Disk { public function write($stream): bool { return true; } }
+            function f(Disk $disk, $stream, int $count) { if (!is_resource($stream)) { return 1; } \
+             try { return $disk->write($stream); } finally { if (a()) { return $stream; } if (c()) { return $count; } } }"
+        ),
+        ["true", "int", "bool", "resource", "int"]
+    );
+    assert_eq!(
+        returned("function f(int $count) { try { $count = b(); } finally { if (a()) { return $count; } } }"),
+        ["-"]
+    );
+    assert_eq!(
+        returned("function f(int $count) { try { b(); } finally { $count = c(); } return $count; }"),
+        ["-"]
+    );
+}
+
+#[test]
 fn adds_an_assignment_or_a_ternary_of_untyped_reads_as_mixed() {
     assert_eq!(
         returned(

@@ -657,7 +657,7 @@ impl<'t, 'a, 'c> Checker<'t, 'a, 'c> {
                 .iter()
                 .any(|name| self.is_class_accepted(accepted, &name.to_lowercase())),
             Atom::Static => accepted.builtin("static"),
-            Atom::Callable | Atom::Object => false,
+            Atom::Callable | Atom::Object | Atom::Resource => false,
         }
     }
 

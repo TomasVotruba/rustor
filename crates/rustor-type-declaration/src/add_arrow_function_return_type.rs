@@ -197,6 +197,10 @@ pub(crate) fn proven_members(expr: &Node<'_>, flow: &TypeMap, php: Php) -> Optio
         return Some(Members::from(["string".to_string()]));
     }
     let known = flow.get_defined(expr).filter(|known| !known.is_never())?.base();
+    // PHP has no `resource` type to declare
+    if known.atoms().contains(&Atom::Resource) {
+        return None;
+    }
     let mut members = Members::default();
     for member in known.members() {
         // PHPStan's native type of an anonymous class is `object`

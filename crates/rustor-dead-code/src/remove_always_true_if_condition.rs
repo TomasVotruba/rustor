@@ -414,11 +414,24 @@ fn trait_ifs(root: &Node<'_>) -> HashSet<usize> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::RemoveAlwaysTrueIfCondition;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::classsignature::Collector;
+    use rustor_base::testing::{assert_rule, with_root};
 
     fn check(source: &str, expected: &str) {
         assert_rule(&RemoveAlwaysTrueIfCondition::default(), source, expected);
+    }
+
+    fn check_own_signatures(source: &str, expected: &str) {
+        let mut signatures = Collector::new();
+        with_root(source, |_, root| signatures.collect(root));
+        assert_rule(
+            &RemoveAlwaysTrueIfCondition::with_collector(Arc::new(signatures)),
+            source,
+            expected,
+        );
     }
 
     #[test]
@@ -545,6 +558,28 @@ final class Cache
             "<?php\nfunction run(array $items)\n{\n    if (is_array($items)) {\n        return $items;\n    }\n}",
             "<?php\nfunction run(array $items)\n{\n    return $items;\n}",
         );
+    }
+
+    #[test]
+    fn unwraps_an_is_resource_check_an_earlier_check_proved() {
+        // laravel/framework src/Illuminate/Filesystem/FilesystemAdapter.php
+        let source = |close: &str| {
+            format!(
+                "<?php\ninterface Disk\n{{\n    public function writeStream(string $path, $stream): bool;\n}}\n\nfunction copy(Disk $disk, $from)\n{{\n    $stream = read($from);\n\n    if (! is_resource($stream)) {{\n        return false;\n    }}\n\n    try {{\n        return $disk->writeStream($from, $stream);\n    }} finally {{\n{close}    }}\n}}"
+            )
+        };
+        check_own_signatures(
+            &source("        if (is_resource($stream)) {\n            fclose($stream);\n        }\n"),
+            &source("        fclose($stream);\n"),
+        );
+        // a write in the try may leave anything
+        let written = |close: &str| {
+            format!(
+                "<?php\nfunction copy($from)\n{{\n    $stream = read($from);\n    if (! is_resource($stream)) {{\n        return false;\n    }}\n    try {{\n        $stream = reopen($stream);\n    }} finally {{\n{close}    }}\n}}"
+            )
+        };
+        let kept = written("        if (is_resource($stream)) {\n            fclose($stream);\n        }\n");
+        check_own_signatures(&kept, &kept);
     }
 
     #[test]
