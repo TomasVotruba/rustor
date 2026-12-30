@@ -9,6 +9,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprPropertyFetch, Node};
@@ -23,6 +24,7 @@ use rustor_base::rule::internal::callarg::positional_arguments;
 use rustor_base::rule::internal::flow::Kind;
 use rustor_base::rule::internal::flow::Type;
 use rustor_base::rule::internal::funccall::single_name_part;
+use rustor_base::rule::internal::localvalue::Values;
 use rustor_base::rule::internal::nativefunction;
 use rustor_base::rule::internal::nodeutil::{identifier_name, node_id, text};
 use rustor_base::rule::internal::nodewalk::{self, comment_text, leading_token, set_leading_trivia, token_comments};
@@ -109,13 +111,20 @@ impl RemoveRecasting {
                 None => (file.get(expr), file.documented(expr)),
             };
             let is_documented = call.args.iter().flatten().any(|argument| {
-                matches!(argument, Node::Argument(argument)
-                    if argument.expr.as_ref().is_some_and(|expr| { let (native, documented) = known(expr); native != documented }))
+                let Node::Argument(argument) = argument else {
+                    return false;
+                };
+                let (native, documented) = argument.expr.as_ref().map_or((None, None), known);
+                native != documented
             });
             if is_documented {
                 return Kind::Unknown;
             }
             known(operand).1.map_or(Kind::Unknown, Type::kind)
+        };
+        let resolver = match &project {
+            Some(project) => Values::of(root, Rc::clone(project)),
+            None => Values::new(root, context),
         };
         let member_kinds = self.member_kinds(root, context);
         let mut found = HashSet::new();
@@ -126,6 +135,7 @@ impl RemoveRecasting {
             let member_kind = member_kinds.get(&node_id(operand)).copied().unwrap_or_default();
             if exact(operand) != kind
                 && native_call_kind(operand) != kind
+                && (!self.is_native_call(operand) || literal_item_kind(operand, &resolver, &exact) != kind)
                 && ((before_php80 && nativefunction::call_return_changed_in_php80(operand))
                     || native_kind(operand) != kind)
                 && member_kind != kind
@@ -336,6 +346,44 @@ fn remove_cast<'a>(arena: &'a Arena, node: &mut Node<'a>, unbracket: bool) -> Op
         return Some(inner);
     }
     Some(operand)
+}
+
+/// The kind `end()` or `reset()` returns on a local holding a non-empty array literal, when all its items have it.
+fn literal_item_kind(operand: &Node<'_>, resolver: &Values<'_, '_>, kind: &dyn Fn(&Node<'_>) -> Kind) -> Kind {
+    let Node::ExprFunctionCall(call) = operand else {
+        return Kind::Unknown;
+    };
+    if !single_name_part(call.function.as_ref())
+        .is_some_and(|part| ["end", "reset"].contains(&text(part.value).to_ascii_lowercase().as_str()))
+    {
+        return Kind::Unknown;
+    }
+    let arguments = positional_arguments(call.args.as_deref().unwrap_or_default());
+    let Some([argument]) = arguments.as_deref() else {
+        return Kind::Unknown;
+    };
+    let Some(Node::ExprArray(array)) = argument.expr.as_ref().and_then(|expr| resolver.get(expr)) else {
+        return Kind::Unknown;
+    };
+    let mut common = None;
+    for item in array.items.iter().flatten() {
+        let Node::ExprArrayItem(item) = item else {
+            return Kind::Unknown;
+        };
+        if item.ellipsis_tkn.is_some() || item.ampersand_tkn.is_some() {
+            return Kind::Unknown;
+        }
+        // a trailing comma leaves an item without a value
+        let Some(value) = &item.val else {
+            continue;
+        };
+        let item_kind = kind(value);
+        if common.is_some_and(|common| common != item_kind) {
+            return Kind::Unknown;
+        }
+        common = Some(item_kind);
+    }
+    common.unwrap_or_default()
 }
 
 /// Whether the operand is an array item with a fallback, e.g. `$values['key'] ?? ''`. Rector keeps its cast, as the
@@ -555,6 +603,14 @@ mod tests {
         check(
             "<?php\nfunction run(int $a, string $b, bool $flag)\n{\n    $value = (int) ($flag ? $a : $b);\n}",
             "<?php\nfunction run(int $a, string $b, bool $flag)\n{\n    $value = (int) ($flag ? $a : $b);\n}",
+        );
+    }
+
+    #[test]
+    fn removes_a_cast_of_end_or_reset_of_an_array_literal() {
+        check(
+            "<?php\nfunction run(string $text, $any)\n{\n    $names = ['a', $text];\n    $mixed = ['a', $any];\n    $empty = [];\n    $spread = ['a', ...$any];\n    $pushed = ['a'];\n    $pushed[] = $any;\n    return [(string) end($names), (string) end($mixed), (string) end($empty), (string) reset($spread), (string) end($pushed)];\n}",
+            "<?php\nfunction run(string $text, $any)\n{\n    $names = ['a', $text];\n    $mixed = ['a', $any];\n    $empty = [];\n    $spread = ['a', ...$any];\n    $pushed = ['a'];\n    $pushed[] = $any;\n    return [end($names), (string) end($mixed), (string) end($empty), (string) reset($spread), (string) end($pushed)];\n}",
         );
     }
 
