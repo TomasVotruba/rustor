@@ -3855,7 +3855,7 @@ trait NestedElementQueryTrait
                 "<?php\nfunction sorter(int|callable $sort): ?\\Closure\n{{\n    if (\\is_callable($sort)) {{\n        return static function ($a, $b) use ($sort){return_type} {{\n            return -$sort($a, $b);\n        }};\n    }}\n\n    return null;\n}}"
             )
         };
-        check(&source(""), &source(": int|float"));
+        check(&source(""), &source(": float|int"));
     }
 
     #[test]
@@ -4383,6 +4383,100 @@ class Holder
             );
             check(&source, &source);
         }
+    }
+
+    #[test]
+    fn types_a_new_of_a_used_class_name_and_a_negated_call() {
+        let source = |new: &str, negated: &str| {
+            format!(
+                "<?php\nfinal class Factory\n{{\n    public function make(bool $is, callable $sort)\n    {{\n        $class = $is ? \\ArrayObject::class : \\ArrayIterator::class;\n        $make = function (array $items) use ($class){new} {{\n            return new $class($items);\n        }};\n        return function ($first) use ($sort){negated} {{\n            return -$sort($first);\n        }};\n    }}\n}}"
+            )
+        };
+        check(
+            &source("", ""),
+            &source(": \\ArrayObject|\\ArrayIterator", ": float|int"),
+        );
+    }
+
+    #[test]
+    fn keeps_a_variable_assigned_by_reference() {
+        let source = "<?php\n$make = function () {\n    $item = new \\ArrayObject();\n    $other = &$item;\n    return $item;\n};";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_a_variable_passed_to_a_call_by_a_dynamic_name() {
+        let source = r#"<?php
+final class Provider
+{
+    public function register($app): void
+    {
+        $app->singleton('a', function () {
+            $resolver = new \ArrayObject();
+            foreach (['file'] as $engine) {
+                $this->{'register'.$engine}($resolver);
+            }
+            return $resolver;
+        });
+        $app->singleton('b', function ($stack) {
+            return function ($passable) use ($stack) {
+                return $stack($passable);
+            };
+        });
+        $app->singleton('c', function () {
+            $resolver = new \ArrayObject();
+            $class = 'X';
+            new $class($resolver['key']);
+            return $resolver;
+        });
+        $app->singleton('d', function () {
+            $resolver = new \ArrayObject();
+            $this->register($resolver);
+            return $resolver;
+        });
+        $app->singleton('e', function () {
+            $resolver = new \ArrayObject();
+            $f = fn () => $this->$resolver($resolver);
+            return $resolver;
+        });
+    }
+}"#;
+        let expected = r#"<?php
+final class Provider
+{
+    public function register($app): void
+    {
+        $app->singleton('a', function () {
+            $resolver = new \ArrayObject();
+            foreach (['file'] as $engine) {
+                $this->{'register'.$engine}($resolver);
+            }
+            return $resolver;
+        });
+        $app->singleton('b', function ($stack): \Closure {
+            return function ($passable) use ($stack) {
+                return $stack($passable);
+            };
+        });
+        $app->singleton('c', function () {
+            $resolver = new \ArrayObject();
+            $class = 'X';
+            new $class($resolver['key']);
+            return $resolver;
+        });
+        $app->singleton('d', function (): \ArrayObject {
+            $resolver = new \ArrayObject();
+            $this->register($resolver);
+            return $resolver;
+        });
+        $app->singleton('e', function (): \ArrayObject {
+            $resolver = new \ArrayObject();
+            $f = fn () => $this->$resolver($resolver);
+            return $resolver;
+        });
+    }
+}"#;
+        check(source, expected);
     }
 
     #[test]

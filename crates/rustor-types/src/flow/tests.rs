@@ -509,7 +509,31 @@ fn reads_the_sign_of_a_callable_call_as_a_number() {
             function closure(\\Closure $sort) { return -$sort(); }
             function string(string|callable $sort) { if (\\is_callable($sort)) { return -$sort(); } return 1; }"
         ),
-        ["int|float", "int", "int|float", "-", "-", "-", "int"]
+        ["float|int", "int", "int|float", "-", "-", "-", "int"]
+    );
+}
+
+#[test]
+fn negates_a_number_as_a_float_or_int() {
+    assert_eq!(
+        returned(
+            "function minus(int|float $value) { return -$value; }
+            function plus(int|float $value) { return +$value; }
+            function mixed(null|bool|float $value) { return -$value; }
+            function int(int $value) { return -$value; }"
+        ),
+        ["float|int", "int|float", "float|int", "int"]
+    );
+}
+
+#[test]
+fn makes_an_object_of_a_class_name_a_closure_uses() {
+    assert_eq!(
+        returned(
+            "function used(bool $is) { $class = $is ? \\ArrayObject::class : \\ArrayIterator::class;
+                return (function () use ($class) { return new $class(); })(); }"
+        ),
+        ["-", "\\ArrayObject|\\ArrayIterator"]
     );
 }
 
