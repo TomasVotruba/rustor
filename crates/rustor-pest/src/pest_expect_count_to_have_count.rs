@@ -1,17 +1,41 @@
 //! Expects the items to have a count instead of comparing count() - port of
 //! Rector's ExpectCountToHaveCountRector.
 
+use std::sync::Arc;
+
 use php_parser::ast::{Arena, ExprMethodCall, Node};
 
+use rustor_base::classresolver::Registry;
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::positional_arguments;
-use rustor_base::rule::internal::nodeutil::{identifier_name, move_leading_trivia};
+use rustor_base::rule::internal::flow::{Atom, TypeMap};
+use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::pest::{
-    expected_value, expected_value_mut, is_function_call, rename_method, rewrite_last_matchers,
+    expected_value, expected_value_mut, function_arguments, method_call_named, rename_method, replace_value,
+    rewrite_last_matchers, take_function_arguments,
 };
 
 /// Turns `expect(count($items))->toBe(2)` into `expect($items)->toHaveCount(2)`.
-pub struct PestExpectCountToHaveCount;
+#[derive(Default)]
+pub struct PestExpectCountToHaveCount {
+    signatures: Option<Arc<Collector>>,
+    registry: Option<Arc<Registry>>,
+}
+
+impl PestExpectCountToHaveCount {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Also knows the Countable objects of the collected classes.
+    pub fn with_project(signatures: Arc<Collector>, registry: Arc<Registry>) -> Self {
+        PestExpectCountToHaveCount {
+            signatures: Some(signatures),
+            registry: Some(registry),
+        }
+    }
+}
 
 impl Rule for PestExpectCountToHaveCount {
     fn name(&self) -> &'static str {
@@ -19,57 +43,76 @@ impl Rule for PestExpectCountToHaveCount {
     }
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
-        rewrite_last_matchers(root, &mut |call| rewrite_to_be(context.arena, call).is_some())
+        let flow = context.types(root, self.signatures.as_deref());
+        let empty = Registry::new();
+        let registry = self.registry.as_deref().unwrap_or(&empty);
+        rewrite_last_matchers(root, &mut |call| {
+            rewrite_to_be(context.arena, call, &flow, registry).is_some()
+        })
     }
 }
 
-fn rewrite_to_be<'a>(arena: &'a Arena, call: &mut ExprMethodCall<'a>) -> Option<()> {
+fn rewrite_to_be<'a>(
+    arena: &'a Arena,
+    call: &mut ExprMethodCall<'a>,
+    flow: &TypeMap,
+    registry: &Registry,
+) -> Option<()> {
     if !identifier_name(call.method.as_ref())?.eq_ignore_ascii_case("toBe")
         || positional_arguments(call.args.as_deref()?)?.is_empty()
-        || !is_plain_count(expected_value(call)?)
     {
         return None;
     }
+    let count = expected_value(call)?;
+    if !is_plain_count(count) && !is_countable_count(count, flow, registry) {
+        return None;
+    }
     let count = expected_value_mut(call)?;
-    let mut items = take_items(count)?;
-    move_leading_trivia(arena, count, &mut items);
-    *count = items;
+    let items = match count {
+        Node::ExprMethodCall(call) => call.var.take()?,
+        _ => take_function_arguments(count).pop()?,
+    };
+    replace_value(arena, count, items);
     rename_method(arena, call, "toHaveCount");
     Some(())
 }
 
 /// Whether the node is count() with one argument, as with a mode it counts nested items too.
 fn is_plain_count(node: &Node<'_>) -> bool {
-    let Node::ExprFunctionCall(call) = node else {
-        return false;
-    };
-    is_function_call(node, &["count"])
-        && call
-            .args
-            .as_deref()
-            .and_then(positional_arguments)
-            .is_some_and(|arguments| arguments.len() == 1)
+    function_arguments(node, &["count", "sizeof"]).is_some_and(|arguments| arguments.len() == 1)
 }
 
-fn take_items<'a>(count: &mut Node<'a>) -> Option<Node<'a>> {
-    let Node::ExprFunctionCall(call) = count else {
-        return None;
-    };
-    match call.args.as_mut()?.first_mut()? {
-        Node::Argument(argument) => argument.expr.take(),
-        _ => None,
-    }
+/// Whether the node is `->count()` of a Countable object, which toHaveCount() counts with that method.
+fn is_countable_count(node: &Node<'_>, flow: &TypeMap, registry: &Registry) -> bool {
+    method_call_named(node, &["count"]).is_some_and(|call| {
+        call.args.as_ref().is_none_or(|arguments| arguments.is_empty())
+            && call
+                .var
+                .as_ref()
+                .and_then(|object| flow.documented(object))
+                .is_some_and(|known| {
+                    !known.is_never()
+                        && known.atoms().iter().all(|atom| match atom {
+                            Atom::Class(name) => registry.is_subtype_of(name, "Countable"),
+                            Atom::Intersection(names) => {
+                                names.iter().any(|name| registry.is_subtype_of(name, "Countable"))
+                            }
+                            _ => false,
+                        })
+                })
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::PestExpectCountToHaveCount;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::testing::{assert_rule, collector, registry};
+    use std::sync::Arc;
 
     #[test]
     fn expects_the_items_to_have_a_count() {
         assert_rule(
-            &PestExpectCountToHaveCount,
+            &PestExpectCountToHaveCount::new(),
             "<?php
 expect(count($items))->toBe(2);
 expect(count($this->getItems()))->toBe($expectedCount, 'some message');
@@ -84,7 +127,7 @@ expect($items)->not->toHaveCount(0);",
     #[test]
     fn rewrites_each_value_of_a_chain() {
         assert_rule(
-            &PestExpectCountToHaveCount,
+            &PestExpectCountToHaveCount::new(),
             "<?php
 expect(count($items))->toBe(2)
     ->and($name)->toBe('Tom')
@@ -99,7 +142,7 @@ expect($items)->toHaveCount(2)
     #[test]
     fn rewrites_an_arrow_function() {
         assert_rule(
-            &PestExpectCountToHaveCount,
+            &PestExpectCountToHaveCount::new(),
             "<?php\nit('works', fn () => expect(count($items))->toBe(2));",
             "<?php\nit('works', fn () => expect($items)->toHaveCount(2));",
         );
@@ -110,7 +153,7 @@ expect($items)->toHaveCount(2)
         let source = "<?php
 expect(count($items))->toBe(2)->toBeInt();
 expect(count($items))->toBeInt()->toBe(2);";
-        assert_rule(&PestExpectCountToHaveCount, source, source);
+        assert_rule(&PestExpectCountToHaveCount::new(), source, source);
     }
 
     #[test]
@@ -120,6 +163,44 @@ expect(count($items, COUNT_RECURSIVE))->toBe(2);
 expect(count($items))->toBeGreaterThan(2);
 expect($items->count())->toBe(2);
 $matcher->and(count($items))->toBe(2);";
-        assert_rule(&PestExpectCountToHaveCount, source, source);
+        assert_rule(&PestExpectCountToHaveCount::new(), source, source);
+    }
+
+    #[test]
+    fn counts_with_sizeof_or_a_countable_object() {
+        assert_rule(
+            &PestExpectCountToHaveCount::new(),
+            "<?php
+it('counts', function (array $items, ArrayObject $collection) {
+    expect(sizeof($items))->toBe(2);
+    expect($collection->count())->toBe(3);
+});",
+            "<?php
+it('counts', function (array $items, ArrayObject $collection) {
+    expect($items)->toHaveCount(2);
+    expect($collection)->toHaveCount(3);
+});",
+        );
+    }
+
+    #[test]
+    fn leaves_a_count_of_another_object_untouched() {
+        let source = "<?php
+/** @mixin ArrayObject */
+class User
+{
+    public static function __callStatic($name, $arguments)
+    {
+    }
+}
+it('keeps count()', function (stdClass $query, $unknown) {
+    expect($query->count())->toBe(2);
+    expect($unknown->count())->toBe(2);
+    expect($unknown->count(true))->toBe(2);
+    expect(User::getIterator()->count())->toBe(2);
+});";
+        let signatures = Arc::new(collector(&[source]));
+        let rule = PestExpectCountToHaveCount::with_project(signatures, Arc::new(registry(&[source])));
+        assert_rule(&rule, source, source);
     }
 }

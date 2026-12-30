@@ -1,11 +1,13 @@
 //! The call checks shared by the Pest rules.
 
-use php_parser::ast::{Arena, ExprMethodCall, Node};
+use php_parser::ast::{Arena, Argument, ExprMethodCall, ExprPropertyFetch, IntoNode, Node, Vec};
+use php_parser::token::TokenId;
 
 use super::callarg::positional_arguments;
+use super::flow::{Atom, Type};
 use super::funccall::single_name_part;
-use super::nodeutil::{identifier_name, text};
-use super::nodewalk::inspect_mut;
+use super::nodeutil::{identifier, identifier_name, move_leading_trivia, text};
+use super::nodewalk::{inspect_mut, set_leading_trivia};
 use super::tokens;
 
 /// Whether the node calls one of the named global functions, matched
@@ -149,4 +151,117 @@ pub fn rename_method<'a>(arena: &'a Arena, call: &mut ExprMethodCall<'a>, name: 
     if let Some(token) = identifier.identifier_tkn {
         identifier.identifier_tkn = Some(tokens::with_value(arena, token, name));
     }
+}
+
+/// Whether a matcher expects true, for `toBeTrue()` and `toBeFalse()` without `not` and with at most a message.
+pub fn boolean_matcher(call: &ExprMethodCall<'_>) -> Option<bool> {
+    let name = identifier_name(call.method.as_ref())?;
+    let is_true = name.eq_ignore_ascii_case("toBeTrue");
+    if !is_true && !name.eq_ignore_ascii_case("toBeFalse") || is_not(call.var.as_ref()?) {
+        return None;
+    }
+    let arguments = positional_arguments(call.args.as_deref().unwrap_or_default())?;
+    (arguments.len() <= 1).then_some(is_true)
+}
+
+/// The expressions a call of one of the named functions is given, all positional.
+pub fn function_arguments<'t, 'a>(node: &'t Node<'a>, names: &[&str]) -> Option<std::vec::Vec<&'t Node<'a>>> {
+    let Node::ExprFunctionCall(call) = node else {
+        return None;
+    };
+    if !is_function_call(node, names) {
+        return None;
+    }
+    positional_arguments(call.args.as_deref()?)?
+        .into_iter()
+        .map(|argument| argument.expr.as_ref())
+        .collect()
+}
+
+/// Takes the expressions out of the arguments of a function call.
+pub fn take_function_arguments<'a>(node: &mut Node<'a>) -> std::vec::Vec<Node<'a>> {
+    let Node::ExprFunctionCall(call) = node else {
+        return std::vec::Vec::new();
+    };
+    call.args
+        .iter_mut()
+        .flatten()
+        .filter_map(|argument| match argument {
+            Node::Argument(argument) => argument.expr.take(),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether the expression is a literal or a constant, the side of a comparison that is expected.
+pub fn is_literal(expr: &Node<'_>) -> bool {
+    matches!(
+        expr,
+        Node::ScalarString(_) | Node::ScalarLnumber(_) | Node::ScalarDnumber(_) | Node::ExprConstFetch(_)
+    )
+}
+
+/// Whether every value of a known type is an int or a float.
+pub fn is_number(known: &Type) -> bool {
+    !known.is_never()
+        && known
+            .atoms()
+            .iter()
+            .all(|atom| matches!(atom.base(), Atom::Int | Atom::Float))
+}
+
+/// Puts another value in the place of a check that still holds its first token.
+pub fn replace_value<'a>(arena: &'a Arena, check: &mut Node<'a>, mut value: Node<'a>) {
+    move_leading_trivia(arena, check, &mut value);
+    *check = value;
+}
+
+/// Checks the value with another matcher, whose arguments go before the message.
+pub fn replace_matcher<'a>(
+    arena: &'a Arena,
+    call: &mut ExprMethodCall<'a>,
+    name: &str,
+    arguments: std::vec::Vec<Node<'a>>,
+    is_negated: bool,
+) {
+    if is_negated {
+        negate(arena, call);
+    }
+    rename_method(arena, call, name);
+    for argument in arguments.into_iter().rev() {
+        prepend_argument(arena, call, argument);
+    }
+}
+
+/// Puts `->not` before the matcher.
+pub fn negate<'a>(arena: &'a Arena, call: &mut ExprMethodCall<'a>) {
+    let not = ExprPropertyFetch {
+        var: call.var.take(),
+        object_operator_tkn: call.object_operator_tkn,
+        prop: Some(identifier(arena, TokenId::T_STRING, "not")),
+        ..Default::default()
+    };
+    call.var = Some(not.node(arena));
+    call.object_operator_tkn = Some(tokens::token(arena, TokenId::T_OBJECT_OPERATOR, "->"));
+}
+
+/// Adds a first argument: it takes the whitespace of the one there, which moves behind a comma.
+pub fn prepend_argument<'a>(arena: &'a Arena, call: &mut ExprMethodCall<'a>, mut argument: Node<'a>) {
+    set_leading_trivia(arena, &mut argument, None);
+    let arguments = call.args.get_or_insert_with(|| Vec::new_in(arena));
+    if let Some(next) = arguments.first_mut() {
+        move_leading_trivia(arena, next, &mut argument);
+        set_leading_trivia(arena, next, tokens::whitespace(arena, " "));
+        call.separator_tkns
+            .get_or_insert_with(|| Vec::new_in(arena))
+            .insert(0, tokens::char_token(arena, b','));
+    }
+    arguments.insert(
+        0,
+        Argument {
+            expr: Some(argument),
+            ..Default::default()
+        }
+        .node(arena),
+    );
 }
