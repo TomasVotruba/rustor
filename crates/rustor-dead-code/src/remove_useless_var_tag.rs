@@ -380,7 +380,7 @@ fn restates_native_type(documented_type: &str, native_type: &str) -> bool {
     if documented_type.is_empty() {
         return false;
     }
-    let documented = docblock::type_members(documented_type);
+    let documented = docblock::doc_type_members(documented_type);
     let mut native = docblock::type_members(native_type);
     if documented.iter().any(|member| member == "bool") {
         native = widen_to_bool(native);
@@ -450,6 +450,27 @@ fn widen_to_bool(members: Vec<String>) -> Vec<String> {
 mod tests {
     use super::*;
     use rustor_base::testing::{assert_rule, with_root};
+
+    #[test]
+    fn removes_a_tag_of_a_scalar_alias() {
+        let source = |tags: [&str; 4]| {
+            format!(
+                "<?php\nclass Limits\n{{\n{}    protected bool $strict = false;\n{}    protected ?int $limit = null;\n{}    protected float $ratio = 0.5;\n{}    protected bool $other = false;\n}}\n",
+                tags[0], tags[1], tags[2], tags[3]
+            )
+        };
+        let kept = "    /** @var integer */\n";
+        assert_rule(
+            &RemoveUselessVarTag::new(),
+            &source([
+                "    /** @var boolean */\n",
+                "    /** @var integer|null */\n",
+                "    /** @var double */\n",
+                kept,
+            ]),
+            &source(["", "", "", kept]),
+        );
+    }
 
     #[test]
     fn removes_a_tag_naming_the_native_class_through_imports_or_namespace() {

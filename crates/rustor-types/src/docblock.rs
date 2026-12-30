@@ -827,6 +827,23 @@ pub fn type_members(type_text: &str) -> std::vec::Vec<String> {
     members
 }
 
+/// [`type_members`] of a docblock type, with the scalar aliases PHPStan reads there under their native names, e.g.
+/// `boolean` as `bool`.
+pub fn doc_type_members(type_text: &str) -> std::vec::Vec<String> {
+    let mut members: std::vec::Vec<String> = type_members(type_text)
+        .into_iter()
+        .map(|member| match member.as_str() {
+            "boolean" => "bool".to_string(),
+            "integer" => "int".to_string(),
+            "double" => "float".to_string(),
+            _ => member,
+        })
+        .collect();
+    members.sort();
+    members.dedup();
+    members
+}
+
 /// The token carrying a promoted parameter's docblock: its first modifier. None for an attributed
 /// parameter, whose docblock sits out of reach.
 pub fn parameter_leading_token<'a>(node: &php_parser::ast::Parameter<'a>) -> Option<&'a Token<'a>> {
