@@ -4,7 +4,8 @@
 //! A constant a subclass can redeclare is left alone, since the type would bind the redeclaration too. So only a
 //! private constant, a `final` one, or one of a final class qualifies, and no class, interface or trait above may
 //! declare the same name: given the project's class signatures, as Rector checks, else outside a private constant
-//! the class may not extend, implement or use anything. The type is read from syntax, following
+//! the class may not extend, implement or use anything. A class above no scanned file declares does not hold back a
+//! private constant. The type is read from syntax, following
 //! a fetch of another constant (`B::NAME`, `self::NAME`) to its value when the class that declares it sits in the
 //! same file or, given the project's constants, holds a literal elsewhere, and reading a PHP core constant like
 //! `PHP_INT_MAX` by its fixed type. Rector's treatClassesAsFinal() option makes every class that is not abstract
@@ -194,8 +195,14 @@ impl<'t, 'a> ConstantResolver<'t, 'a, '_> {
                 let Node::StmtConstant(constant) = constant else {
                     return true;
                 };
-                identifier_name(constant.name.as_ref())
-                    .is_none_or(|name| signatures.ancestor_declares_constant(class_name, name) != Some(false))
+                let is_private = has_modifier_in(list.modifiers.as_deref(), "private");
+                identifier_name(constant.name.as_ref()).is_none_or(|name| {
+                    match signatures.ancestor_declares_constant(class_name, name) {
+                        Some(declares) => declares,
+                        // an unknown parent, e.g. of a package not installed, never binds a private constant, a trait does
+                        None => !is_private || uses_trait,
+                    }
+                })
             }),
             _ => !has_modifier_in(list.modifiers.as_deref(), "private"),
         };
@@ -558,6 +565,28 @@ final class Point extends Base implements Named
             &AddTypeToConst::new(None).with_signatures(Arc::new(collector)),
             &before,
             &source("string NAME", "int SCALE"),
+        );
+    }
+
+    #[test]
+    fn types_a_private_constant_of_a_child_of_an_unknown_class() {
+        let source = |types: [&str; 2]| {
+            format!(
+                "<?php
+class A extends \\Vendor\\Installer {{ private const {} = '7.0'; final public const LABEL = 'a'; }}
+trait T {{}}
+class B extends \\Vendor\\Installer {{ use T; private const {} = 'b'; }}
+",
+                types[0], types[1]
+            )
+        };
+        let before = source(["VERSION", "NAME"]);
+        let mut collector = Collector::new();
+        rustor_base::testing::with_root(&before, |_, root| collector.collect(root));
+        assert_rule(
+            &AddTypeToConst::new(None).with_signatures(Arc::new(collector)),
+            &before,
+            &source(["string VERSION", "NAME"]),
         );
     }
 
