@@ -44,6 +44,9 @@ pub fn free(node: &Node<'_>) -> bool {
             }
             fetch.var.as_ref().is_some_and(free)
         }
+        Node::ExprStaticPropertyFetch(fetch) => {
+            matches!(fetch.prop, Some(Node::ExprVariable(_))) && is_name(fetch.class.as_ref())
+        }
         Node::ScalarString(_) | Node::ScalarLnumber(_) | Node::ScalarDnumber(_) => true,
         Node::ExprConstFetch(_) | Node::ExprClassConstFetch(_) => true,
         _ => false,
@@ -91,9 +94,6 @@ fn judge(node: Option<&Node<'_>>, is_pure_function: &dyn Fn(&str) -> bool, allow
     match node {
         Node::ExprVariable(variable) => matches!(variable.name, Some(Node::Identifier(_))),
         Node::ScalarMagicConstant(_) => true,
-        Node::ExprStaticPropertyFetch(fetch) => {
-            matches!(fetch.prop, Some(Node::ExprVariable(_))) && is_name(fetch.class.as_ref())
-        }
         Node::ExprBrackets(n) => pure(n.expr.as_ref()),
         Node::ExprBooleanNot(n) => pure(n.expr.as_ref()),
         Node::ExprBitwiseNot(n) => pure(n.expr.as_ref()),

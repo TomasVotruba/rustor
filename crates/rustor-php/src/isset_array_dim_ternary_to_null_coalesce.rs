@@ -77,6 +77,16 @@ mod tests {
     }
 
     #[test]
+    fn rewrites_a_subscript_ternary_of_a_static_property() {
+        assert(
+            "<?php return isset(self::$tree[$parent->id]) ? self::$tree[$parent->id] : [];",
+            "<?php return self::$tree[$parent->id] ?? [];",
+        );
+        let source = "<?php $a = isset($class::$tree[1]) ? $class::$tree[1] : [];";
+        assert(source, source);
+    }
+
+    #[test]
     fn flattens_a_chained_subscript_ternary() {
         assert(
             r#"<?php $result = isset($first['nr']) ? $first['nr'] : (isset($second['nr']) ? $second['nr'] : null);"#,
