@@ -1,10 +1,11 @@
 //! Retypes an autowired EventDispatcherInterface of the component, deprecated in Symfony 8.2, to the contracts one
 //! when only dispatch() is called on it.
 
-use std::collections::HashSet;
+use std::sync::Arc;
 
 use php_parser::ast::Node;
 
+use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::symfony::{NarrowedType, narrow_autowired_parameters};
 
@@ -21,11 +22,23 @@ const NARROWED: &[(&str, NarrowedType)] = &[(
 /// `\Symfony\Contracts\EventDispatcher\EventDispatcherInterface` contract.
 pub struct NarrowEventDispatcherAutowiringType {
     enabled: bool,
+    class_registry: Option<Arc<Registry>>,
 }
 
 impl NarrowEventDispatcherAutowiringType {
     pub fn new() -> Self {
-        NarrowEventDispatcherAutowiringType { enabled: true }
+        NarrowEventDispatcherAutowiringType {
+            enabled: true,
+            class_registry: None,
+        }
+    }
+
+    /// Also finds the controllers whose parent class another file declares.
+    pub fn with_registry(class_registry: Arc<Registry>) -> Self {
+        NarrowEventDispatcherAutowiringType {
+            class_registry: Some(class_registry),
+            ..Self::new()
+        }
     }
 
     /// Applies the rule only when the project's symfony/dependency-injection is proven 8.2 or later, like Rector's
@@ -33,6 +46,7 @@ impl NarrowEventDispatcherAutowiringType {
     pub fn for_dependency_injection(dependency_injection_82: bool) -> Self {
         NarrowEventDispatcherAutowiringType {
             enabled: dependency_injection_82,
+            class_registry: None,
         }
     }
 }
@@ -52,7 +66,7 @@ impl Rule for NarrowEventDispatcherAutowiringType {
         if !self.enabled {
             return false;
         }
-        narrow_autowired_parameters(context.arena, root, NARROWED, &HashSet::new());
+        narrow_autowired_parameters(context, root, NARROWED, self.class_registry.as_deref());
         true
     }
 }
@@ -243,5 +257,28 @@ final class SomeService
     }
 }";
         assert_rule(&NarrowEventDispatcherAutowiringType::new(), source, source);
+    }
+
+    #[test]
+    fn narrows_a_controller_action_only() {
+        let action = |attribute: &str, parameter: &str| {
+            format!(
+                "<?php\nuse Symfony\\Component\\Routing\\Attribute\\Route;\nfinal class SomeController\n{{\n    {attribute}public function run({parameter} $service): void\n    {{\n        $service->dispatch();\n    }}\n}}"
+            )
+        };
+        let old = "\\Symfony\\Component\\EventDispatcher\\EventDispatcherInterface";
+        assert_rule(
+            &NarrowEventDispatcherAutowiringType::new(),
+            &action("#[Route('/run')] ", old),
+            &action(
+                "#[Route('/run')] ",
+                "\\Symfony\\Contracts\\EventDispatcher\\EventDispatcherInterface",
+            ),
+        );
+        assert_rule(
+            &NarrowEventDispatcherAutowiringType::new(),
+            &action("", old),
+            &action("", old),
+        );
     }
 }

@@ -109,6 +109,7 @@ IdGeneratorParentToInterfaceRector doctrine/mongodb-odm >=2.1 <5.0
 ImportMapConfigReaderSplitToImportMapEntryRector symfony/asset-mapper >=7.1
 InlineStubPropertyToCreateStubMethodCallRector phpunit/phpunit >=11.0
 InvokableCommandInputAttributeRector symfony/console >=7.3
+IpVersionToConstantRector symfony/validator >=5.2
 IterateToToIterableRector doctrine/orm >=2.8 <5.0
 KernelTestCaseContainerPropertyDeprecationRector symfony/framework-bundle >=5.3
 LintNullNamesToIgnoreUnknownVariablesFlagRector symfony/expression-language >=7.1
