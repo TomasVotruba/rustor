@@ -736,6 +736,7 @@ fn object(class: &str, arguments: &[(Option<String>, Value)]) -> Result<Json, St
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::mem::DropGuard;
     use std::path::PathBuf;
 
     use super::*;
@@ -744,12 +745,15 @@ mod tests {
     use crate::testing::assert_rule;
 
     /// A project root holding the rector.php, removed on drop.
-    struct Project(PathBuf);
+    struct Project(DropGuard<PathBuf, fn(PathBuf)>);
 
     impl Project {
         fn new(name: &str, config: &str) -> Self {
             let root = std::env::temp_dir().join(format!("rustor-configured-{name}-{}", std::process::id()));
-            fs::create_dir_all(&root).expect("temporary directory");
+            let root: DropGuard<PathBuf, fn(PathBuf)> = DropGuard::new(root, |root| {
+                let _ = fs::remove_dir_all(root);
+            });
+            fs::create_dir_all(&*root).expect("temporary directory");
             fs::write(root.join("rector.php"), config).expect("rector.php");
             Project(root)
         }
@@ -792,12 +796,6 @@ mod tests {
                 &ProjectCollector::default().finish(),
                 &mut Vec::new(),
             )
-        }
-    }
-
-    impl Drop for Project {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 
