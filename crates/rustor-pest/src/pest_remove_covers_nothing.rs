@@ -1,4 +1,4 @@
-//! Drops the coversNothing() test call, removed in Pest 4 - port of Rector's
+//! Drops the coversNothing() test call, removed in Pest 4 and restored in Pest 5.3.4 - port of Rector's
 //! RemoveCoversNothingRector.
 
 use php_parser::ast::Node;
