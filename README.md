@@ -237,7 +237,7 @@ Two phpunit rules differ from Rector on purpose, as in reco:
 A third one differs in rustor only: `AssertEmptyNullableObjectToAssertInstanceofRector` drops the `assertNotNull()` when
 the next statement already is the same `assertInstanceOf()`, where Rector writes that assert twice.
 
-Four core rules are smarter than Rector's on purpose, so do not compare their output with Rector or change them to match:
+Five core rules are smarter than Rector's on purpose, so do not compare their output with Rector or change them to match:
 
 - `ReadOnlyPropertyRector` (`add-readonly-private-property`) keeps a property writable when reflection or a bound closure
   anywhere in the project may write it. Rector has no such check and adds `readonly`, so that write then fails with
@@ -255,6 +255,8 @@ Four core rules are smarter than Rector's on purpose, so do not compare their ou
   `&$key`, a by-reference parameter, `global`, `static`, or an argument a native function or method takes by reference,
   such as `PDOStatement::bindParam()`. Rector drops such a key when only code before the loop mentions it, so the loop
   no longer writes the value the reference reads, as in `PdoTrait::doSave()` of Symfony.
+- `RemoveUselessReturnTagRector` (`remove-useless-return-tag`) keeps `@return $this` over a class name, and a union
+  naming a subtype of the native class, such as `@return Base|Child` over `Base`: both say more than the native type.
 
 `entity-document-create-mock-to-direct-new` is ported from reco, but its Rector rule is deprecated, so it does not count
 above.
