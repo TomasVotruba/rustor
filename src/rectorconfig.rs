@@ -39,6 +39,7 @@ const SET_CONSTANTS: &[(&str, &str)] = &[
     ("SetList::TYPE_DECLARATION", "type-declaration"),
     ("SetList::TYPE_DECLARATION_DOCBLOCKS", "type-declaration-docblocks"),
     ("SetList::CARBON", "datetime-to-carbon"),
+    ("SetList::CARBON_COMPOSER_BASED", "carbon-composer-based"),
     ("SetList::PHP_VERSION_BASED_SET", "php-version-based"),
     ("SetList::BEHAT_ANNOTATIONS_TO_ATTRIBUTES", ""),
     ("SetList::BEHAT_COMPOSER_BASED", ""),
@@ -248,6 +249,8 @@ const COMPOSER_BASED_SETS: &[(&str, &str)] = &[
     ("pest", "PestSetList::COMPOSER_BASED"),
     ("behat", "SetList::BEHAT_COMPOSER_BASED"),
     ("codeception", "CodeceptionSetList::COMPOSER_BASED"),
+    ("livewire", "LivewireSetList::COMPOSER_BASED"),
+    ("carbon", "SetList::CARBON_COMPOSER_BASED"),
 ];
 
 /// The versions of `withPhpSets()` in parameter order.
@@ -525,6 +528,7 @@ impl Selection {
                         "laravel" => !installed.contains_key("laravel/framework"),
                         "drupal" => !installed.contains_key("drupal/core"),
                         "behat" => !installed.contains_key("behat/behat"),
+                        "livewire" => !installed.contains_key("livewire/livewire"),
                         name => name == "netteUtils",
                     };
                     if !is_unsupported_and_unused {
@@ -534,7 +538,13 @@ impl Selection {
             }
             "withComposerBased" => {
                 let flags = self.flags(call, COMPOSER_BASED_SETS);
+                let has = |wanted: &str| flags.iter().any(|(name, _)| *name == wanted);
+                // Laravel always installs Carbon
+                let adds_carbon = has("laravel") && !has("carbon");
                 self.add_flagged_sets(call, flags);
+                if adds_carbon {
+                    self.add_set("SetList::CARBON_COMPOSER_BASED");
+                }
             }
             "withPhpSets" => {
                 let picked = self.flags(call, PHP_SETS);
@@ -1678,6 +1688,39 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
             behat.warnings,
             ["set SetList::BEHAT_COMPOSER_BASED is not run, it only configures rules, which is not supported"]
         );
+    }
+
+    #[test]
+    fn reads_carbon_composer_based() {
+        let read = |name: &str, version: &str, calls: &str| {
+            Project::new(
+                name,
+                &[
+                    (
+                        "rector.php",
+                        &format!("<?php return \\Rector\\Config\\RectorConfig::configure(){calls};"),
+                    ),
+                    ("composer.json", COMPOSER),
+                    (
+                        "vendor/composer/installed.json",
+                        &format!(r#"{{"packages": [{{"name": "nesbot/carbon", "version_normalized": "{version}"}}]}}"#),
+                    ),
+                ],
+            )
+            .read()
+            .expect("reads")
+            .rules
+        };
+        let carbon_2 = ["diff-in-explicit-absolute-int", "add-unit-string-arg-to-int"];
+        let carbon_3 = ["add-unit-string-arg-to-int", "format-localized-to-translated-format"];
+        for (name, calls) in [
+            ("carbon", "->withComposerBased(carbon: true)"),
+            ("carbon-detected", "->withComposerBased()"),
+            ("carbon-laravel", "->withComposerBased(laravel: true)"),
+        ] {
+            assert_eq!(read(name, "2.72.0.0", calls), carbon_2, "{calls}");
+            assert_eq!(read(name, "3.8.0.0", calls), carbon_3, "{calls}");
+        }
     }
 
     #[test]

@@ -16,6 +16,13 @@ const ANNOTATIONS_TO_ATTRIBUTES: &[&str] = &[
     "depends-annotation-to-attribute",
 ];
 
+/// Rector set `carbon-composer-based`.
+const CARBON_COMPOSER_BASED: &[&str] = &[
+    "diff-in-explicit-absolute-int",
+    "add-unit-string-arg-to-int",
+    "format-localized-to-translated-format",
+];
+
 /// Rector set `codeception-composer-based`.
 const CODECEPTION_COMPOSER_BASED: &[&str] = &["data-provider-annotation-to-codeception-attribute"];
 
@@ -346,6 +353,7 @@ const DOWNGRADE_PHP81: &[&str] = &[
     "downgrade-array-spread",
     "downgrade-array-is-list",
     "downgrade-set-accessible-reflection-property",
+    "downgrade-enum-to-constant-list-class",
     "downgrade-is-enum",
     "downgrade-octal-number",
     "downgrade-hash-algorithm-xx-hash",
@@ -564,6 +572,7 @@ const PHP_VERSION_BASED: &[&str] = &[
     "null-debug-info-return",
     "colon-after-switch-case",
     "array-key-exists-null-to-empty-string",
+    "null-array-offset-to-empty-string",
     "chr-arg-modulo",
     "sleep-to-serialize",
     "ord-single-byte",
@@ -757,6 +766,7 @@ const PHP85: &[&str] = &[
     "null-debug-info-return",
     "colon-after-switch-case",
     "array-key-exists-null-to-empty-string",
+    "null-array-offset-to-empty-string",
     "chr-arg-modulo",
     "sleep-to-serialize",
     "ord-single-byte",
@@ -1243,6 +1253,7 @@ const TYPED_COLLECTIONS_DOCBLOCKS: &[&str] = &[
 
 pub const SETS: &[(&str, &[&str])] = &[
     ("annotations-to-attributes", ANNOTATIONS_TO_ATTRIBUTES),
+    ("carbon-composer-based", CARBON_COMPOSER_BASED),
     ("code-quality", CODE_QUALITY),
     ("codeception-composer-based", CODECEPTION_COMPOSER_BASED),
     ("coding-style", CODING_STYLE),

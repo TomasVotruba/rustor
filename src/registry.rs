@@ -1599,6 +1599,19 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             create_function_to_anonymous_function::CreateFunctionToAnonymousFunction::with_version,
         )),
         Box::new(curly_offset_to_square_bracket::CurlyOffsetToSquareBracket),
+        Box::new(add_unit_string_arg_to_int::AddUnitStringArgToInt::with_registry(
+            registry(),
+        )),
+        Box::new(diff_in_explicit_absolute_int::DiffInExplicitAbsoluteInt::with_registry(
+            registry(),
+        )),
+        Box::new(format_localized_to_translated_format::FormatLocalizedToTranslatedFormat::with_registry(registry())),
+        Box::new(
+            null_array_offset_to_empty_string::NullArrayOffsetToEmptyString::with_registry(
+                data.php_version,
+                registry(),
+            ),
+        ),
         Box::new(date_func_call_to_carbon::DateFuncCallToCarbon),
         Box::new(date_time_instance_to_carbon::DateTimeInstanceToCarbon),
         Box::new(date_time_method_call_to_carbon::DateTimeMethodCallToCarbon),

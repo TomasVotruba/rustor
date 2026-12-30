@@ -9,6 +9,8 @@ pub mod attributeconstructor;
 pub mod blankline;
 pub mod byrefvariable;
 pub mod carboncall;
+pub mod carbontype;
+pub mod cast;
 pub mod classmember;
 pub mod classscope;
 pub mod commentwalk;
