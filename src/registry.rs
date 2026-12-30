@@ -527,6 +527,9 @@ pub fn return_type_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             ),
         ),
         Box::new(
+            add_try_catch_bool_return_type::AddTryCatchBoolReturnType::with_registry(data.php_version, registry()),
+        ),
+        Box::new(
             add_method_strict_string_return_type::AddMethodStrictStringReturnType::with_registry(
                 data.php_version,
                 registry(),

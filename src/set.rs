@@ -1102,6 +1102,7 @@ const TYPE_DECLARATION: &[&str] = &[
     "add-private-method-int-float-return-type",
     "add-public-protected-method-int-float-return-type",
     "add-method-native-bool-call-return-type",
+    "add-try-catch-bool-return-type",
     "add-method-strict-string-return-type",
     "add-method-strict-numeric-return-type",
     "add-function-ternary-return-type",
