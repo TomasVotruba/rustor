@@ -237,6 +237,7 @@ covers-class-on-trait-to-covers-trait Rector\PHPUnit\PHPUnit120\Rector\Class_\Co
 create-function-to-anonymous-function Rector\Php72\Rector\FuncCall\CreateFunctionToAnonymousFunctionRector
 create-stub-in-coalesce-arg Rector\PHPUnit\PHPUnit120\Rector\CallLike\CreateStubInCoalesceArgRector
 create-stub-over-create-mock-arg Rector\PHPUnit\PHPUnit120\Rector\CallLike\CreateStubOverCreateMockArgRector
+create-stub-with-expects-to-create-mock Rector\PHPUnit\PHPUnit110\Rector\Class_\CreateStubWithExpectsToCreateMockRector
 curly-offset-to-square-bracket Rector\Php74\Rector\ArrayDimFetch\CurlyToSquareBracketArrayStringRector
 data-provider-annotation-to-attribute Rector\PHPUnit\AnnotationsToAttributes\Rector\ClassMethod\DataProviderAnnotationToAttributeRector
 data-provider-annotation-to-codeception-attribute Rector\Codeception\Rector\ClassMethod\DataProviderAnnotationToCodeceptionAttributeRector
