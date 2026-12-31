@@ -162,7 +162,7 @@ fn is_self_or_static(class: Option<&Node<'_>>) -> bool {
 
 /// Builds `$this->name(...)` from `self::name(...)`, the variable taking over
 /// the class name's leading trivia.
-fn this_call<'a>(arena: &'a Arena, call: &mut ExprStaticCall<'a>) -> Node<'a> {
+pub(crate) fn this_call<'a>(arena: &'a Arena, call: &mut ExprStaticCall<'a>) -> Node<'a> {
     let mut this = identifier(arena, TokenId::T_VARIABLE, "$this");
     if let Some(leading) = call.class.as_ref().and_then(leading_token) {
         set_leading_trivia(arena, &mut this, leading.free_floating);

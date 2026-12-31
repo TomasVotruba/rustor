@@ -878,6 +878,7 @@ const PHPUNIT_COMPOSER_BASED: &[&str] = &[
     "mock-object-arg-create-stub-to-create-mock",
     "expects-param-to-mock-object",
     "add-intersection-param-to-mock-object-param",
+    "non-static-closure-for-invocation-matcher",
     "assert-contains-only-method-call",
     "assert-is-type-method-call",
     "is-type-string-to-native-type-enum",
