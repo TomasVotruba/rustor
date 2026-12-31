@@ -139,6 +139,7 @@ NarrowEventDispatcherAutowiringTypeRector symfony/dependency-injection >=8.2
 NarrowJsonStreamerAutowiringTypeRector symfony/json-streamer >=8.2
 NarrowRateLimiterFactoryAutowiringTypeRector symfony/rate-limiter >=7.3
 NestedOptionsSetDefaultToSetOptionsRector symfony/options-resolver >=7.3
+NonStaticClosureForInvocationMatcherRector phpunit/phpunit >=11.0
 OneToOneAndIndexPositionalArgsToNamedArgsRector doctrine/orm >=3.0 <5.0
 OptionNameRector symfony/form >=3.0 <5.0
 ParamAndEnvAttributeRector symfony/dependency-injection >=6.3

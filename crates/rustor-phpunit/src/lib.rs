@@ -70,6 +70,7 @@ pub mod narrow_identical_with_consecutive;
 pub mod narrow_single_will_return_callback;
 pub mod narrow_unused_set_up_defined_property;
 pub mod no_setup_with_parent_call_override;
+pub mod non_static_closure_for_invocation_matcher;
 pub mod parent_test_class_constructor;
 pub mod prefer_phpunit_self_call;
 pub mod prefer_phpunit_this_call;
