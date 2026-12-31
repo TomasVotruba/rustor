@@ -2,7 +2,7 @@
 //! `#[Middleware(Token::class, null)]` becomes `#[Middleware(middleware: Token::class, only: null)]`. The attribute
 //! class must be declared in the scanned files. With a variadic constructor only the arguments before the variadic
 //! are named, and none when one reaches it. A constructor or class tagged `@no-named-arguments`, e.g. a PHPUnit
-//! attribute, is left as it is.
+//! attribute, is left as it is. So is an attribute with a single argument, clear enough without a name.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -83,9 +83,8 @@ impl ExplicitAttributeNamedArgs {
             let Node::Attribute(attribute) = node else {
                 return true;
             };
-            if !has_positional_argument(attribute.args.as_deref().unwrap_or_default())
-                || self.rejects_named_arguments(attribute)
-            {
+            let arguments = attribute.args.as_deref().unwrap_or_default();
+            if arguments.len() <= 1 || !has_positional_argument(arguments) || self.rejects_named_arguments(attribute) {
                 return true;
             }
             let resolver = resolver
@@ -215,14 +214,20 @@ mod tests {
     }
 
     #[test]
+    fn leaves_a_single_argument() {
+        let source = "<?php\n#[\\Attribute]\nclass EventListener {\n    public function __construct($event, $method = null) {}\n}\n#[EventListener('Order.afterPlace')]\nclass Listener {}";
+        check(source, source);
+    }
+
+    #[test]
     fn leaves_a_constructor_tagged_no_named_arguments() {
-        let source = "<?php\n#[\\Attribute]\nclass Provider {\n    /** @no-named-arguments */\n    public function __construct($methodName) {}\n}\n#[Provider('provideData')]\nclass Controller {}";
+        let source = "<?php\n#[\\Attribute]\nclass Provider {\n    /** @no-named-arguments */\n    public function __construct($methodName, $other = null) {}\n}\n#[Provider('provideData', 'other')]\nclass Controller {}";
         check(source, source);
     }
 
     #[test]
     fn leaves_a_class_tagged_no_named_arguments() {
-        let source = "<?php\n/**\n * @no-named-arguments\n */\n#[\\Attribute]\nclass Provider {\n    public function __construct($methodName) {}\n}\n#[Provider('provideData')]\nclass Controller {}";
+        let source = "<?php\n/**\n * @no-named-arguments\n */\n#[\\Attribute]\nclass Provider {\n    public function __construct($methodName, $other = null) {}\n}\n#[Provider('provideData', 'other')]\nclass Controller {}";
         check(source, source);
     }
 
@@ -251,8 +256,8 @@ mod tests {
     #[test]
     fn names_the_arguments_before_a_variadic() {
         check(
-            "<?php\n#[\\Attribute]\nclass Groups {\n    public function __construct($middleware = null, ...$groups) {}\n}\n#[Groups(Token::class)]\nclass Controller {}",
-            "<?php\n#[\\Attribute]\nclass Groups {\n    public function __construct($middleware = null, ...$groups) {}\n}\n#[Groups(middleware: Token::class)]\nclass Controller {}",
+            "<?php\n#[\\Attribute]\nclass Groups {\n    public function __construct($middleware = null, $only = null, ...$groups) {}\n}\n#[Groups(Token::class, ['home'])]\nclass Controller {}",
+            "<?php\n#[\\Attribute]\nclass Groups {\n    public function __construct($middleware = null, $only = null, ...$groups) {}\n}\n#[Groups(middleware: Token::class, only: ['home'])]\nclass Controller {}",
         );
     }
 
