@@ -43,8 +43,8 @@ pub use codeception::{
 pub use data_provider::{data_provider_methods, data_provider_names, method_data_provider_names};
 pub use data_provider_collector::DataProviderCollector;
 pub use doc_attribute::{
-    ATTRIBUTES_NAMESPACE, DocTags, append_attributes, attribute, attribute_texts, attribute_value, first_word,
-    has_short_named_attribute, one_line_value, parse_attributes, quoted_string,
+    ATTRIBUTES_NAMESPACE, DocTags, append_attributes, append_unique_attributes, attribute, attribute_texts,
+    attribute_value, first_word, has_short_named_attribute, one_line_value, parse_attributes, quoted_string,
 };
 pub use droppable::droppable_mock_arguments;
 pub use expects::{

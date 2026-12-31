@@ -21,7 +21,7 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::localcallee;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::phpunit::{
-    CODECEPTION_ATTRIBUTES_NAMESPACE, DocTags, TestClasses, append_attributes, attribute, attribute_value,
+    CODECEPTION_ATTRIBUTES_NAMESPACE, DocTags, TestClasses, append_unique_attributes, attribute, attribute_value,
     one_line_value, parse_attributes, quoted_string, runs_codeception,
 };
 
@@ -97,7 +97,7 @@ impl Rule for DependsAnnotationToAttribute {
                     continue;
                 };
                 doc_tags.write(arena, method);
-                append_attributes(arena, method, groups);
+                append_unique_attributes(arena, method, groups);
                 changed = true;
             }
         });
@@ -439,5 +439,61 @@ class QueueTest extends TestCase
     }
 }"#;
         assert_rule(&DependsAnnotationToAttribute::new(None).codeception(), source, expected);
+    }
+
+    #[test]
+    fn existing_attribute() {
+        assert_rule(
+            &DependsAnnotationToAttribute::new(None),
+            r#"<?php
+
+namespace Rector\PHPUnit\Tests\AnnotationsToAttributes\Rector\ClassMethod\DependsAnnotationWithValueToAttributeRector\Fixture;
+
+use PHPUnit\Framework\Attributes\Depends;
+use PHPUnit\Framework\TestCase;
+
+final class ExistingAttribute extends TestCase
+{
+    public function testOne()
+    {
+    }
+
+    public function testTwo()
+    {
+    }
+
+    /**
+     * @depends testOne
+     * @depends testTwo
+     */
+    #[Depends('testOne')]
+    public function test()
+    {
+    }
+}"#,
+            r#"<?php
+
+namespace Rector\PHPUnit\Tests\AnnotationsToAttributes\Rector\ClassMethod\DependsAnnotationWithValueToAttributeRector\Fixture;
+
+use PHPUnit\Framework\Attributes\Depends;
+use PHPUnit\Framework\TestCase;
+
+final class ExistingAttribute extends TestCase
+{
+    public function testOne()
+    {
+    }
+
+    public function testTwo()
+    {
+    }
+
+    #[Depends('testOne')]
+    #[\PHPUnit\Framework\Attributes\Depends('testTwo')]
+    public function test()
+    {
+    }
+}"#,
+        );
     }
 }

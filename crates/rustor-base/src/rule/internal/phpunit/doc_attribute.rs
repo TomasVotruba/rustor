@@ -2,6 +2,7 @@ use php_parser::ast::{Arena, Node, StmtClassMethod};
 use php_parser::visitor::printer::{Printer, PrinterState};
 
 use crate::rule::internal::doctrineannotation::{self, Docblock, Replacement, Tag};
+use crate::rule::internal::nodeutil::name_text;
 
 /// Where PHPUnit 10+ declares its attributes.
 pub const ATTRIBUTES_NAMESPACE: &str = "PHPUnit\\Framework\\Attributes\\";
@@ -80,9 +81,31 @@ pub fn parse_attributes<'a>(arena: &'a Arena, texts: &[impl AsRef<str>]) -> Opti
         .collect()
 }
 
-/// Puts each group on its own line after the node's attributes.
+/// Puts each group on its own line after the node's attributes, leaving out the attributes the node already has.
 pub fn append_attributes<'a>(arena: &'a Arena, node: &mut Node<'a>, groups: std::vec::Vec<Node<'a>>) {
-    doctrineannotation::append_groups(arena, node, groups);
+    let added = groups
+        .into_iter()
+        .filter(|group| !doctrineannotation::has_equal_attribute(node, &group_class(group), group))
+        .collect();
+    doctrineannotation::append_groups(arena, node, added);
+}
+
+/// Like [`append_attributes`], one by one, so an attribute given twice is added once.
+pub fn append_unique_attributes<'a>(arena: &'a Arena, node: &mut Node<'a>, groups: std::vec::Vec<Node<'a>>) {
+    for group in groups {
+        append_attributes(arena, node, vec![group]);
+    }
+}
+
+/// The class of the first attribute of a parsed group, as written.
+fn group_class(group: &Node<'_>) -> String {
+    match group {
+        Node::AttributeGroup(group) => match group.attrs.as_deref().and_then(<[_]>::first) {
+            Some(Node::Attribute(attribute)) => attribute.name.as_ref().map(name_text).unwrap_or_default(),
+            _ => String::new(),
+        },
+        _ => String::new(),
+    }
 }
 
 /// Prints `\PHPUnit\Framework\Attributes\Name(arguments)`.

@@ -9,7 +9,7 @@ use php_parser::version::Version;
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::phpunit::{
-    DocTags, TestClasses, append_attributes, attribute, one_line_value, parse_attributes, quoted_string,
+    DocTags, TestClasses, append_unique_attributes, attribute, one_line_value, parse_attributes, quoted_string,
 };
 
 /// Moves `@ticket` tags to `#[Ticket]` attributes.
@@ -74,7 +74,7 @@ fn refactor<'a>(arena: &'a Arena, node: &mut Node<'a>) -> bool {
         return false;
     };
     doc_tags.write(arena, node);
-    append_attributes(arena, node, groups);
+    append_unique_attributes(arena, node, groups);
     true
 }
 
@@ -153,5 +153,60 @@ final class SomeService
 {
 }";
         check(source, source);
+    }
+
+    #[test]
+    fn existing_attribute() {
+        check(
+            r#"<?php
+
+namespace Rector\PHPUnit\Tests\AnnotationsToAttributes\Rector\Class_\TicketAnnotationToAttributeRector\Fixture;
+
+use PHPUnit\Framework\Attributes\Ticket;
+use PHPUnit\Framework\TestCase;
+
+final class ExistingAttribute extends TestCase
+{
+    public function testOne()
+    {
+    }
+
+    public function testTwo()
+    {
+    }
+
+    /**
+     * @ticket 123
+     * @ticket 456
+     */
+    #[Ticket('123')]
+    public function test()
+    {
+    }
+}"#,
+            r#"<?php
+
+namespace Rector\PHPUnit\Tests\AnnotationsToAttributes\Rector\Class_\TicketAnnotationToAttributeRector\Fixture;
+
+use PHPUnit\Framework\Attributes\Ticket;
+use PHPUnit\Framework\TestCase;
+
+final class ExistingAttribute extends TestCase
+{
+    public function testOne()
+    {
+    }
+
+    public function testTwo()
+    {
+    }
+
+    #[Ticket('123')]
+    #[\PHPUnit\Framework\Attributes\Ticket('456')]
+    public function test()
+    {
+    }
+}"#,
+        );
     }
 }
