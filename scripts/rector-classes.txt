@@ -579,11 +579,14 @@ parameter-bag-typed-get-method-call Rector\Symfony\CodeQuality\Rector\MethodCall
 parent-test-class-constructor Rector\PHPUnit\PHPUnit100\Rector\Class_\ParentTestClassConstructorRector
 parenthesize-nested-ternary Rector\Php74\Rector\Ternary\ParenthesizeNestedTernaryRector
 parse-str-with-result-argument Rector\Php72\Rector\FuncCall\ParseStrWithResultArgumentRector
+pest-assert-to-expect Rector\Pest\CodeQuality\Rector\Expression\AssertToExpectRector
 pest-expect-array-function-to-matcher Rector\Pest\CodeQuality\Rector\Expression\ExpectArrayFunctionToMatcherRector
 pest-expect-comparison-to-matcher Rector\Pest\CodeQuality\Rector\Expression\ExpectComparisonToMatcherRector
 pest-expect-count-to-have-count Rector\Pest\CodeQuality\Rector\Expression\ExpectCountToHaveCountRector
+pest-expect-identical-or-to-be-in Rector\Pest\CodeQuality\Rector\Expression\ExpectIdenticalOrToBeInRector
 pest-expect-identical-to-to-be Rector\Pest\CodeQuality\Rector\Expression\ExpectIdenticalToToBeRector
 pest-expect-object-to-have-method-to-class Rector\Pest\Pest30\Rector\MethodCall\ExpectObjectToHaveMethodToClassRector
+pest-expect-range-to-between Rector\Pest\CodeQuality\Rector\Expression\ExpectRangeToBetweenRector
 pest-expect-string-function-to-matcher Rector\Pest\CodeQuality\Rector\Expression\ExpectStringFunctionToMatcherRector
 pest-expect-type-check-to-matcher Rector\Pest\CodeQuality\Rector\Expression\ExpectTypeCheckToMatcherRector
 pest-remove-covers-nothing Rector\Pest\Pest40\Rector\MethodCall\RemoveCoversNothingRector
@@ -595,6 +598,7 @@ pest-throws-if-not-to-throws-unless Rector\Pest\CodeQuality\Rector\MethodCall\Th
 pest-to-be-to-specific-matcher Rector\Pest\CodeQuality\Rector\MethodCall\ToBeToSpecificMatcherRector
 pest-to-equal-to-to-be Rector\Pest\CodeQuality\Rector\MethodCall\ToEqualToToBeRector
 pest-uses-compact-to-printer-compact Rector\Pest\Pest30\Rector\Expression\UsesCompactToPrinterCompactRector
+pest-uses-to-pest-extend Rector\Pest\CodeQuality\Rector\Expression\UsesToPestExtendRector
 php4-constructor-to-construct Rector\Php70\Rector\ClassMethod\Php4ConstructorRector
 pow-to-exp Rector\Php56\Rector\FuncCall\PowToExpRector
 prefer-phpunit-self-call Rector\PHPUnit\CodeQuality\Rector\Class_\PreferPHPUnitSelfCallRector

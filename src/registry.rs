@@ -748,6 +748,10 @@ pub fn pest_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(pest_theme_to_printer::PestThemeToPrinter),
         Box::new(pest_uses_compact_to_printer_compact::PestUsesCompactToPrinterCompact),
         Box::new(pest_remove_covers_nothing::PestRemoveCoversNothing),
+        Box::new(pest_assert_to_expect::PestAssertToExpect::with_project(
+            data.signatures(),
+            data.registry(),
+        )),
         Box::new(pest_to_equal_to_to_be::PestToEqualToToBe::with_signatures(
             data.signatures(),
         )),
@@ -760,6 +764,11 @@ pub fn pest_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
                 data.registry(),
             ),
         ),
+        Box::new(pest_expect_range_to_between::PestExpectRangeToBetween::with_project(
+            data.signatures(),
+            data.registry(),
+        )),
+        Box::new(pest_expect_identical_or_to_be_in::PestExpectIdenticalOrToBeIn),
         Box::new(
             pest_expect_string_function_to_matcher::PestExpectStringFunctionToMatcher::with_signatures(
                 data.signatures(),
@@ -780,6 +789,9 @@ pub fn pest_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(
             pest_throws_if_not_to_throws_unless::PestThrowsIfNotToThrowsUnless::with_signatures(data.signatures()),
         ),
+        Box::new(pest_uses_to_pest_extend::PestUsesToPestExtend::with_registry(
+            data.registry(),
+        )),
     ]
 }
 

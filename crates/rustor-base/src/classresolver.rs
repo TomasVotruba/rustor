@@ -155,6 +155,21 @@ impl Registry {
             .is_none_or(|signatures| signatures.interfaces_may_type_method(interface_fqns, method_name))
     }
 
+    /// Whether the name is a trait, read from vendor too. None when no declaration of it is found.
+    pub fn is_trait(&self, fqn: &str) -> Option<bool> {
+        self.unambiguous(fqn)
+            .or_else(|| self.vendor.as_ref()?.class(fqn))
+            .map(|data| data.is_trait)
+            .or_else(|| {
+                let is_class = crate::rule::internal::nativeclass::exists(fqn.trim_start_matches('\\'))
+                    || self
+                        .signatures
+                        .as_ref()
+                        .is_some_and(|signatures| signatures.declares(fqn));
+                is_class.then_some(false)
+            })
+    }
+
     /// Records every class, interface and trait declared under root, and every
     /// name instantiated with `new`. The names must be resolved already.
     /// Variadic methods get no parameter names, so calls to them never match.

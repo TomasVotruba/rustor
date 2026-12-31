@@ -76,6 +76,8 @@ const SET_CONSTANTS: &[(&str, &str)] = &[
     ("DoctrineSetList::MONGODB_ANNOTATIONS_TO_ATTRIBUTES", ""),
     ("PestSetList::COMPOSER_BASED", "pest-composer-based"),
     ("PestSetList::PEST_CODE_QUALITY", "pest-code-quality"),
+    ("PestSetList::PEST_ASSERT_TO_EXPECT", "pest-assert-to-expect"),
+    ("PestSetList::PEST_USES_TO_EXTEND", "pest-uses-to-extend"),
 ];
 
 /// The Rector sets that configure rules rustor runs, with their config files, each read as a rector.php. A set
@@ -145,6 +147,14 @@ const SET_FILES: &[(&str, &str)] = &[
     (
         "rector-pest/config/sets/pest-code-quality.php",
         "PestSetList::PEST_CODE_QUALITY",
+    ),
+    (
+        "rector-pest/config/sets/pest-assert-to-expect.php",
+        "PestSetList::PEST_ASSERT_TO_EXPECT",
+    ),
+    (
+        "rector-pest/config/sets/pest-uses-to-extend.php",
+        "PestSetList::PEST_USES_TO_EXTEND",
     ),
     (
         "rector-phpunit/config/sets/composer-based.php",

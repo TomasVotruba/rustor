@@ -410,6 +410,9 @@ const NAMED_ARGS: &[&str] = &[
     "explicit-attribute-named-args",
 ];
 
+/// Rector set `pest-assert-to-expect`.
+const PEST_ASSERT_TO_EXPECT: &[&str] = &["pest-assert-to-expect"];
+
 /// Rector set `pest-code-quality`.
 const PEST_CODE_QUALITY: &[&str] = &[
     "pest-to-equal-to-to-be",
@@ -417,6 +420,8 @@ const PEST_CODE_QUALITY: &[&str] = &[
     "pest-to-be-to-specific-matcher",
     "pest-expect-type-check-to-matcher",
     "pest-expect-comparison-to-matcher",
+    "pest-expect-range-to-between",
+    "pest-expect-identical-or-to-be-in",
     "pest-expect-string-function-to-matcher",
     "pest-expect-array-function-to-matcher",
     "pest-expect-count-to-have-count",
@@ -424,6 +429,9 @@ const PEST_CODE_QUALITY: &[&str] = &[
     "pest-skip-os-family-to-skip-on-os",
     "pest-throws-if-not-to-throws-unless",
 ];
+
+/// Rector set `pest-uses-to-extend`.
+const PEST_USES_TO_EXTEND: &[&str] = &["pest-uses-to-pest-extend"];
 
 /// Rector set `pest-composer-based`.
 const PEST_COMPOSER_BASED: &[&str] = &[
@@ -1281,8 +1289,10 @@ pub const SETS: &[(&str, &[&str])] = &[
     ("downgrade-php85", DOWNGRADE_PHP85),
     ("downgrade-php86", DOWNGRADE_PHP86),
     ("named-args", NAMED_ARGS),
+    ("pest-assert-to-expect", PEST_ASSERT_TO_EXPECT),
     ("pest-code-quality", PEST_CODE_QUALITY),
     ("pest-composer-based", PEST_COMPOSER_BASED),
+    ("pest-uses-to-extend", PEST_USES_TO_EXTEND),
     ("php-polyfills", PHP_POLYFILLS),
     ("php-version-based", PHP_VERSION_BASED),
     ("php52", PHP52),

@@ -8,11 +8,11 @@ use php_parser::ast::{Arena, ExprMethodCall, Node};
 use rustor_base::classresolver::Registry;
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::flow::{Atom, TypeMap};
+use rustor_base::rule::internal::flow::TypeMap;
 use rustor_base::rule::internal::nodeutil::move_leading_trivia;
 use rustor_base::rule::internal::pest::{
-    boolean_matcher, expected_value, expected_value_mut, function_arguments, is_literal, is_number, replace_matcher,
-    replace_value, rewrite_last_matchers, take_function_arguments,
+    boolean_matcher, expected_value, expected_value_mut, function_arguments, is_comparable, is_literal, is_number,
+    replace_matcher, replace_value, rewrite_last_matchers, take_function_arguments,
 };
 
 /// Turns `expect($total > 100)->toBeTrue()` into `expect($total)->toBeGreaterThan(100)`.
@@ -120,17 +120,6 @@ fn take_sides<'a>(comparison: &mut Node<'a>) -> Option<(Node<'a>, Node<'a>)> {
         Node::ExprBinarySmallerOrEqual(binary) => Some((binary.left.take()?, binary.right.take()?)),
         _ => None,
     }
-}
-
-fn is_comparable(expected: &Node<'_>, flow: &TypeMap, registry: &Registry) -> bool {
-    flow.documented(expected).is_some_and(|known| {
-        !known.is_never()
-            && known.atoms().iter().all(|atom| match atom.base() {
-                Atom::Int | Atom::Float => true,
-                Atom::Class(name) => registry.is_subtype_of(&name, "DateTimeInterface"),
-                _ => false,
-            })
-    })
 }
 
 /// Whether the sides are `abs($a - $b) <= $delta` of numbers, as toEqualWithDelta() passes on the exact delta too.
