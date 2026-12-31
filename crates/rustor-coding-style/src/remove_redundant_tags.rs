@@ -603,6 +603,7 @@ fn prune_return_lines(
 ) -> Option<String> {
     let return_tag = parse(comment).return_tag?;
     if !return_tag.description.is_empty()
+        || imports.names_class_missing_in(&return_tag.r#type, native_return)
         || !(is_useless_return_type(&return_tag.r#type, native_return, imports) || same_type(&return_tag.r#type))
     {
         return None;
@@ -868,6 +869,43 @@ impl FileImports {
             return name.to_string();
         }
         format!("{}\\{name}", self.namespace)
+    }
+
+    /// Whether a documented union names a class the native type does not, as `Base|Child` over `Base` tells the
+    /// child can be returned. As Rector reads it, a name imported under another alias stands for the alias in the
+    /// namespace, not for the class it imports.
+    fn names_class_missing_in(&self, docblock_spelling: &str, native_spelling: &str) -> bool {
+        if !docblock_spelling.contains('|') {
+            return false;
+        }
+        let (Some(docblock_classes), Some(native_classes)) = (
+            class_member_spellings(docblock_spelling),
+            class_member_spellings(native_spelling),
+        ) else {
+            return false;
+        };
+        let native: Vec<String> = native_classes.iter().map(|name| self.resolve_as_rector(name)).collect();
+        docblock_classes
+            .iter()
+            .any(|name| !native.contains(&self.resolve_as_rector(name)))
+    }
+
+    /// The lowercased class a spelling names as Rector maps a type: a short name imported under another alias
+    /// becomes that alias in the namespace.
+    fn resolve_as_rector(&self, name: &str) -> String {
+        let aliased = !name.contains('\\')
+            && self.aliases.get(&name.to_lowercase()).is_some_and(|imported| {
+                !imported
+                    .rsplit('\\')
+                    .next()
+                    .is_some_and(|last| last.eq_ignore_ascii_case(name))
+            });
+        let resolved = match aliased {
+            true if self.namespace.is_empty() => name.to_string(),
+            true => format!("{}\\{name}", self.namespace),
+            false => self.resolve(name),
+        };
+        resolved.to_lowercase()
     }
 
     /// Whether a native and a documented type sharing a canonical spelling
@@ -2265,6 +2303,56 @@ final class TKeyedArray
     }
 }"##;
         assert_rule(&RemoveRedundantTags::new().return_only(), source, source);
+    }
+
+    #[test]
+    fn keeps_a_union_return_tag_over_a_class_imported_under_another_alias() {
+        let before = r##"<?php
+namespace App;
+
+use Symfony\Component\Console\Command\Command as SymfonyCommand;
+use Symfony\Component\Console\Command\Command;
+
+final class Cases
+{
+    /**
+     * @return \Symfony\Component\Console\Command\Command|null
+     */
+    public function aliased(SymfonyCommand $c): ?SymfonyCommand
+    {
+        return $c;
+    }
+
+    /**
+     * @return \Symfony\Component\Console\Command\Command|null
+     */
+    public function plain(Command $c): ?Command
+    {
+        return $c;
+    }
+}"##;
+        let after = r##"<?php
+namespace App;
+
+use Symfony\Component\Console\Command\Command as SymfonyCommand;
+use Symfony\Component\Console\Command\Command;
+
+final class Cases
+{
+    /**
+     * @return \Symfony\Component\Console\Command\Command|null
+     */
+    public function aliased(SymfonyCommand $c): ?SymfonyCommand
+    {
+        return $c;
+    }
+
+    public function plain(Command $c): ?Command
+    {
+        return $c;
+    }
+}"##;
+        assert_rule(&RemoveRedundantTags::new().return_only(), before, after);
     }
 
     #[test]
