@@ -1,19 +1,18 @@
 //! Replaces a null passed to a string parameter of a native function - `preg_split()`, `trim()`, `str_contains()`
 //! and the rest of Rector's list - with an empty string, which PHP has always read null as, since PHP 8.1
-//! deprecates null for these parameters. Only a `null` literal, or a variable assigned one and never written
-//! again, counts as null.
+//! deprecates null for these parameters. A value known to be null, such as a variable assigned one, stays with a
+//! `?? ''` instead, as it may change where the types do not see it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use php_parser::ast::{ExprFunctionCall, Node};
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::funccall::single_name_part;
-use rustor_base::rule::internal::literalvariable;
 use rustor_base::rule::internal::nodeutil::text;
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
-use rustor_base::rule::internal::nullargument;
+use rustor_base::rule::internal::nullargument::{self, Nulls};
 
 /// Rewrites `trim(null)` to `trim('')`.
 #[derive(Default)]
@@ -46,7 +45,10 @@ impl Rule for NullToStrictStringFuncCallArg {
             return false;
         }
 
-        let replaced = null_arguments(root);
+        let replaced = {
+            let tree = &*root;
+            null_arguments(tree, &Nulls::new(tree, context.file_object_types(tree)))
+        };
         if replaced.is_empty() {
             return false;
         }
@@ -76,10 +78,7 @@ fn call_address(call: &ExprFunctionCall<'_>) -> usize {
 }
 
 /// Maps each listed call, by address, to the indexes of its arguments holding null in a string parameter.
-fn null_arguments(root: &Node<'_>) -> HashMap<usize, Vec<usize>> {
-    // the variables known to hold null, per call shape - function, argument count and position - looked up
-    // once a call of that shape passes one
-    let mut null_variables: HashMap<(String, usize, usize), HashSet<usize>> = HashMap::new();
+fn null_arguments(root: &Node<'_>, nulls: &Nulls<'_>) -> HashMap<usize, Vec<usize>> {
     let mut replaced: HashMap<usize, Vec<usize>> = HashMap::new();
     inspect(root, &mut |node| {
         let Node::ExprFunctionCall(call) = node else {
@@ -105,22 +104,7 @@ fn null_arguments(root: &Node<'_>) -> HashMap<usize, Vec<usize>> {
             let Some(expr) = argument.expr.as_ref() else {
                 continue;
             };
-            let holds_null = nullargument::is_null(expr)
-                || match (expr, position) {
-                    (Node::ExprVariable(variable), Some(position)) if nullargument::positional(call) => {
-                        let count = call.args.as_deref().map_or(0, <[Node<'_>]>::len);
-                        null_variables
-                            .entry((function.clone(), count, position))
-                            .or_insert_with(|| {
-                                nullargument::variables(root, &function, count, position)
-                                    .into_keys()
-                                    .collect()
-                            })
-                            .contains(&literalvariable::address(variable))
-                    }
-                    _ => false,
-                };
-            if holds_null {
+            if nulls.holds(expr) {
                 replaced.entry(call_address(call)).or_default().push(index);
             }
         }
@@ -516,7 +500,15 @@ mod tests {
     fn replaces_a_variable_holding_null() {
         check(
             "<?php function title() { $title = null; return trim($title); }",
-            "<?php function title() { $title = null; return trim(''); }",
+            "<?php function title() { $title = null; return trim($title ?? ''); }",
+        );
+    }
+
+    #[test]
+    fn coalesces_a_property_a_method_call_may_change() {
+        check(
+            "<?php final class A { private ?string $name = null; function run() { $this->name = null; if ($this->read()) { return trim($this->name); } } private function read(): bool { $this->name = 'a'; return true; } }",
+            "<?php final class A { private ?string $name = null; function run() { $this->name = null; if ($this->read()) { return trim($this->name ?? ''); } } private function read(): bool { $this->name = 'a'; return true; } }",
         );
     }
 

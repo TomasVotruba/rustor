@@ -24,7 +24,9 @@ use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::flow::{Atom, TypeMap};
 use rustor_base::rule::internal::nodeutil::node_id;
-use rustor_base::rule::internal::{docblock, funccall, nativefunction, nodeutil, nodewalk, sideeffect, variablescope};
+use rustor_base::rule::internal::{
+    docblock, funccall, nativeclass, nativefunction, nodeutil, nodewalk, sideeffect, variablescope,
+};
 
 /// Built-ins that return a scalar, an array or false, never an object or a
 /// resource.
@@ -211,7 +213,7 @@ impl Remover<'_> {
                     // a write of a side-effect-free value no later statement mentions
                     nodewalk::comment_text(statement).is_empty()
                         && !mentions_variable(&statements[index + 1..], name)
-                        && is_plain_local(function, name)
+                        && self.is_plain_local(function, name)
                         && !holds_builtin_object(function, name)
                 };
                 if droppable {
@@ -232,7 +234,8 @@ impl Remover<'_> {
             if is_mock_creation(value) && !ends_body(statements, index) {
                 continue;
             }
-            if !only_mention && (reads_variable(&statements[index + 1..], name) || !is_plain_local(function, name)) {
+            if !only_mention && (reads_variable(&statements[index + 1..], name) || !self.is_plain_local(function, name))
+            {
                 continue;
             }
             if let Node::ExprAssign(inner) = value {
@@ -261,6 +264,131 @@ impl Remover<'_> {
             }
         }
         (dropped, replaced)
+    }
+
+    /// Whether a variable lives only in the function's own scope, and no call keeps a reference to it, as
+    /// `$statement->bindParam(':id', $id)` does to read it later.
+    fn is_plain_local(&self, function: &Node<'_>, name: &str) -> bool {
+        is_plain_local(function, name) && !self.is_passed_by_reference(function, name)
+    }
+
+    /// Whether a call in the function's own scope takes the variable by reference.
+    fn is_passed_by_reference(&self, function: &Node<'_>, name: &str) -> bool {
+        let mut passed = false;
+        nodewalk::inspect(function, &mut |node| {
+            if !std::ptr::eq(node, function) && variablescope::is_scope(node) {
+                return false;
+            }
+            let args = match node {
+                Node::ExprMethodCall(call) => call.args.as_deref(),
+                Node::ExprNullsafeMethodCall(call) => call.args.as_deref(),
+                Node::ExprStaticCall(call) => call.args.as_deref(),
+                Node::ExprNew(new) => new.args.as_deref(),
+                Node::ExprFunctionCall(call) => call.args.as_deref(),
+                _ => None,
+            };
+            passed |= args
+                .unwrap_or_default()
+                .iter()
+                .enumerate()
+                .any(|(index, argument)| match argument {
+                    Node::Argument(argument) if variable_name(argument.expr.as_ref()) == Some(name) => {
+                        self.takes_by_reference(node, index, nodeutil::identifier_name(argument.name.as_ref()))
+                    }
+                    _ => false,
+                });
+            !passed
+        });
+        passed
+    }
+
+    /// Whether the call takes the argument at position, or the named one, by reference. A method of an object of an
+    /// unknown class counts when any method of its name does.
+    fn takes_by_reference(&self, call: &Node<'_>, position: usize, named: Option<&str>) -> bool {
+        let signatures = self.destructible.as_ref().map(|(signatures, _)| *signatures);
+        let of_class = |class_name: &str, method_name: &str| {
+            let declared = signatures.and_then(|signatures| signatures.method(class_name, method_name));
+            if let Some(declared) = declared {
+                let parameters = declared.params.iter();
+                return Some(is_by_reference(
+                    parameters.map(|param| (param.name.as_str(), param.by_reference, param.variadic)),
+                    position,
+                    named,
+                ));
+            }
+            nativeclass::lookup_method(class_name, method_name).map(|declared| {
+                let parameters = declared.params.iter();
+                is_by_reference(
+                    parameters.map(|param| (param.name, param.by_reference, param.variadic)),
+                    position,
+                    named,
+                )
+            })
+        };
+        let of_any_class = |method_name: &str| {
+            let position = named.is_none().then_some(position);
+            nativeclass::any_method_takes_by_reference(method_name, position)
+                || signatures.is_some_and(|signatures| signatures.any_method_takes_by_reference(method_name, position))
+        };
+        let of_object = |object: Option<&Node<'_>>, method: Option<&Node<'_>>| {
+            let Some(method_name) = nodeutil::identifier_name(method) else {
+                return false;
+            };
+            self.object_class(object)
+                .and_then(|class_name| of_class(&class_name, method_name))
+                .unwrap_or_else(|| of_any_class(method_name))
+        };
+        match call {
+            Node::ExprMethodCall(call) => of_object(call.var.as_ref(), call.method.as_ref()),
+            Node::ExprNullsafeMethodCall(call) => of_object(call.var.as_ref(), call.method.as_ref()),
+            Node::ExprStaticCall(call) => nodeutil::identifier_name(call.call.as_ref()).is_some_and(|method_name| {
+                call.class
+                    .as_ref()
+                    .and_then(resolved_name)
+                    .and_then(|class_name| of_class(class_name, method_name))
+                    .unwrap_or_else(|| of_any_class(method_name))
+            }),
+            Node::ExprNew(new) => new
+                .class
+                .as_ref()
+                .and_then(resolved_name)
+                .and_then(|class_name| of_class(class_name, "__construct"))
+                .unwrap_or_default(),
+            Node::ExprFunctionCall(call) => {
+                let declared = signatures
+                    .zip(call.function.as_ref())
+                    .and_then(|(signatures, name)| signatures.called_function(name));
+                if let Some(declared) = declared {
+                    let parameters = declared.params.iter();
+                    return is_by_reference(
+                        parameters.map(|param| (param.name.as_str(), param.by_reference, param.variadic)),
+                        position,
+                        named,
+                    );
+                }
+                funccall::single_name_part(call.function.as_ref())
+                    .and_then(|part| nativefunction::parameters(nodeutil::text(part.value)))
+                    .is_some_and(|parameters| {
+                        let parameters = parameters.iter();
+                        is_by_reference(
+                            parameters.map(|param| (param.name, param.by_reference, param.variadic)),
+                            position,
+                            named,
+                        )
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    /// The one class of an object, null and false left out.
+    fn object_class(&self, object: Option<&Node<'_>>) -> Option<String> {
+        let (_, types) = self.destructible.as_ref()?;
+        let mut classes = types.get(object?)?.atoms().iter().filter_map(|atom| match atom {
+            Atom::Class(name) => Some(name.to_string()),
+            _ => None,
+        });
+        classes.next().filter(|_| classes.next().is_none())
     }
 
     /// Whether a value can go with its assignment: a pure one, a clone of an object of a class without `__clone()` for
@@ -487,6 +615,20 @@ fn is_plain_local(function: &Node<'_>, name: &str) -> bool {
         plain
     });
     plain
+}
+
+/// Whether the parameter at position, or the named one, of name, by-reference and variadic flag is by reference.
+fn is_by_reference<'p>(
+    mut parameters: impl Iterator<Item = (&'p str, bool, bool)>,
+    position: usize,
+    named: Option<&str>,
+) -> bool {
+    match named {
+        Some(named) => parameters.any(|(name, by_reference, _)| by_reference && name.trim_start_matches('$') == named),
+        None => parameters.enumerate().any(|(index, (_, by_reference, variadic))| {
+            by_reference && (index == position || (variadic && index < position))
+        }),
+    }
 }
 
 /// Whether the value is, under casts, a call of a built-in from
@@ -1276,6 +1418,32 @@ function run(&$file)
     $file = null;
 }"#,
         );
+    }
+
+    #[test]
+    fn keeps_a_variable_a_statement_binds_by_reference() {
+        for body in [
+            "$statement->bindParam(':id', $id);\n    $id = 2;\n    $statement->execute();",
+            "$statement->bindParam(var: $id, param: ':id');\n    $id = 2;\n    $statement->execute();",
+            "mysqli_stmt_bind_param($statement, 's', $id);\n    $id = 2;\n    mysqli_stmt_execute($statement);",
+        ] {
+            let source = format!("<?php\nfunction run($statement)\n{{\n    $id = 1;\n    {body}\n}}");
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn drops_a_variable_only_a_closure_binds_by_reference() {
+        check(
+            "<?php\nfunction run($statement)\n{\n    $bind = function () use ($statement) {\n        $statement->bindParam(':id', $id);\n    };\n    $id = 5;\n    $bind();\n}",
+            "<?php\nfunction run($statement)\n{\n    $bind = function () use ($statement) {\n        $statement->bindParam(':id', $id);\n    };\n    $bind();\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_variable_a_constructor_binds_by_reference() {
+        let source = "<?php\nfinal class Holder { private $id; public function __construct(&$id) { $this->id = &$id; } }\nfunction run()\n{\n    $id = 1;\n    $holder = new Holder($id);\n    $id = 2;\n    return $holder;\n}";
+        check_with_signatures("<?php", source, source);
     }
 
     #[test]

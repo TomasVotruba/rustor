@@ -1,6 +1,6 @@
 //! Replaces a null key passed to `array_key_exists()` with an empty string, the key PHP has always looked
-//! null up as, since PHP 8.5 deprecates the null key. Only a `null` literal, or a variable provably holding
-//! one, counts as null.
+//! null up as, since PHP 8.5 deprecates the null key. A value known to be null, such as a
+//! variable assigned one, stays with a `?? ''` instead, as it may change where the types do not see it.
 
 use std::collections::HashSet;
 
@@ -8,9 +8,9 @@ use php_parser::ast::Node;
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::literalvariable;
+use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::nodewalk;
-use rustor_base::rule::internal::nullargument;
+use rustor_base::rule::internal::nullargument::{self, Nulls};
 
 /// Rewrites `array_key_exists(null, $array)` to `array_key_exists('', $array)`.
 #[derive(Default)]
@@ -40,22 +40,25 @@ impl Rule for ArrayKeyExistsNullToEmptyString {
         {
             return false;
         }
-        let mut changed = false;
-        let null_variables: HashSet<usize> = nullargument::variables(root, "array_key_exists", 2, 0)
-            .into_keys()
-            .collect();
-        nodewalk::inspect_mut(root, &mut |node| {
-            let matches = nullargument::called(node, "array_key_exists").is_some_and(|call| {
-                call.args.as_ref().is_some_and(|args| args.len() == 2)
-                    && nullargument::find(call, "key", Some(0)).is_some_and(|argument| {
-                        argument.expr.as_ref().is_some_and(|expr| {
-                            nullargument::is_null(expr)
-                                || matches!(expr, Node::ExprVariable(variable)
-                                    if null_variables.contains(&literalvariable::address(variable)))
-                        })
-                    })
+        let calls: HashSet<usize> = {
+            let tree = &*root;
+            let nulls = Nulls::new(tree, context.file_object_types(tree));
+            let mut calls = HashSet::new();
+            nodewalk::inspect(tree, &mut |node| {
+                if let Some(call) = nullargument::called(node, "array_key_exists")
+                    && call.args.as_ref().is_some_and(|args| args.len() == 2)
+                    && let Some(argument) = nullargument::find(call, "key", Some(0))
+                    && argument.expr.as_ref().is_some_and(|expr| nulls.holds(expr))
+                {
+                    calls.insert(node_id(node));
+                }
+                true
             });
-            if matches
+            calls
+        };
+        let mut changed = false;
+        nodewalk::inspect_mut(root, &mut |node| {
+            if calls.contains(&node_id(node))
                 && let Node::ExprFunctionCall(call) = node
                 && let Some(argument) = nullargument::find_mut(call, "key", Some(0))
             {
@@ -105,7 +108,7 @@ mod tests {
     fn replaces_a_variable_holding_null() {
         check(
             "<?php function run($array) { $key = null; return array_key_exists($key, $array); }",
-            "<?php function run($array) { $key = null; return array_key_exists('', $array); }",
+            "<?php function run($array) { $key = null; return array_key_exists($key ?? '', $array); }",
         );
     }
 

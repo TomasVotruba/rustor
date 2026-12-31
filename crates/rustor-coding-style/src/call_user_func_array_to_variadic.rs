@@ -1,18 +1,22 @@
 //! Replaces call_user_func_array() with the direct variadic call, a port of Rector's
 //! CallUserFuncArrayToVariadicRector: `call_user_func_array('name', $items)` becomes `name(...$items)`,
+//! `call_user_func_array('App\Some::run', $items)` becomes `\App\Some::run(...$items)`,
 //! `call_user_func_array([$object, 'run'], $items)` becomes `$object->run(...$items)` when the object is known to be
 //! of one class, and `call_user_func_array($object->run(...), $items)` becomes `$object->run(...$items)`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use php_parser::ast::{Arena, Argument, ExprMethodCall, IntoNode, Node, Vec as ArenaVec};
+use php_parser::ast::{
+    Arena, Argument, ExprMethodCall, ExprStaticCall, IntoNode, Name, NamePart, Node, Vec as ArenaVec,
+};
 use php_parser::token::TokenId;
 use php_parser::version::Version;
+use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::{identifier, identifier_name, node_id, text};
+use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier, identifier_name, node_id, text};
 use rustor_base::rule::internal::nodewalk::{self, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::scope;
 use rustor_base::rule::internal::{arraycallable, funccall, phpstring, tokens};
@@ -27,6 +31,9 @@ pub struct CallUserFuncArrayToVariadic {
 /// What the callable of a call to replace is.
 enum Callable {
     Function(String),
+    /// A function by its full name.
+    QualifiedFunction(String),
+    StaticMethod(String, String),
     Method(String),
     FirstClass,
 }
@@ -56,6 +63,7 @@ impl CallUserFuncArrayToVariadic {
     fn plan(&self, root: &Node<'_>, context: &FileContext<'_>) -> HashMap<usize, Plan> {
         let object_types = context.object_types(root, self.class_registry.as_deref());
         let callables = arraycallable::Resolver::new(root, &object_types);
+        let namespaced_functions = namespaced_functions(root);
         let mut plans = HashMap::new();
         scope::walk(root, &mut |node, scope| {
             let Node::ExprFunctionCall(call) = node else {
@@ -86,10 +94,10 @@ impl CallUserFuncArrayToVariadic {
                     let Ok(name) = String::from_utf8(name) else {
                         return;
                     };
-                    if name.is_empty() {
+                    let Some(callable) = string_callable(&name, &namespaced_functions) else {
                         return;
-                    }
-                    Callable::Function(name)
+                    };
+                    callable
                 }
                 Some(array @ Node::ExprArray(_)) => {
                     let Some((_, method_name)) = callables.method_call(array, scope) else {
@@ -151,6 +159,24 @@ impl Rule for CallUserFuncArrayToVariadic {
                     }
                     function
                 }
+                (Callable::QualifiedFunction(name), _) => {
+                    let mut function = funccall::new(arena, "", Vec::new());
+                    if let Node::ExprFunctionCall(function) = &mut function {
+                        function.function = Some(fully_qualified_name(arena, name, None));
+                        function.args = Some(spread(arena, values));
+                    }
+                    function
+                }
+                (Callable::StaticMethod(class_name, method_name), _) => ExprStaticCall {
+                    class: Some(class_reference(arena, class_name)),
+                    double_colon_tkn: Some(tokens::token(arena, TokenId::T_PAAMAYIM_NEKUDOTAYIM, "::")),
+                    call: Some(identifier(arena, TokenId::T_STRING, method_name)),
+                    open_parenthesis_tkn: Some(tokens::char_token(arena, b'(')),
+                    args: Some(spread(arena, values)),
+                    close_parenthesis_tkn: Some(tokens::char_token(arena, b')')),
+                    ..Default::default()
+                }
+                .node(arena),
                 (Callable::Method(method_name), Node::ExprArray(array)) => {
                     let Some(Node::ExprArrayItem(first)) = array.items.as_mut().and_then(|items| items.first_mut())
                     else {
@@ -186,6 +212,73 @@ impl Rule for CallUserFuncArrayToVariadic {
         });
         true
     }
+}
+
+/// The function or static method a string callable names, always from the global namespace. None for a string that
+/// names neither.
+fn string_callable(name: &str, namespaced_functions: &HashSet<String>) -> Option<Callable> {
+    let (name, is_rooted) = name.strip_prefix('\\').map_or((name, false), |name| (name, true));
+    let (path, method_name) = match name.split_once("::") {
+        Some((class_name, method_name)) => (class_name, Some(method_name)),
+        None => (name, None),
+    };
+    if !path.split('\\').all(is_label) || !method_name.is_none_or(is_label) {
+        return None;
+    }
+    Some(match method_name {
+        Some(method_name) => Callable::StaticMethod(path.to_string(), method_name.to_string()),
+        // a function of the same name in the namespace would be called instead
+        None if is_rooted || path.contains('\\') || namespaced_functions.contains(&path.to_lowercase()) => {
+            Callable::QualifiedFunction(path.to_string())
+        }
+        None => Callable::Function(path.to_string()),
+    })
+}
+
+fn is_label(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(|character: char| character.is_ascii_digit())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80)
+}
+
+/// The lowercase short names of the functions the file declares in a namespace.
+fn namespaced_functions(root: &Node<'_>) -> HashSet<String> {
+    let mut names = HashSet::new();
+    nodewalk::inspect(root, &mut |node| {
+        if let Node::StmtFunction(function) = node
+            && attributes_resolved_name(&function.attributes).is_some_and(|name| name.contains('\\'))
+            && let Some(name) = identifier_name(function.name.as_ref())
+        {
+            names.insert(name.to_lowercase());
+        }
+        true
+    });
+    names
+}
+
+/// `self`, `static` or `parent`, else the full class name.
+fn class_reference<'a>(arena: &'a Arena, class_name: &str) -> Node<'a> {
+    let keyword = class_name.to_lowercase();
+    if !["self", "static", "parent"].contains(&keyword.as_str()) {
+        return fully_qualified_name(arena, class_name, None);
+    }
+    let token = tokens::token(arena, TokenId::T_STRING, &keyword);
+    let mut parts = ArenaVec::new_in(arena);
+    parts.push(
+        NamePart {
+            string_tkn: Some(token),
+            value: token.value,
+            ..Default::default()
+        }
+        .node(arena),
+    );
+    Name {
+        parts: Some(parts),
+        ..Default::default()
+    }
+    .node(arena)
 }
 
 /// The index of the argument passed by name, or else at the position, or none when there is none to read.
@@ -273,6 +366,28 @@ mod tests {
             "<?php\ncall_user_func_array('some_function', $items);",
             "<?php\nsome_function(...$items);",
         );
+    }
+
+    #[test]
+    fn spreads_into_a_namespaced_function() {
+        check(
+            "<?php\nnamespace App;\n\nfunction local() {}\n\ncall_user_func_array('App\\Utils\\run', $items);\ncall_user_func_array('\\\\run', $items);\ncall_user_func_array('local', $items);",
+            "<?php\nnamespace App;\n\nfunction local() {}\n\n\\App\\Utils\\run(...$items);\n\\run(...$items);\n\\local(...$items);",
+        );
+    }
+
+    #[test]
+    fn spreads_into_a_static_method_named_by_a_string() {
+        check(
+            "<?php\ncall_user_func_array('App\\Some::run', $items);\ncall_user_func_array('Static::run', $items);",
+            "<?php\n\\App\\Some::run(...$items);\nstatic::run(...$items);",
+        );
+    }
+
+    #[test]
+    fn keeps_a_string_naming_no_function() {
+        let source = "<?php\ncall_user_func_array('Some::', $items);\ncall_user_func_array('Some::run::now', $items);\ncall_user_func_array('some function', $items);\ncall_user_func_array('', $items);";
+        check(source, source);
     }
 
     #[test]

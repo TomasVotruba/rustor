@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use php_parser::ast::{Arena, ExprBinaryCoalesce, IntoNode, Node, ScalarEncapsedStringBrackets};
+use php_parser::ast::{Arena, IntoNode, Node, ScalarEncapsedStringBrackets};
 use php_parser::token::TokenId;
 use php_parser::version::Version;
 
@@ -14,7 +14,7 @@ use rustor_base::rule::internal::flow::{Atom, Type};
 use rustor_base::rule::internal::nodeutil::{identifier_name, name_text, node_id};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::types::Types;
-use rustor_base::rule::internal::{docblock, nullargument, precedence, sideeffect, tokens};
+use rustor_base::rule::internal::{docblock, nullargument, tokens};
 
 /// What an offset becomes.
 #[derive(Clone, Copy)]
@@ -81,16 +81,17 @@ impl Rule for NullArrayOffsetToEmptyString {
 /// The offsets and keys that are or may be null, by node id.
 fn null_offsets(root: &Node<'_>, types: &Types<'_>) -> HashMap<usize, Offset> {
     let conditional = conditionally_returning(root);
+    let captured_nulls = nullargument::captured_by_reference(root, &nullargument::is_null);
+    let captured_arrays = nullargument::captured_by_reference(root, &|value| matches!(value, Node::ExprArray(_)));
     let mut offsets = HashMap::new();
     inspect(root, &mut |node| {
         let expr = match node {
             // an ArrayAccess object can handle null on its own
             Node::ExprArrayDimFetch(fetch)
-                if fetch
-                    .var
-                    .as_ref()
-                    .and_then(|var| types.bound(var))
-                    .is_some_and(|known| known.is(&Atom::ARRAY)) =>
+                if fetch.var.as_ref().is_some_and(|var| {
+                    captured_arrays.contains(&node_id(var))
+                        || types.bound(var).is_some_and(|known| known.is(&Atom::ARRAY))
+                }) =>
             {
                 fetch.dim.as_ref()
             }
@@ -98,7 +99,11 @@ fn null_offsets(root: &Node<'_>, types: &Types<'_>) -> HashMap<usize, Offset> {
             _ => None,
         };
         if let Some(expr) = expr
-            && let Some(offset) = null_offset(expr, types, &conditional)
+            && let Some(offset) = if captured_nulls.contains(&node_id(unbracketed(expr))) {
+                Some(Offset::Coalesce)
+            } else {
+                null_offset(expr, types, &conditional)
+            }
         {
             offsets.insert(node_id(unbracketed(expr)), offset);
         }
@@ -114,7 +119,8 @@ fn null_offset(expr: &Node<'_>, types: &Types<'_>, conditional: &HashSet<String>
     }
     let known = types.get(expr)?;
     if known.atoms() == [Atom::Null] {
-        return (!sideeffect::has_side_effect(expr)).then_some(Offset::EmptyString);
+        // it may change where the types do not see it, as by another closure or a method call
+        return Some(Offset::Coalesce);
     }
     let may_be_null = |known: &Type| known.atoms().contains(&Atom::Null);
     (may_be_null(known)
@@ -187,26 +193,7 @@ fn replace<'a>(arena: &'a Arena, slot: &mut Option<Node<'a>>, offsets: &HashMap<
             set_leading_trivia(arena, &mut empty, trivia);
             empty
         }
-        Offset::Coalesce => {
-            let space = tokens::whitespace(arena, " ");
-            set_leading_trivia(arena, &mut empty, space);
-            ExprBinaryCoalesce {
-                left: Some(precedence::wrap_loose_right_edge(
-                    arena,
-                    expr,
-                    precedence::COALESCE,
-                    false,
-                )),
-                op_tkn: Some(tokens::with_trivia(
-                    arena,
-                    tokens::token(arena, TokenId::T_COALESCE, "??"),
-                    space,
-                )),
-                right: Some(empty),
-                ..Default::default()
-            }
-            .node(arena)
-        }
+        Offset::Coalesce => nullargument::coalesce(arena, expr, empty),
     });
 }
 
@@ -321,8 +308,19 @@ final class NullableString
     }
 
     #[test]
-    fn keeps_an_offset_writing_null() {
-        keeps("<?php function run(array $items) { return $items[$name = null]; }");
+    fn coalesces_an_offset_writing_null() {
+        check(
+            "<?php function run(array $items) { return $items[$name = null]; }",
+            "<?php function run(array $items) { return $items[($name = null) ?? '']; }",
+        );
+    }
+
+    #[test]
+    fn coalesces_a_null_a_closure_takes_by_reference() {
+        check(
+            "<?php function run() { $items = []; $name = null; $add = function () use (&$items, &$name) { $items[$name] = 1; }; $name = 'a'; $add(); return $items; }",
+            "<?php function run() { $items = []; $name = null; $add = function () use (&$items, &$name) { $items[$name ?? ''] = 1; }; $name = 'a'; $add(); return $items; }",
+        );
     }
 
     #[test]

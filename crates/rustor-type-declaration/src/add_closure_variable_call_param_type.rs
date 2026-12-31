@@ -3,7 +3,9 @@
 //!
 //! As in Rector, only calls in the closure's own declaring scope count, and
 //! each argument must be a `new` or a variable proven to hold one class: a
-//! parameter typed by a bare class name, or a local assigned one `new`.
+//! parameter typed by a bare class name, or a local assigned one `new`. A
+//! closure passed on as a callable is called with unknown arguments, so it
+//! stays untyped.
 
 use std::collections::{HashMap, HashSet};
 
@@ -15,7 +17,7 @@ use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::tokens;
 use rustor_base::rule::internal::types::{FileTypes, Types};
-use rustor_base::rule::internal::variablescope::has_hidden_access;
+use rustor_base::rule::internal::variablescope::{count_variable, has_hidden_access};
 
 /// Types a closure parameter from the class every call through its variable passes.
 #[derive(Default)]
@@ -89,7 +91,9 @@ impl<'t, 'a> ClosureTyper<'t, 'a> {
             if declares(parameters, name) || declares_use(uses, name) {
                 continue;
             }
-            if let Some(calls) = calls_through(body, name) {
+            if !is_passed_on(body, name, closure)
+                && let Some(calls) = calls_through(body, name)
+            {
                 self.type_closure(closure, &calls, decisions);
             }
         }
@@ -251,6 +255,34 @@ fn assigned_closures<'t, 'a>(body: &'t [Node<'a>]) -> Vec<(&'t str, &'t ExprClos
         closures.push((name, closure));
     });
     closures
+}
+
+/// Whether the body reads the variable other than by calling it, or in a closure or arrow function that takes it over.
+fn is_passed_on<'a>(body: &[Node<'a>], name: &str, own_closure: &ExprClosure<'a>) -> bool {
+    let is_named = |node: Option<&Node<'a>>| variable_name(node) == name;
+    let mut mentions = 0;
+    let mut passed_on = false;
+    inspect_own_scope(body, &mut |node| match node {
+        Node::ExprVariable(_) if is_named(Some(node)) => mentions += 1,
+        Node::ExprFunctionCall(call) if is_named(call.function.as_ref()) => mentions -= 1,
+        Node::ExprAssign(assign)
+            if is_named(assign.var.as_ref()) && matches!(assign.expr, Some(Node::ExprClosure(_))) =>
+        {
+            mentions -= 1;
+        }
+        Node::ExprClosure(closure) if !std::ptr::eq(&raw const **closure, own_closure) => {
+            passed_on |= declares_use(closure.uses.as_deref().unwrap_or_default(), name);
+        }
+        Node::ExprArrowFunction(function) => {
+            passed_on |= !declares(function.params.as_deref().unwrap_or_default(), name)
+                && function
+                    .expr
+                    .as_ref()
+                    .is_some_and(|expr| count_variable(expr, name) > 0);
+        }
+        _ => {}
+    });
+    passed_on || mentions != 0
 }
 
 /// The calls made through the variable in the body's own scope, when every one
@@ -474,9 +506,8 @@ final class SkipScalarArg
     }
 
     #[test]
-    fn types_a_closure_passed_on_as_rector_reads_only_the_direct_calls() {
-        check(
-            r"<?php
+    fn skips_a_closure_passed_on() {
+        let source = r"<?php
 final class SkipEscaped
 {
     public function run(array $items): void
@@ -487,20 +518,8 @@ final class SkipEscaped
         $printItem(new Item());
         array_map($printItem, $items);
     }
-}",
-            r"<?php
-final class SkipEscaped
-{
-    public function run(array $items): void
-    {
-        $printItem = function (\Item $item) {
-        };
-
-        $printItem(new Item());
-        array_map($printItem, $items);
-    }
-}",
-        );
+}";
+        check(source, source);
     }
 
     #[test]

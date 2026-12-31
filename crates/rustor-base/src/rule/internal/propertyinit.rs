@@ -5,10 +5,11 @@
 use std::collections::HashSet;
 
 use php_parser::ast::{Node, StmtClass, StmtClassMethod, StmtIf};
-use php_parser::visitor::nsresolver::attributes_resolved_name;
+use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use crate::classresolver::Registry;
 use crate::rule::internal::funccall::single_name_part;
+use crate::rule::internal::nativeclass;
 use crate::rule::internal::nodeutil::text;
 use crate::rule::internal::nodewalk::{inspect, token_text};
 
@@ -197,7 +198,16 @@ impl AssignWalker {
     /// was walked without reaching the object.
     fn walk(&self, statements: &[Node<'_>]) -> (HashSet<String>, bool) {
         let mut assigned = HashSet::new();
+        // once a static property holds the object, any project code could read it
+        let mut is_shared = false;
         for statement in statements {
+            if is_shared && !runs_no_project_code(statement) {
+                return (assigned, false);
+            }
+            if stores_object_in_static_property(statement) {
+                is_shared = true;
+                continue;
+            }
             if let Node::StmtExpression(expression) = statement
                 && let Some(Node::ExprAssign(assign)) = &expression.expr
                 && let Some(name) = this_property_name(assign.var.as_ref())
@@ -224,7 +234,7 @@ impl AssignWalker {
                 return (assigned, false);
             }
         }
-        (assigned, true)
+        (assigned, !is_shared)
     }
 
     /// The properties both branches of an `if`/`else` assign first; a stop in
@@ -247,6 +257,52 @@ impl AssignWalker {
             .filter(|name| else_assigned.contains(name))
             .collect();
         (assigned, then_complete && else_complete)
+    }
+}
+
+/// Matches `self::$name = $this;`, which only stores the object.
+fn stores_object_in_static_property(statement: &Node<'_>) -> bool {
+    let Node::StmtExpression(expression) = statement else {
+        return false;
+    };
+    matches!(&expression.expr, Some(Node::ExprAssign(assign))
+        if matches!(&assign.var, Some(Node::ExprStaticPropertyFetch(fetch)) if variable_name(fetch.prop.as_ref()).is_some())
+            && variable_name(assign.expr.as_ref()) == Some("this"))
+}
+
+/// Whether a statement assigns a property a plain value or a native object, which reaches no project code.
+fn runs_no_project_code(statement: &Node<'_>) -> bool {
+    let Node::StmtExpression(expression) = statement else {
+        return false;
+    };
+    matches!(&expression.expr, Some(Node::ExprAssign(assign))
+        if matches!(&assign.var, Some(Node::ExprPropertyFetch(_) | Node::ExprStaticPropertyFetch(_)))
+            && assign.expr.as_ref().is_some_and(is_plain_value))
+}
+
+fn is_plain_value(value: &Node<'_>) -> bool {
+    match value {
+        Node::ExprVariable(_)
+        | Node::ScalarString(_)
+        | Node::ScalarLnumber(_)
+        | Node::ScalarDnumber(_)
+        | Node::ExprConstFetch(_) => true,
+        Node::ExprArray(array) => array.items.iter().flatten().all(|item| match item {
+            Node::ExprArrayItem(item) => item.key.iter().chain(&item.val).all(is_plain_value),
+            _ => false,
+        }),
+        Node::ExprNew(new) => {
+            new.class
+                .as_ref()
+                .and_then(resolved_name)
+                .is_some_and(nativeclass::exists)
+                && new
+                    .args
+                    .iter()
+                    .flatten()
+                    .all(|argument| matches!(argument, Node::Argument(argument) if argument.expr.as_ref().is_some_and(is_plain_value)))
+        }
+        _ => false,
     }
 }
 

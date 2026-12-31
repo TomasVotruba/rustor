@@ -11,9 +11,9 @@
 //!
 //! The property is typed only when the constructor assigns it before anything
 //! can read it, nothing else writes it and no subclass can skip the
-//! constructor. A private static property filled with `self::$name =
-//! $parameter;` is typed too. A public property gets a `@var` tag instead. A
-//! class using a trait is handled only when every trait is scanned.
+//! constructor. A static property can be read before any constructor runs, so
+//! it is left alone. A public property gets a `@var` tag instead. A class using
+//! a trait is handled only when every trait is scanned.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -29,7 +29,7 @@ use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::docclass::{self, Imports};
 use rustor_base::rule::internal::methodreturn::{file_registry, type_text};
 use rustor_base::rule::internal::nativefunction;
-use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, name_text, text};
+use rustor_base::rule::internal::nodeutil::{identifier_name, is_boolean_constant, text};
 use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
 use rustor_base::rule::internal::propertyinit::has_modifier;
 use rustor_base::rule::internal::propertywrite;
@@ -189,7 +189,6 @@ impl Typer<'_> {
 
         let mut plan = Plan::default();
         self.document_public_properties(class, constructor, &parameters, &write_count, &trait_touched, &mut plan);
-        self.type_static_properties(class, constructor_statements, &parameters, &trait_touched, &mut plan);
 
         let (assignments, fetch_assignments, literal_assigned) =
             leading_assignments(constructor_statements, &parameters);
@@ -453,78 +452,6 @@ impl Typer<'_> {
             });
         }
         (valid && writes > 0).then_some((type_name, writes))
-    }
-
-    /// Types a private static property the constructor fills straight from a
-    /// typed parameter with `self::$name = $parameter;` in its leading run of
-    /// assignments, when nothing else writes it, as Rector does.
-    fn type_static_properties(
-        &self,
-        class: &StmtClass<'_>,
-        constructor_statements: &[Node<'_>],
-        parameters: &HashMap<&str, &Parameter<'_>>,
-        trait_touched: &HashSet<String>,
-        plan: &mut Plan,
-    ) {
-        let mut assigned = HashMap::new();
-        for statement in constructor_statements {
-            let Node::StmtExpression(expression) = statement else {
-                break;
-            };
-            let Some(Node::ExprAssign(assign)) = &expression.expr else {
-                break;
-            };
-            if let Some(name) = own_static_property_name(assign.var.as_ref()) {
-                if let Some(value_name) = variable_name(assign.expr.as_ref())
-                    && let Some(parameter) = parameters.get(value_name)
-                {
-                    assigned.insert(name, *parameter);
-                }
-                continue;
-            }
-            if this_property_name(assign.var.as_ref()).is_none() {
-                break;
-            }
-        }
-        if assigned.is_empty() {
-            return;
-        }
-
-        let static_writes = count_static_writes(class);
-        for (index, statement) in class.stmts.iter().flatten().enumerate() {
-            let Node::StmtPropertyList(list) = statement else {
-                continue;
-            };
-            if list.r#type.is_some() || list.hooks.is_some() {
-                continue;
-            }
-            let modifiers = list.modifiers.as_deref();
-            if !has_modifier(modifiers, "private") || !has_modifier(modifiers, "static") {
-                continue;
-            }
-            let Some([Node::StmtProperty(property)]) = list.props.as_deref() else {
-                continue;
-            };
-            let Some(name) = variable_name(property.var.as_ref()) else {
-                continue;
-            };
-            let Some(parameter) = assigned.get(name) else {
-                continue;
-            };
-            if static_writes.get(name) != Some(&1) || trait_touched.contains(name) {
-                continue;
-            }
-            if let Some(type_name) = parameter_type(parameter)
-                && reconciles_default(property)
-            {
-                plan.typings.push(Typing {
-                    index,
-                    type_name: self.imports.qualify_type(&type_name),
-                    drop_default: property.expr.is_some(),
-                    redundant_var: Some(type_name),
-                });
-            }
-        }
     }
 }
 
@@ -820,83 +747,6 @@ fn written_value_type(expr: &Node<'_>, parameters: &HashMap<&str, &Parameter<'_>
     }
     let parameter = parameters.get(variable_name(Some(expr))?)?;
     parameter_type(parameter)
-}
-
-/// The name of a `self::$name` or `static::$name` fetch.
-fn own_static_property_name<'a>(node: Option<&Node<'a>>) -> Option<&'a str> {
-    let Some(Node::ExprStaticPropertyFetch(fetch)) = node else {
-        return None;
-    };
-    match &fetch.class {
-        Some(Node::Identifier(class)) if text(class.value).eq_ignore_ascii_case("static") => {}
-        Some(class @ Node::Name(_)) => {
-            let class_name = name_text(class);
-            if !class_name.eq_ignore_ascii_case("self") && !class_name.eq_ignore_ascii_case("static") {
-                return None;
-            }
-        }
-        _ => return None,
-    }
-    variable_name(fetch.prop.as_ref())
-}
-
-/// The writes of every static property name made through any class; a
-/// computed name counts twice under the empty name.
-fn count_static_writes(class: &StmtClass<'_>) -> HashMap<String, usize> {
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    let mut record = |target: Option<&Node<'_>>| {
-        let mut target = target;
-        while let Some(Node::ExprArrayDimFetch(dimension)) = target {
-            target = dimension.var.as_ref();
-        }
-        let Some(Node::ExprStaticPropertyFetch(fetch)) = target else {
-            return;
-        };
-        match variable_name(fetch.prop.as_ref()) {
-            Some(name) => *counts.entry(name.to_string()).or_default() += 1,
-            None => *counts.entry(String::new()).or_default() += 2,
-        }
-    };
-    for statement in class.stmts.iter().flatten() {
-        inspect(statement, &mut |node| {
-            match node {
-                Node::ExprAssign(n) => record(n.var.as_ref()),
-                Node::ExprAssignReference(n) => {
-                    record(n.var.as_ref());
-                    record(n.expr.as_ref());
-                }
-                Node::ExprAssignCoalesce(n) => record(n.var.as_ref()),
-                Node::ExprAssignConcat(n) => record(n.var.as_ref()),
-                Node::ExprAssignPlus(n) => record(n.var.as_ref()),
-                Node::ExprAssignMinus(n) => record(n.var.as_ref()),
-                Node::ExprAssignMul(n) => record(n.var.as_ref()),
-                Node::ExprAssignDiv(n) => record(n.var.as_ref()),
-                Node::ExprAssignMod(n) => record(n.var.as_ref()),
-                Node::ExprAssignPow(n) => record(n.var.as_ref()),
-                Node::ExprAssignBitwiseAnd(n) => record(n.var.as_ref()),
-                Node::ExprAssignBitwiseOr(n) => record(n.var.as_ref()),
-                Node::ExprAssignBitwiseXor(n) => record(n.var.as_ref()),
-                Node::ExprAssignShiftLeft(n) => record(n.var.as_ref()),
-                Node::ExprAssignShiftRight(n) => record(n.var.as_ref()),
-                Node::ExprPreInc(n) => record(n.var.as_ref()),
-                Node::ExprPreDec(n) => record(n.var.as_ref()),
-                Node::ExprPostInc(n) => record(n.var.as_ref()),
-                Node::ExprPostDec(n) => record(n.var.as_ref()),
-                Node::StmtUnset(n) => {
-                    for variable in n.vars.iter().flatten() {
-                        record(Some(variable));
-                    }
-                }
-                Node::StmtForeach(n) => {
-                    record(n.key.as_ref());
-                    record(n.var.as_ref());
-                }
-                _ => {}
-            }
-            true
-        });
-    }
-    counts
 }
 
 fn find_method<'t, 'a>(class: &'t StmtClass<'a>, method_name: &str) -> Option<&'t StmtClassMethod<'a>> {
@@ -1623,12 +1473,9 @@ final class Handler
     }
 
     #[test]
-    fn types_a_static_property_the_constructor_fills_from_a_parameter() {
-        check_with_signatures(
-            TRAIT_DECLARATIONS,
-            "<?php\nfinal class Handler\n{\n    private static $items;\n\n    public function __construct(?array $items)\n    {\n        self::$items = $items;\n    }\n}",
-            "<?php\nfinal class Handler\n{\n    private static ?array $items;\n\n    public function __construct(?array $items)\n    {\n        self::$items = $items;\n    }\n}",
-        );
+    fn leaves_a_static_property_read_before_any_constructor_runs() {
+        let source = "<?php\nfinal class Handler\n{\n    private static $items;\n\n    public function __construct(?array $items)\n    {\n        self::$items = $items;\n    }\n}";
+        check(source, source);
     }
 
     #[test]
