@@ -58,6 +58,7 @@ pub mod explicit_php_error_api;
 pub mod expression_create_mock_to_create_stub;
 pub mod flip_assert;
 pub mod get_mock_builder_to_create_mock;
+pub mod get_mock_for_abstract_class_to_get_mock;
 pub mod get_mock_to_create_mock;
 pub mod inline_stub_property_to_create_stub_method_call;
 pub mod is_type_string_to_native_type_enum;

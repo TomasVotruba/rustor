@@ -484,6 +484,7 @@ get-filters-and-functions-to-as-twig-attribute Rector\Symfony\Symfony73\Rector\C
 get-headers-argument-format Rector\Php80\Rector\FuncCall\GetHeadersArgumentFormatRector
 get-helper-controller-to-service Rector\Symfony\Symfony60\Rector\MethodCall\GetHelperControllerToServiceRector
 get-mock-builder-to-create-mock Rector\PHPUnit\PHPUnit60\Rector\MethodCall\GetMockBuilderGetMockToCreateMockRector
+get-mock-for-abstract-class-to-get-mock Rector\PHPUnit\PHPUnit120\Rector\MethodCall\GetMockForAbstractClassToGetMockRector
 get-mock-to-create-mock Rector\PHPUnit\PHPUnit50\Rector\StaticCall\GetMockRector
 get-nested-exceptions-to-get-wrapped-exceptions Rector\Symfony\Symfony70\Rector\MethodCall\GetNestedExceptionsToGetWrappedExceptionsRector
 get-to-constructor-injection Rector\Symfony\Symfony28\Rector\MethodCall\GetToConstructorInjectionRector
