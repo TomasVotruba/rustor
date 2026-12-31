@@ -254,6 +254,7 @@ direct-instance-over-mock-arg Rector\PHPUnit\CodeQuality\Rector\CallLike\DirectI
 direct-return Rector\CodeQuality\Rector\FunctionLike\SimplifyUselessVariableRector
 dirname-dir-concat-to-direct-path Rector\CodeQuality\Rector\Concat\DirnameDirConcatStringToDirectStringPathRector
 dirname-file-constant-to-dir-constant Rector\Php53\Rector\FuncCall\DirNameFileConstantToDirConstantRector
+disable-argument-count-validation-for-shared-data-provider Rector\PHPUnit\PHPUnit120\Rector\Class_\DisableArgumentCountValidationForSharedDataProviderRector
 doctrine-add-annotation-to-repository Rector\Doctrine\Bundle230\Rector\Class_\AddAnnotationToRepositoryRector
 doctrine-add-dependent-fixture-interface Rector\Doctrine\FixturesBundle30\Rector\Class_\AddDependentFixtureInterfaceRector
 doctrine-add-get-reference-type Rector\Doctrine\DoctrineFixture\Rector\MethodCall\AddGetReferenceTypeRector

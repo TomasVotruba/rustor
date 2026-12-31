@@ -72,6 +72,7 @@ DefinitionAliasSetPrivateToSetPublicRector symfony/dependency-injection >=5.2
 DelegateExceptionArgumentsRector phpunit/phpunit >=5.2 <8.0
 DependsAnnotationWithValueToAttributeRector phpunit/phpunit >=10.0
 DiffInExplicitAbsoluteIntRector nesbot/carbon ^2.0
+DisableArgumentCountValidationForSharedDataProviderRector phpunit/phpunit >=12.4
 DoctrineOrderByAttributeSortDirectionRector doctrine/orm >=3.7
 DoctrineQueryBuilderSortDirectionRector doctrine/orm >=3.7
 EmailModeToConstantRector symfony/validator >=5.2

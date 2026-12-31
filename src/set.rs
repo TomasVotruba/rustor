@@ -883,6 +883,7 @@ const PHPUNIT_COMPOSER_BASED: &[&str] = &[
     "is-type-string-to-native-type-enum",
     "covers-class-on-trait-to-covers-trait",
     "remove-override-final-construct-test-case",
+    "disable-argument-count-validation-for-shared-data-provider",
     "any-matcher-to-new-any-invoked-count",
     "allow-mock-objects-where-parent-class",
     "allow-mock-objects-for-data-provider",
