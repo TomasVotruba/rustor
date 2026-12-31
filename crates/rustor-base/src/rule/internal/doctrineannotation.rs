@@ -2,14 +2,15 @@
 //! (`@ORM\Column(type="string")`), prints PHP string literals, and moves parsed
 //! attribute groups onto a node. Backs the annotation-to-attribute rules.
 
-use php_parser::ast::{Arena, Node, Vec};
+use php_parser::ast::{Arena, Attribute, Node, Vec};
 use php_parser::version::Version;
 use php_parser::visitor::leading::leading_token_mut;
+use php_parser::visitor::nsresolver::resolved_name;
 use php_parser::{Config, parse as parse_php};
 
 use super::docblock;
-use super::nodeutil::text;
-use super::nodewalk::leading_token;
+use super::nodeutil::{name_text, text};
+use super::nodewalk::{leading_token, token_text};
 use super::tokens;
 
 /// The kind of an annotation value.
@@ -537,6 +538,19 @@ fn attribute_groups_mut<'t, 'a>(node: &'t mut Node<'a>) -> Option<&'t mut Option
     }
 }
 
+fn attribute_groups<'t, 'a>(node: &'t Node<'a>) -> &'t [Node<'a>] {
+    let groups = match node {
+        Node::StmtClass(typed) => &typed.attr_groups,
+        Node::StmtInterface(typed) => &typed.attr_groups,
+        Node::StmtPropertyList(typed) => &typed.attr_groups,
+        Node::StmtClassMethod(typed) => &typed.attr_groups,
+        Node::StmtFunction(typed) => &typed.attr_groups,
+        Node::Parameter(typed) => &typed.attr_groups,
+        _ => return &[],
+    };
+    groups.as_deref().unwrap_or_default()
+}
+
 fn takes_attributes(node: &Node<'_>) -> bool {
     matches!(
         node,
@@ -609,6 +623,54 @@ pub fn parse_attribute<'a>(arena: &'a Arena, text: &str) -> Option<Node<'a>> {
 /// Attribute key marking the short attribute names [`parse_attribute`] adds: Rector creates them without a
 /// namespaced name, so rules reading the name of an attribute in the same run don't match them.
 pub const ADDED_SHORT_NAME: &str = "addedShortName";
+
+/// Whether the node already has the attribute of a class the group adds, with the same arguments.
+pub fn has_equal_attribute(node: &Node<'_>, attribute_class: &str, group: &Node<'_>) -> bool {
+    let Node::AttributeGroup(group) = group else {
+        return false;
+    };
+    let Some(Node::Attribute(added)) = group.attrs.as_deref().and_then(<[_]>::first) else {
+        return false;
+    };
+    let attribute_class = attribute_class.trim_start_matches('\\');
+    attribute_groups(node).iter().any(|group| {
+        let Node::AttributeGroup(group) = group else {
+            return false;
+        };
+        group.attrs.iter().flatten().any(|attribute| {
+            matches!(attribute, Node::Attribute(attribute)
+                if attribute.name.as_ref().is_some_and(|name| class_name(name).eq_ignore_ascii_case(attribute_class))
+                    && arguments_text(attribute) == arguments_text(added))
+        })
+    })
+}
+
+/// The arguments of an attribute, with `Foo::class` spelled with the full class name.
+fn arguments_text(attribute: &Attribute<'_>) -> std::vec::Vec<String> {
+    let text = |argument: &Node<'_>| match argument {
+        Node::Argument(typed) if typed.name.is_none() => match &typed.expr {
+            Some(Node::ExprClassConstFetch(fetch)) => {
+                if let (Some(class), Some(constant)) = (&fetch.class, &fetch.r#const)
+                    && !name_text(class).is_empty()
+                {
+                    return format!("{}::{}", class_name(class).to_lowercase(), token_text(constant));
+                }
+                token_text(argument)
+            }
+            _ => token_text(argument),
+        },
+        _ => token_text(argument),
+    };
+    attribute.args.iter().flatten().map(text).collect()
+}
+
+/// The full name of a class, as written when it was not resolved.
+fn class_name(name: &Node<'_>) -> String {
+    resolved_name(name).map_or_else(
+        || name_text(name),
+        |resolved| resolved.trim_start_matches('\\').to_string(),
+    )
+}
 
 /// Puts each group on its own line after the node's attributes; a node without
 /// attributes hands its leading comments to the first group, so a kept

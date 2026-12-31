@@ -111,6 +111,7 @@ impl AnnotationToAttribute {
 /// One attribute group to write, and the alias rename its name is spelled through, with that short name.
 struct GroupText {
     text: String,
+    attribute_class: String,
     rename: Option<(String, String)>,
 }
 
@@ -189,7 +190,10 @@ impl Rule for AnnotationToAttribute {
                     let Some(parsed) = doctrineannotation::parse_attribute(arena, &group_text) else {
                         return true;
                     };
-                    groups.push(parsed);
+                    // the attribute is already there, next to the annotation
+                    if !doctrineannotation::has_equal_attribute(node, &group.attribute_class, &parsed) {
+                        groups.push(parsed);
+                    }
                 }
                 doctrineannotation::update_doc_comment(arena, node, converted.doc_index, &converted.comment);
                 doctrineannotation::append_groups(arena, node, groups);
@@ -246,7 +250,11 @@ impl AnnotationToAttribute {
         for tag in doc.tags() {
             if let Some(conversion) = self.match_generic(&tag) {
                 let (text, lines) = generic_attribute(conversion, &tag);
-                generic_groups.push(GroupText { text, rename: None });
+                generic_groups.push(GroupText {
+                    text,
+                    attribute_class: conversion.attribute_class.clone(),
+                    rename: None,
+                });
                 generic_replacements.push(Replacement {
                     start_line: tag.start_line,
                     end_line: tag.description_end_line,
@@ -270,7 +278,11 @@ impl AnnotationToAttribute {
                 }
                 continue;
             };
-            doctrine_groups.push(GroupText { text, rename });
+            doctrine_groups.push(GroupText {
+                text,
+                attribute_class: conversion.attribute_class.clone(),
+                rename,
+            });
             doctrine_replacements.push(Replacement {
                 start_line: tag.start_line,
                 end_line: tag.end_line,
@@ -1182,6 +1194,77 @@ class SqlStatement
         assert!(
             rule.configure(r#"[{"@class": "Rector\\Php80\\ValueObject\\Unknown", "tag": "A"}]"#)
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn existing_attribute() {
+        check(
+            r#"<?php
+
+use Source\GenericAnnotation;
+
+final class ExistingAttribute
+{
+    /**
+     * @GenericAnnotation("value")
+     */
+    #[GenericAnnotation('value')]
+    public function imported() {}
+
+    /**
+     * Keep this text
+     *
+     * @GenericAnnotation("value")
+     */
+    #[\Source\GenericAnnotation('value')]
+    public function fullyQualified() {}
+
+    /**
+     * @When
+     * @GenericAnnotation("value")
+     */
+    #[\Behat\Step\When, GenericAnnotation('value')]
+    public function grouped() {}
+
+    /**
+     * @GenericAnnotation("value")
+     */
+    #[GenericAnnotation('another value')]
+    public function differentArguments() {}
+
+    /**
+     * @GenericAnnotation("value")
+     */
+    #[\Another\GenericAnnotation('value')]
+    public function differentClass() {}
+}"#,
+            r#"<?php
+
+use Source\GenericAnnotation;
+
+final class ExistingAttribute
+{
+    #[GenericAnnotation('value')]
+    public function imported() {}
+
+    /**
+     * Keep this text
+     */
+    #[\Source\GenericAnnotation('value')]
+    public function fullyQualified() {}
+
+    #[\Behat\Step\When, GenericAnnotation('value')]
+    public function grouped() {}
+
+    #[GenericAnnotation('another value')]
+    #[GenericAnnotation('value')]
+    public function differentArguments() {}
+
+    #[\Another\GenericAnnotation('value')]
+    #[GenericAnnotation('value')]
+    public function differentClass() {}
+}"#,
         );
     }
 }

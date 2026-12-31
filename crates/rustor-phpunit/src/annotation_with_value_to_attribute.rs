@@ -13,7 +13,7 @@ use serde_json::Value;
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::phpunit::{
-    DocTags, TestClasses, append_attributes, attribute_value, one_line_value, parse_attributes,
+    DocTags, TestClasses, append_unique_attributes, attribute_value, one_line_value, parse_attributes,
 };
 
 const ANNOTATION_WITH_VALUE_TO_ATTRIBUTE_CLASS: &str = "Rector\\PHPUnit\\ValueObject\\AnnotationWithValueToAttribute";
@@ -131,7 +131,7 @@ impl AnnotationWithValueToAttribute {
         };
         *changed = true;
         doc_tags.write(arena, node);
-        append_attributes(arena, node, own_groups);
+        append_unique_attributes(arena, node, own_groups);
         class_groups
     }
 }
@@ -191,7 +191,7 @@ impl Rule for AnnotationWithValueToAttribute {
                 }
             }
             if !class_groups.is_empty() {
-                append_attributes(arena, class_node, class_groups);
+                append_unique_attributes(arena, class_node, class_groups);
             }
         });
         changed
@@ -274,8 +274,6 @@ final class SomeTest extends TestCase
 use PHPUnit\Framework\TestCase;
 
 #[\PHPUnit\Framework\Attributes\BackupGlobals(true)]
-#[\PHPUnit\Framework\Attributes\BackupGlobals(true)]
-#[\PHPUnit\Framework\Attributes\BackupGlobals(false)]
 #[\PHPUnit\Framework\Attributes\BackupGlobals(false)]
 final class SomeTest extends TestCase
 {
@@ -400,6 +398,53 @@ final class WithADataProvider extends TestCase
     public function test()
     {
 
+    }
+}"#,
+        );
+    }
+
+    #[test]
+    fn existing_attribute() {
+        check(
+            r#"<?php
+
+namespace Rector\PHPUnit\Tests\AnnotationsToAttributes\Rector\Class_\AnnotationWithValueToAttributeRector\Fixture;
+
+use PHPUnit\Framework\Attributes\BackupGlobals;
+use PHPUnit\Framework\Attributes\UsesClass;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * @backupGlobals enabled
+ * @uses \stdClass
+ */
+#[BackupGlobals(true), UsesClass('\stdClass')]
+final class ExistingAttribute extends TestCase
+{
+    /**
+     * @backupGlobals disabled
+     * @testdox Some description
+     */
+    #[\PHPUnit\Framework\Attributes\BackupGlobals(false)]
+    public function test()
+    {
+    }
+}"#,
+            r#"<?php
+
+namespace Rector\PHPUnit\Tests\AnnotationsToAttributes\Rector\Class_\AnnotationWithValueToAttributeRector\Fixture;
+
+use PHPUnit\Framework\Attributes\BackupGlobals;
+use PHPUnit\Framework\Attributes\UsesClass;
+use PHPUnit\Framework\TestCase;
+
+#[BackupGlobals(true), UsesClass('\stdClass')]
+final class ExistingAttribute extends TestCase
+{
+    #[\PHPUnit\Framework\Attributes\BackupGlobals(false)]
+    #[\PHPUnit\Framework\Attributes\TestDox('Some description')]
+    public function test()
+    {
     }
 }"#,
         );

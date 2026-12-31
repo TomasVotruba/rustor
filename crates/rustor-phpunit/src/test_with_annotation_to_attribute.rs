@@ -565,4 +565,59 @@ final class InvalidJsonTest extends \PHPUnit\Framework\TestCase
         assert_eq!(print_json(r#"{"1": 2}"#), None);
         assert_eq!(print_json("[1] [2]"), None);
     }
+
+    #[test]
+    fn existing_attribute() {
+        check(
+            r#"<?php
+
+namespace Rector\PHPUnit\Tests\AnnotationsToAttributes\Rector\ClassMethod\TestWithAnnotationToAttributeRector\Fixture;
+
+use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\TestCase;
+
+final class ExistingAttribute extends TestCase
+{
+    public function testOne()
+    {
+    }
+
+    public function testTwo()
+    {
+    }
+
+    /**
+     * @testWith [1]
+     * @testWith [2]
+     */
+    #[TestWith([1])]
+    public function test()
+    {
+    }
+}"#,
+            r#"<?php
+
+namespace Rector\PHPUnit\Tests\AnnotationsToAttributes\Rector\ClassMethod\TestWithAnnotationToAttributeRector\Fixture;
+
+use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\TestCase;
+
+final class ExistingAttribute extends TestCase
+{
+    public function testOne()
+    {
+    }
+
+    public function testTwo()
+    {
+    }
+
+    #[TestWith([1])]
+    #[\PHPUnit\Framework\Attributes\TestWith([2])]
+    public function test()
+    {
+    }
+}"#,
+        );
+    }
 }
