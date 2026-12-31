@@ -853,6 +853,7 @@ const PHPUNIT_CODE_QUALITY: &[&str] = &[
     "bare-create-mock-assign-to-direct-use",
     "change-mock-object-return-union-to-intersection",
     "decorate-will-return-map-with-expects-mock",
+    "remove-extra-data-provider-items",
     "remove-never-used-mock-property",
     "remove-standalone-create-mock",
     "no-setup-with-parent-call-override",

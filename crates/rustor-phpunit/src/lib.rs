@@ -81,6 +81,7 @@ pub mod public_data_provider_class_method;
 pub mod remove_data_provider_test_prefix;
 pub mod remove_empty_test_method;
 pub mod remove_expect_any_from_mock;
+pub mod remove_extra_data_provider_items;
 pub mod remove_never_used_mock_property;
 pub mod remove_override_final_construct_test_case;
 pub mod remove_set_methods_method_call;

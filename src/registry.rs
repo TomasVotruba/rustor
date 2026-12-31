@@ -438,6 +438,7 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(remove_data_provider_test_prefix::RemoveDataProviderTestPrefix::with_registry(data.registry())),
         Box::new(remove_empty_test_method::RemoveEmptyTestMethod::default().with_class_registry(data.registry())),
         Box::new(remove_expect_any_from_mock::RemoveExpectAnyFromMock::default().with_class_registry(data.registry())),
+        Box::new(remove_extra_data_provider_items::RemoveExtraDataProviderItems::with_providers(data.providers()).with_class_registry(data.registry())),
         Box::new(remove_never_used_mock_property::RemoveNeverUsedMockProperty::default().with_class_registry(data.registry())),
         Box::new(remove_override_final_construct_test_case::RemoveOverrideFinalConstructTestCase::default().with_class_registry(data.registry())),
         Box::new(remove_set_methods_method_call::RemoveSetMethodsMethodCall::with_collector(data.signatures()).with_class_registry(data.registry())),

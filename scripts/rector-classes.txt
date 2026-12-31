@@ -665,6 +665,7 @@ remove-empty-test-method Rector\PHPUnit\CodeQuality\Rector\ClassMethod\RemoveEmp
 remove-erase-credentials Rector\Symfony\Symfony80\Rector\Class_\RemoveEraseCredentialsRector
 remove-erase-credentials-from-authenticator-manager Rector\Symfony\Symfony81\Rector\New_\RemoveEraseCredentialsFromAuthenticatorManagerRector
 remove-expect-any-from-mock Rector\PHPUnit\CodeQuality\Rector\MethodCall\RemoveExpectAnyFromMockRector
+remove-extra-data-provider-items Rector\PHPUnit\CodeQuality\Rector\Class_\RemoveExtraDataProviderItemsRector
 remove-filter-var-on-exact-type Rector\DeadCode\Rector\FuncCall\RemoveFilterVarOnExactTypeRector
 remove-final-from-const Rector\CodingStyle\Rector\ClassConst\RemoveFinalFromConstRector
 remove-finfo-buffer-context-arg Rector\Php85\Rector\FuncCall\RemoveFinfoBufferContextArgRector
