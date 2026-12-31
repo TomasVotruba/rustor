@@ -233,6 +233,7 @@ convert-static-to-self Rector\CodeQuality\Rector\Class_\ConvertStaticToSelfRecto
 cookie-constructor-defaults Rector\Symfony\HttpFoundation\Rector\New_\CookieConstructorDefaultsRector
 cookie-same-site-constant Rector\Symfony\HttpFoundation\Rector\New_\CookieSameSiteConstantRector
 covers-annotation-to-attribute Rector\PHPUnit\AnnotationsToAttributes\Rector\Class_\CoversAnnotationWithValueToAttributeRector
+covers-class-on-trait-to-covers-trait Rector\PHPUnit\PHPUnit120\Rector\Class_\CoversClassOnTraitToCoversTraitRector
 create-function-to-anonymous-function Rector\Php72\Rector\FuncCall\CreateFunctionToAnonymousFunctionRector
 create-stub-in-coalesce-arg Rector\PHPUnit\PHPUnit120\Rector\CallLike\CreateStubInCoalesceArgRector
 create-stub-over-create-mock-arg Rector\PHPUnit\PHPUnit120\Rector\CallLike\CreateStubOverCreateMockArgRector

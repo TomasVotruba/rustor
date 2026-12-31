@@ -39,6 +39,7 @@ pub mod callback_single_assert_to_simpler;
 pub mod change_mock_object_return_union_to_intersection;
 pub mod construct_class_method_to_set_up_test_case;
 pub mod covers_annotation_to_attribute;
+pub mod covers_class_on_trait_to_covers_trait;
 pub mod create_stub_in_coalesce_arg;
 pub mod create_stub_over_create_mock_arg;
 pub mod data_provider_annotation_to_attribute;

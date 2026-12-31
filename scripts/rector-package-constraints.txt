@@ -59,6 +59,7 @@ ConvertRenderTemplateShortNotationToBundleSyntaxRector symfony/framework-bundle 
 CookieConstructorDefaultsRector symfony/http-foundation >=4.2
 CookieSameSiteConstantRector symfony/http-foundation >=4.2
 CoversAnnotationWithValueToAttributeRector phpunit/phpunit >=10.0
+CoversClassOnTraitToCoversTraitRector phpunit/phpunit >=12.0
 CreateStubInCoalesceArgRector phpunit/phpunit >=11.0
 CreateStubOverCreateMockArgRector phpunit/phpunit >=11.0
 CriteriaFirstResultNullToZeroRector doctrine/collections >=1.7 <5.0
