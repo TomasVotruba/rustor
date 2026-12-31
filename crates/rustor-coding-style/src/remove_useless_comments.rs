@@ -312,11 +312,16 @@ fn is_constructor_summary(text: &str) -> bool {
     word_end > 0 && word_end < head.len() && skip(head, word_end, is_space) == head.len()
 }
 
-/// Removes each prose line that only restates the method name; tag lines stay.
+/// Removes each prose line that only restates the method name; tag lines and
+/// the wrapped end of a sentence stay.
 fn drop_name_summary_lines(comment: &str, method_name: &str, is_public: bool) -> (String, bool) {
+    let mut previous = String::new();
     drop_lines(comment, |line| {
         let text = strip_scaffolding(line);
+        let previous = std::mem::replace(&mut previous, text.clone());
+        let is_wrapped = !previous.is_empty() && !previous.ends_with(['.', ':', '!', '?']);
         !text.is_empty()
+            && !is_wrapped
             && !text.contains('@')
             && (is_name_summary_line(&text, method_name)
                 || is_accessor_mixup(&text, method_name)
@@ -611,6 +616,12 @@ mod tests {
             "<?php\n\n// Created by PhpStorm\nclass Invoice\n{\n}\n",
             "<?php\n\nclass Invoice\n{\n}\n",
         );
+    }
+
+    #[test]
+    fn keeps_the_wrapped_end_of_a_sentence_that_is_the_method_name() {
+        let source = "<?php\n\ninterface Driver\n{\n    /**\n     * Refer to the manual for details about available\n     * attributes.\n     *\n     * @param mixed[] $attributes The attributes to set.\n     */\n    public function attributes(array $attributes): void;\n}\n";
+        assert_rule(&RemoveUselessComments, source, source);
     }
 
     #[test]
