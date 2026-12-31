@@ -464,16 +464,22 @@ fn named_rules(
     report: bool,
 ) -> Result<Vec<Box<dyn Rule>>, String> {
     let mut warnings = Vec::new();
-    let configured = rectorconfigured::named_rules(rector_php, rule_names, data, &mut warnings)?;
+    let root = php_version_root(paths);
+    let set_calls = root
+        .as_deref()
+        .map(|root| rectorconfig::configured_by_sets(set_names, root, data.php_version))
+        .unwrap_or_default();
+    let configured = rectorconfigured::named_rules(set_calls, rector_php, rule_names, data, &mut warnings)?;
+    // the rules only a set configures run after the plain ones, as in a rector.php
+    let mut rule_names = rule_names.to_vec();
+    rule_names.extend(configured.iter().map(|rule| rule.name().to_string()));
     if report {
         for warning in warnings {
             eprintln!("warning: rector.php: {warning}");
         }
     }
-    let mut rules = set::rules(set_names, rule_names, configured, data)?;
-    if let Some(constraints) =
-        php_version_root(paths).and_then(|root| PackageConstraints::with_installed_packages(&root))
-    {
+    let mut rules = set::rules(set_names, &rule_names, configured, data)?;
+    if let Some(constraints) = root.and_then(|root| PackageConstraints::with_installed_packages(&root)) {
         let selected = rules.len();
         rules.retain(|rule| constraints.allow(rule.name()));
         if report && rules.len() < selected {

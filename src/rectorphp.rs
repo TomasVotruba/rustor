@@ -86,7 +86,7 @@ impl Call {
 }
 
 /// A call that registers a rule with configuration.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct ConfiguredCall {
     /// The Rector class, None when it is not static.
     pub class: Option<String>,

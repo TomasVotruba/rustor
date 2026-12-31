@@ -287,9 +287,10 @@ pub fn configured_rules(config: &RectorConfig, data: &ProjectData) -> Vec<Result
         .collect()
 }
 
-/// The configurable rules among rule_names, with their configuration from the rector.php. What it does not read
-/// goes to warnings.
+/// The rules the sets configure and the configurable ones among rule_names, these also with their configuration from
+/// the rector.php. What it does not read goes to warnings.
 pub(crate) fn named_rules(
+    set_calls: Vec<ConfiguredCall>,
     rector_php: Option<&RectorPhp>,
     rule_names: &[String],
     data: &ProjectData,
@@ -305,21 +306,45 @@ pub(crate) fn named_rules(
             }
         }
     }
-    if named.is_empty() {
+    let mut calls = set_calls;
+    let set_rules = CONFIGURABLE_RULES
+        .iter()
+        .filter(|(class, ..)| calls.iter().any(|call| call.class.as_deref() == Some(class)));
+    let mut selected = named.clone();
+    selected.extend(set_rules.filter(|rule| !named.contains(rule)));
+    if selected.is_empty() {
         return Ok(Vec::new());
     }
 
-    let mut configurations = match rector_php {
+    let no_file = Path::new("");
+    let (file, skipped_attributes) = match rector_php {
+        Some(rector_php) => (rector_php.file.as_path(), &rector_php.skips.attributes[..]),
+        None => (no_file, &[][..]),
+    };
+    // the rector.php configures only the named rules
+    let rector_php = rector_php.filter(|_| !named.is_empty());
+    match rector_php {
         Some(rector_php) if rector_php.has_errors => {
             return Err(format!("{}: parse error", rector_php.file.display()));
         }
         Some(rector_php) => {
             warnings.extend(rector_php.loading_warning());
-            read(&rector_php.file, &rector_php.configured, &rector_php.skips.attributes)
+            calls.extend(
+                rector_php
+                    .configured
+                    .iter()
+                    .filter(|call| {
+                        // a rule of unknown class may be any of the named ones
+                        call.class
+                            .as_deref()
+                            .is_none_or(|class| named.iter().any(|(known, ..)| *known == class))
+                    })
+                    .cloned(),
+            );
         }
-        None => Vec::new(),
-    };
-    // a rule of unknown class may be any of the named ones
+        None => {}
+    }
+    let configurations = read(file, &calls, skipped_attributes);
     if let Some(unknown) = configurations
         .iter()
         .find(|configuration| configuration.class.is_empty())
@@ -327,10 +352,9 @@ pub(crate) fn named_rules(
     {
         return Err(error.clone());
     }
-    configurations.retain(|configuration| named.iter().any(|(class, ..)| *class == configuration.class));
 
     let mut rules = Vec::new();
-    for (class, _, needs_configuration) in named {
+    for (class, _, needs_configuration) in selected {
         match configurations
             .iter()
             .find(|configuration| configuration.class == *class)
@@ -791,6 +815,7 @@ mod tests {
 
         fn named(&self, rule: &str) -> Result<Vec<Box<dyn Rule>>, String> {
             named_rules(
+                Vec::new(),
                 Some(&self.rector_php()),
                 &[rule.to_string()],
                 &ProjectCollector::default().finish(),
@@ -1080,8 +1105,14 @@ return $config->withConfiguredRule(SomeRector::class, $a);",
         );
         let data = ProjectCollector::default().finish();
         let rule_names = ["StringClassNameToClassConstantRector".to_string()];
-        let configured =
-            named_rules(Some(&project.rector_php()), &rule_names, &data, &mut Vec::new()).expect("configured rule");
+        let configured = named_rules(
+            Vec::new(),
+            Some(&project.rector_php()),
+            &rule_names,
+            &data,
+            &mut Vec::new(),
+        )
+        .expect("configured rule");
         let rules = crate::set::rules(&["php55".to_string()], &rule_names, configured, &data).expect("rules");
         let same: Vec<_> = rules
             .iter()
@@ -1153,6 +1184,31 @@ return $config->withConfiguredRule(SomeRector::class, $a);",
             panic!("a rule without a port is reported");
         };
         assert!(unrunnable.reason.contains(r"App\OwnRector"));
+    }
+
+    #[test]
+    fn runs_the_rules_of_a_set_apart_from_the_unnamed_ones_of_the_file() {
+        let configured = |name: &str, new: &str| {
+            let calls = format!(
+                "->withConfiguredRule(\\Rector\\Renaming\\Rector\\MethodCall\\RenameMethodRector::class, [new \\Rector\\Renaming\\ValueObject\\MethodCallRename('A', 'x', '{new}')])->withConfiguredRule(\\Rector\\Renaming\\Rector\\Name\\RenameClassRector::class, ['A' => 'B'])"
+            );
+            Project::configured(name, &calls)
+        };
+        let set = configured("set-calls", "fromSet").rector_php().configured;
+        let file = configured("set-calls-file", "fromFile");
+        let names = |rule_names: &[String]| -> Vec<&'static str> {
+            let calls = set.iter().take(1).cloned().collect();
+            let data = ProjectCollector::default().finish();
+            named_rules(calls, Some(&file.rector_php()), rule_names, &data, &mut Vec::new())
+                .expect("rules")
+                .iter()
+                .map(|rule| rule.name())
+                .collect()
+        };
+        assert_eq!(names(&[]), ["rename-method"]);
+        // merged with the configuration of the file, once
+        assert_eq!(names(&["rename-method".to_string()]), ["rename-method"]);
+        assert_eq!(names(&["rename-class".to_string()]), ["rename-class", "rename-method"]);
     }
 
     #[test]

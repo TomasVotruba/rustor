@@ -80,6 +80,9 @@ Rules bound to a package version, e.g. `symfony/uid >=8.1`, run only when the pr
 `project`, a missing one too) with the lowest ones its `composer.json` allows. Without `installed.json`, `--set` and
 `--rule` are not restricted.
 
+`--set` also runs the rules a set configures, e.g. the method renames of `phpunit-composer-based`, those bound to a package
+version only with `installed.json`.
+
 `dead-code` removes docblock tags the native types already say: `remove-useless-param-tag`,
 `remove-useless-return-tag` and `remove-useless-var-tag`, as Rector's rules do. `--rule remove-redundant-tags` is reco's
 variant for `@param` and `@return`.
