@@ -416,6 +416,7 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(get_mock_builder_to_create_mock::GetMockBuilderToCreateMock::with_collector(data.signatures()).with_class_registry(data.registry())),
         Box::new(get_mock_to_create_mock::GetMockToCreateMock::default().with_class_registry(data.registry())),
         Box::new(inline_stub_property_to_create_stub_method_call::InlineStubPropertyToCreateStubMethodCall::default().with_class_registry(data.registry())),
+        Box::new(is_type_string_to_native_type_enum::IsTypeStringToNativeTypeEnum::default().with_signatures(data.signatures())),
         Box::new(match_assert_same_expected_type::MatchAssertSameExpectedType::default().with_class_registry(data.registry())),
         Box::new(merge_with_callable_and_will_return::MergeWithCallableAndWillReturn::default().with_class_registry(data.registry())),
         Box::new(mock_object_arg_create_stub_to_create_mock::MockObjectArgCreateStubToCreateMock::default().with_class_registry(data.registry())),

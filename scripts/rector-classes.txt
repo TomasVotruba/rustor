@@ -522,6 +522,7 @@ magic-class-constant-to-self-class Rector\Php55\Rector\Class_\ClassConstantToSel
 magic-closure-twig-extension-to-native-methods Rector\Symfony\Symfony61\Rector\Class_\MagicClosureTwigExtensionToNativeMethodsRector
 make-inherited-method-access-same-as-parent Rector\CodingStyle\Rector\ClassMethod\MakeInheritedMethodVisibilitySameAsParentRector
 masterminds-parser-to-native-parser Rector\Symfony\Symfony80\Rector\New_\MastermindsParserToNativeParserRector
+is-type-string-to-native-type-enum Rector\PHPUnit\PHPUnit120\Rector\New_\IsTypeStringToNativeTypeEnumRector
 match-assert-same-expected-type Rector\PHPUnit\CodeQuality\Rector\MethodCall\MatchAssertSameExpectedTypeRector
 max-length-symfony-form-option-to-attr Rector\Symfony\Symfony25\Rector\MethodCall\MaxLengthSymfonyFormOptionToAttrRector
 mb-strpos-to-str-contains Rector\Php80\Rector\NotIdentical\MbStrContainsRector

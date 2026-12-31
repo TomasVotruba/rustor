@@ -59,6 +59,7 @@ pub mod flip_assert;
 pub mod get_mock_builder_to_create_mock;
 pub mod get_mock_to_create_mock;
 pub mod inline_stub_property_to_create_stub_method_call;
+pub mod is_type_string_to_native_type_enum;
 pub mod match_assert_same_expected_type;
 pub mod merge_with_callable_and_will_return;
 pub mod mock_object_arg_create_stub_to_create_mock;
