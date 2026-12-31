@@ -1,5 +1,6 @@
 //! Drops the `#[\Override]` attribute from a test case's setUp() or tearDown()
 //! that already calls its parent: the `parent::setUp()` call says the same.
+//! An abstract test case keeps it, as its method is the one the tests inherit.
 
 use std::sync::Arc;
 
@@ -9,6 +10,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::blankline::collapse_tree;
+use rustor_base::rule::internal::classscope::has_abstract_modifier;
 use rustor_base::rule::internal::nodeutil::identifier_name;
 use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia, token_text};
 use rustor_base::rule::internal::phpunit::TestClasses;
@@ -40,7 +42,7 @@ impl Rule for NoSetupWithParentCallOverride {
             let Node::StmtClass(class) = node else {
                 return true;
             };
-            if !test_classes.is_test_case(class) {
+            if has_abstract_modifier(class) || !test_classes.is_test_case(class) {
                 return true;
             }
             for statement in class.stmts.iter_mut().flatten() {
@@ -254,6 +256,24 @@ final class SomeTest extends TestCase
     #[\Override]
     protected function setUp(): void
     {
+        $value = 100;
+    }
+}";
+        assert_rule(&NoSetupWithParentCallOverride::default(), source, source);
+    }
+
+    #[test]
+    fn skips_an_abstract_test_case() {
+        let source = r"<?php
+use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
+
+abstract class TestCase extends BaseTestCase
+{
+    #[\Override]
+    protected function setUp(): void
+    {
+        parent::setUp();
+
         $value = 100;
     }
 }";
