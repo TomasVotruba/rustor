@@ -12,7 +12,7 @@ use php_parser::version::Version;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::node_id;
 use rustor_base::rule::internal::tokens::{self, Trivia};
-use rustor_base::rule::internal::{funccall, issetcoalesce, localcallee, nodewalk, reprint};
+use rustor_base::rule::internal::{funccall, issetcoalesce, localcallee, nodewalk, reprint, sideeffect};
 
 /// Replaces the variable or property `isset()` ternary with `??`.
 #[derive(Default)]
@@ -245,7 +245,7 @@ fn collapsible(ternary: &ExprTernary<'_>) -> Option<bool> {
     } else {
         (if_true, if_false)
     };
-    if !same_as_tested(kept, tested) || !binds_as_coalesce_operand(fallback) {
+    if !same_as_tested(kept, tested) || !binds_as_coalesce_operand(fallback) || changes_on_each_run(kept) {
         return None;
     }
     if !nodewalk::comment_text(cond).is_empty()
@@ -256,6 +256,16 @@ fn collapsible(ternary: &ExprTernary<'_>) -> Option<bool> {
         return None;
     }
     Some(is_null)
+}
+
+/// Whether the expression holds `++`, `--` or a compound assignment: the ternary runs it twice, `??` only once.
+fn changes_on_each_run(expr: &Node<'_>) -> bool {
+    let mut found = false;
+    nodewalk::inspect(expr, &mut |node| {
+        found |= sideeffect::is_write(node) && !matches!(node, Node::ExprAssign(_) | Node::ExprAssignReference(_));
+        !found
+    });
+    found
 }
 
 /// The expression a condition tests against null, with whether it holds when
@@ -618,6 +628,18 @@ mod tests {
             r#"<?php $value = input() === null ? 'default' : input();"#,
             r#"<?php $value = input() ?? 'default';"#,
         );
+    }
+
+    #[test]
+    fn leaves_a_value_changed_on_each_run_untouched() {
+        for source in [
+            "<?php $value = isset($items[$index++]) ? $items[$index++] : null;",
+            "<?php $value = $items[++$index] === null ? 'default' : $items[++$index];",
+            "<?php $value = $items[$index--] !== null ? $items[$index--] : 'default';",
+            "<?php $value = is_null($items[$index += 2]) ? 'default' : $items[$index += 2];",
+        ] {
+            assert(source, source);
+        }
     }
 
     #[test]
