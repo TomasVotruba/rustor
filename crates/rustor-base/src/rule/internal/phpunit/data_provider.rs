@@ -17,32 +17,35 @@ const DATA_PROVIDER_ATTRIBUTES: [&str; 2] = [
 /// The lowercased names of the methods the class's `@dataProvider` tags and
 /// `#[DataProvider]` attributes point at.
 pub fn data_provider_names(class: &StmtClass<'_>) -> HashSet<String> {
+    classmember::methods(class)
+        .into_iter()
+        .flat_map(method_data_provider_names)
+        .collect()
+}
+
+/// Like [`data_provider_names`], of a single test method.
+pub fn method_data_provider_names(method: &StmtClassMethod<'_>) -> HashSet<String> {
     let mut names = HashSet::new();
-    for statement in class.stmts.iter().flatten() {
-        let Node::StmtClassMethod(method) = statement else {
+    for name in tagged_providers(&token_comments(method_leading_token(method))) {
+        names.insert(name.to_lowercase());
+    }
+    for group in method.attr_groups.iter().flatten() {
+        let Node::AttributeGroup(group) = group else {
             continue;
         };
-        for name in tagged_providers(&token_comments(method_leading_token(method))) {
-            names.insert(name.to_lowercase());
-        }
-        for group in method.attr_groups.iter().flatten() {
-            let Node::AttributeGroup(group) = group else {
+        for attribute in group.attrs.iter().flatten() {
+            let Node::Attribute(attribute) = attribute else {
                 continue;
             };
-            for attribute in group.attrs.iter().flatten() {
-                let Node::Attribute(attribute) = attribute else {
-                    continue;
-                };
-                let resolved = attribute.name.as_ref().and_then(resolved_name).unwrap_or_default();
-                let resolved = resolved.strip_prefix('\\').unwrap_or(resolved).to_lowercase();
-                if !DATA_PROVIDER_ATTRIBUTES.contains(&resolved.as_str()) {
-                    continue;
-                }
-                if let Some(Node::Argument(argument)) = attribute.args.as_deref().unwrap_or_default().first()
-                    && let Some(name) = argument.expr.as_ref().and_then(plain_string)
-                {
-                    names.insert(name.to_lowercase());
-                }
+            let resolved = attribute.name.as_ref().and_then(resolved_name).unwrap_or_default();
+            let resolved = resolved.strip_prefix('\\').unwrap_or(resolved).to_lowercase();
+            if !DATA_PROVIDER_ATTRIBUTES.contains(&resolved.as_str()) {
+                continue;
+            }
+            if let Some(Node::Argument(argument)) = attribute.args.as_deref().unwrap_or_default().first()
+                && let Some(name) = argument.expr.as_ref().and_then(plain_string)
+            {
+                names.insert(name.to_lowercase());
             }
         }
     }

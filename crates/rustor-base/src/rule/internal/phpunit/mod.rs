@@ -40,7 +40,7 @@ pub use call::{
 pub use codeception::{
     CODECEPTION_ATTRIBUTES_NAMESPACE, CODECEPTION_DATA_PROVIDER, is_codeception_test, runs_codeception,
 };
-pub use data_provider::{data_provider_methods, data_provider_names};
+pub use data_provider::{data_provider_methods, data_provider_names, method_data_provider_names};
 pub use data_provider_collector::DataProviderCollector;
 pub use doc_attribute::{
     ATTRIBUTES_NAMESPACE, DocTags, append_attributes, attribute, attribute_texts, attribute_value, first_word,
