@@ -1,7 +1,8 @@
 //! Folds `$value === 'a' || $value === 'b' || $value === 'c'` into
 //! `in_array($value, ['a', 'b', 'c'], true)`, keeping `==` loose. The subject
 //! must be side-effect free, as it is now evaluated once, and each value safe
-//! to evaluate up front, as the array no longer short-circuits. Brackets
+//! to evaluate up front, as the array no longer short-circuits. A chain with an
+//! empty string or values of different types stays, as in Rector. Brackets
 //! around the chain stay, as Rector prints it.
 
 use php_parser::ast::Node;
@@ -28,13 +29,16 @@ impl Rule for RepeatedOrEqualToInArray {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let Some(kinds) = inarraychain::value_kinds(root, context) else {
+            return false;
+        };
         let constant_expressions = inarraychain::constant_expressions(root);
         let mut changed = false;
         nodewalk::replace(root, &mut |node| {
             if constant_expressions.contains(&node_id(node)) {
                 return None;
             }
-            let (mut call, leading_trivia) = inarraychain::fold(arena, node, join, compare)?;
+            let (mut call, leading_trivia) = inarraychain::fold(arena, node, join, compare, &kinds)?;
             set_leading_trivia(arena, &mut call, leading_trivia);
             changed = true;
             Some(call)
@@ -94,16 +98,14 @@ mod tests {
     }
 
     #[test]
-    fn folds_null_empty_string_and_empty_array_comparisons() {
-        check(
-            "<?php\nreturn $value === null || $value === '' || $value === [];",
-            "<?php\nreturn in_array($value, [null, '', []], true);",
-        );
+    fn keeps_null_empty_string_and_empty_array_comparisons() {
+        let source = "<?php\nreturn $value === null || $value === '' || $value === [];";
+        check(source, source);
     }
 
     #[test]
     fn leaves_an_array_value_holding_a_call_untouched() {
-        let source = "<?php\nreturn $value === null || $value === '' || $value === [load()];";
+        let source = "<?php\nreturn $value === [1] || $value === [2] || $value === [load()];";
         check(source, source);
     }
 
@@ -158,10 +160,10 @@ mod tests {
     #[test]
     fn folds_static_array_values_only() {
         check(
-            "<?php\n$is = $value === '' || $value === [] || $value === ['a' => 1];",
-            "<?php\n$is = in_array($value, ['', [], ['a' => 1]], true);",
+            "<?php\n$is = $value === [1] || $value === [] || $value === ['a' => 1];",
+            "<?php\n$is = in_array($value, [[1], [], ['a' => 1]], true);",
         );
-        let source = "<?php\n$is = $value === '' || $value === [] || $value === [$other];";
+        let source = "<?php\n$is = $value === [1] || $value === [] || $value === [$other];";
         check(source, source);
     }
 
@@ -224,6 +226,53 @@ mod tests {
         check(
             "<?php\nreturn self::$type === 'a' || self::$type === 'b' || self::$type === 'c';",
             "<?php\nreturn in_array(self::$type, ['a', 'b', 'c'], true);",
+        );
+    }
+
+    #[test]
+    fn keeps_values_of_different_types() {
+        for chain in [
+            "$value === '0' || $value === '1' || $value === false",
+            "$value === '0' || $value === '1' || $value === null",
+            "$value === 1 || $value === 2 || $value === 3.5",
+            "$value === self::NAME || $value === 'other' || $value === false",
+        ] {
+            let source = format!(
+                "<?php\nclass Status {{\n    const NAME = 'name';\n    function run($value) {{\n        return {chain};\n    }}\n}}"
+            );
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn keeps_an_empty_string() {
+        for chain in [
+            "$value === 'a' || $value === '' || $value === 'b'",
+            "$value === '0' || $value === '' || $value === false",
+            "$value === \"\" || $value === 'a' || $value === 'b'",
+        ] {
+            let source = format!("<?php\nreturn {chain};");
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn folds_the_leading_values_of_the_same_type() {
+        check(
+            "<?php\nreturn $value === 'a' || $value === 'b' || $value === 'c' || $value === false;",
+            "<?php\nreturn in_array($value, ['a', 'b', 'c'], true) || $value === false;",
+        );
+    }
+
+    #[test]
+    fn folds_numbers_of_the_same_type() {
+        check(
+            "<?php\nreturn $value === 1 || $value === -2 || $value === 3;",
+            "<?php\nreturn in_array($value, [1, -2, 3], true);",
+        );
+        check(
+            "<?php\nreturn $value === 1.5 || $value === 2.5 || $value === 3.5;",
+            "<?php\nreturn in_array($value, [1.5, 2.5, 3.5], true);",
         );
     }
 }

@@ -1,7 +1,8 @@
 //! Folds `$value !== 'a' && $value !== 'b' && $value !== 'c'` into
 //! `!in_array($value, ['a', 'b', 'c'], true)`, keeping `!=` loose. The subject
 //! must be side-effect free, as it is now evaluated once, and each value safe
-//! to evaluate up front, as the array no longer short-circuits.
+//! to evaluate up front, as the array no longer short-circuits. A chain with an
+//! empty string or values of different types stays, as in Rector.
 
 use php_parser::ast::Node;
 
@@ -28,13 +29,16 @@ impl Rule for RepeatedAndNotEqualToNotInArray {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let arena = context.arena;
+        let Some(kinds) = inarraychain::value_kinds(root, context) else {
+            return false;
+        };
         let constant_expressions = inarraychain::constant_expressions(root);
         let mut changed = false;
         nodewalk::replace(root, &mut |node| {
             if constant_expressions.contains(&node_id(node)) {
                 return None;
             }
-            let (mut call, leading_trivia) = inarraychain::fold(arena, node, join, compare)?;
+            let (mut call, leading_trivia) = inarraychain::fold(arena, node, join, compare, &kinds)?;
             set_leading_trivia(arena, &mut call, leading_trivia);
             changed = true;
             Some(funccall::negated(arena, call))
@@ -128,6 +132,53 @@ mod tests {
         check(
             "<?php\nreturn self::$type !== 'a' && self::$type !== 'b' && self::$type !== 'c';",
             "<?php\nreturn !in_array(self::$type, ['a', 'b', 'c'], true);",
+        );
+    }
+
+    #[test]
+    fn keeps_values_of_different_types() {
+        for chain in [
+            "$value !== '0' && $value !== '1' && $value !== false",
+            "$value !== '0' && $value !== '1' && $value !== null",
+            "$value !== 1 && $value !== 2 && $value !== 3.5",
+            "$value !== self::NAME && $value !== 'other' && $value !== false",
+        ] {
+            let source = format!(
+                "<?php\nclass Status {{\n    const NAME = 'name';\n    function run($value) {{\n        return {chain};\n    }}\n}}"
+            );
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn keeps_an_empty_string() {
+        for chain in [
+            "$value !== 'a' && $value !== '' && $value !== 'b'",
+            "$value !== '0' && $value !== '' && $value !== false",
+            "$value !== \"\" && $value !== 'a' && $value !== 'b'",
+        ] {
+            let source = format!("<?php\nreturn {chain};");
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn folds_the_leading_values_of_the_same_type() {
+        check(
+            "<?php\nreturn $value !== 'a' && $value !== 'b' && $value !== 'c' && $value !== false;",
+            "<?php\nreturn !in_array($value, ['a', 'b', 'c'], true) && $value !== false;",
+        );
+    }
+
+    #[test]
+    fn folds_numbers_of_the_same_type() {
+        check(
+            "<?php\nreturn $value !== 1 && $value !== -2 && $value !== 3;",
+            "<?php\nreturn !in_array($value, [1, -2, 3], true);",
+        );
+        check(
+            "<?php\nreturn $value !== 1.5 && $value !== 2.5 && $value !== 3.5;",
+            "<?php\nreturn !in_array($value, [1.5, 2.5, 3.5], true);",
         );
     }
 }
