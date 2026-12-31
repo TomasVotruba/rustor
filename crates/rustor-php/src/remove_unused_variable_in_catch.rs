@@ -1,7 +1,7 @@
 //! Drops the variable of a `catch (E $e)` when nothing in the same function
-//! scope reads it, leaving the PHP 8.0 `catch (E)` form. Another catch setting
+//! or global scope reads it, leaving the PHP 8.0 `catch (E)` form. Another catch setting
 //! the same variable reads its own exception. A scope reaching variables by a
-//! runtime name keeps every one, and code outside a function is left alone.
+//! runtime name keeps every one.
 
 use std::collections::HashSet;
 
@@ -46,7 +46,7 @@ impl Rule for RemoveUnusedVariableInCatch {
         inspect_mut(root, &mut |node| {
             if matches!(
                 node,
-                Node::StmtFunction(_) | Node::StmtClassMethod(_) | Node::ExprClosure(_)
+                Node::Root(_) | Node::StmtFunction(_) | Node::StmtClassMethod(_) | Node::ExprClosure(_)
             ) {
                 changed |= process_scope(node);
             }
@@ -313,9 +313,36 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_variable_outside_a_function() {
-        let source = "<?php try { work(); } catch (E $exception) {}";
-        assert_case(source, source);
+    fn removes_a_variable_outside_a_function() {
+        assert_case(
+            "<?php try { work(); } catch (E $exception) {}",
+            "<?php try { work(); } catch (E) {}",
+        );
+        assert_case(
+            "<?php namespace App; try { work(); } catch (E $exception) {}",
+            "<?php namespace App; try { work(); } catch (E) {}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_global_variable_read_later_or_by_an_included_file() {
+        for source in [
+            "<?php try { work(); } catch (E $exception) {} echo $exception;",
+            "<?php try { work(); } catch (E $exception) {} require 'error.php';",
+            "<?php try { work(); } catch (E $exception) {} function run() { global $exception; }",
+        ] {
+            assert_case(source, source);
+        }
+    }
+
+    #[test]
+    fn keeps_a_variable_next_to_get_defined_vars_or_eval() {
+        for source in [
+            "<?php function run() { try { work(); } catch (E $exception) { return get_defined_vars(); } }",
+            "<?php function run() { try { work(); } catch (E $exception) { eval('log($exception);'); } }",
+        ] {
+            assert_case(source, source);
+        }
     }
 
     #[test]
