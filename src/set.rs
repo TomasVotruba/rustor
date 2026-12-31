@@ -886,6 +886,7 @@ const PHPUNIT_COMPOSER_BASED: &[&str] = &[
     "covers-class-on-trait-to-covers-trait",
     "get-mock-for-abstract-class-to-get-mock",
     "remove-override-final-construct-test-case",
+    "disable-argument-count-validation-for-shared-data-provider",
     "any-matcher-to-new-any-invoked-count",
     "allow-mock-objects-where-parent-class",
     "allow-mock-objects-for-data-provider",

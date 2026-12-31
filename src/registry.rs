@@ -408,6 +408,7 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(delegate_exception_arguments::DelegateExceptionArguments::default().with_class_registry(data.registry())),
         Box::new(depends_annotation_to_attribute::DependsAnnotationToAttribute::new(data.php_version).with_class_registry(data.registry())),
         Box::new(direct_instance_over_mock_arg::DirectInstanceOverMockArg::default().with_class_registry(data.registry())),
+        Box::new(disable_argument_count_validation_for_shared_data_provider::DisableArgumentCountValidationForSharedDataProvider::default().with_class_registry(data.registry())),
         Box::new(entity_document_create_mock_to_direct_new::EntityDocumentCreateMockToDirectNew::with_collector(data.signatures()).with_class_registry(data.registry())),
         Box::new(exception_annotation_to_expect_exception::ExceptionAnnotationToExpectException::default().with_class_registry(data.registry())),
         Box::new(expects_param_to_mock_object::ExpectsParamToMockObject::default().with_class_registry(data.registry())),
