@@ -67,7 +67,7 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
         let names = parameter_names(method);
         for provider_name in data_provider_names(method) {
             if let Some(index) = find_method(class, &provider_name) {
-                plans.push((index, names.clone()));
+                plans.push((index, names.clone(), is_variadic(method)));
             }
         }
     }
@@ -75,7 +75,7 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
         return false;
     };
     let mut changed = false;
-    for (index, names) in plans {
+    for (index, names, variadic) in plans {
         let Some(Node::StmtClassMethod(provider)) = statements.get_mut(index) else {
             continue;
         };
@@ -91,7 +91,7 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
                 && let Some(count) = rows.get(&array_key(array))
             {
                 for _ in 0..*count {
-                    changed |= rename_keys(arena, array, &names);
+                    changed |= !variadic && add_missing_keys(arena, array, &names) || rename_keys(arena, array, &names);
                 }
             }
             true
@@ -102,6 +102,14 @@ fn refactor_class<'a>(arena: &'a Arena, class: &mut StmtClass<'a>) -> bool {
 
 fn is_public(method: &StmtClassMethod<'_>) -> bool {
     !has_modifier(method, "private") && !has_modifier(method, "protected")
+}
+
+fn is_variadic(method: &StmtClassMethod<'_>) -> bool {
+    method
+        .params
+        .iter()
+        .flatten()
+        .any(|parameter| matches!(parameter, Node::Parameter(parameter) if parameter.variadic_tkn.is_some()))
 }
 
 fn parameter_names(method: &StmtClassMethod<'_>) -> std::vec::Vec<String> {
@@ -215,6 +223,41 @@ fn array_key(array: &ExprArray<'_>) -> usize {
     array as *const ExprArray<'_> as usize
 }
 
+/// Keys the items without a key by position, once one of them follows a named
+/// item: PHP fails on a positional argument after a named one. Every key has to
+/// name the parameter at its position. Whether the row changed.
+fn add_missing_keys<'a>(arena: &'a Arena, row: &mut ExprArray<'a>, parameter_names: &[String]) -> bool {
+    let row_items = items(row);
+    if row_items.len() > parameter_names.len() {
+        return false;
+    }
+    let mut has_named = false;
+    let mut is_missing = false;
+    for (item, parameter) in row_items.iter().zip(parameter_names) {
+        if item.ellipsis_tkn.is_some() {
+            return false;
+        }
+        match &item.key {
+            None => is_missing |= has_named,
+            Some(Node::ScalarString(literal)) if literal_value(literal).as_ref() == Some(parameter) => has_named = true,
+            Some(_) => return false,
+        }
+    }
+    if !is_missing {
+        return false;
+    }
+    let valued = array_items_mut(row).iter_mut().filter_map(|item| match item {
+        Node::ExprArrayItem(item) if item.val.is_some() => Some(item),
+        _ => None,
+    });
+    for (item, parameter) in valued.zip(parameter_names) {
+        if item.key.is_none() {
+            add_key(arena, item, parameter, b'\'');
+        }
+    }
+    true
+}
+
 /// Renames a row's string keys by position to the parameter names, keying its
 /// unkeyed items too once any item carries a string key. A row whose keys
 /// already name every parameter, or name parameters only, stays as it is.
@@ -258,7 +301,7 @@ fn rename_keys<'a>(arena: &'a Arena, row: &mut ExprArray<'a>, parameter_names: &
         };
         index += 1;
         match &mut item.key {
-            None if item.ellipsis_tkn.is_none() => add_key(arena, item, parameter),
+            None if item.ellipsis_tkn.is_none() => add_key(arena, item, parameter, b'"'),
             Some(Node::ScalarString(literal)) if literal_value(literal).as_ref() != Some(parameter) => {
                 set_string(arena, literal, parameter)
             }
@@ -291,15 +334,15 @@ fn set_string<'a>(arena: &'a Arena, literal: &mut ScalarString<'a>, value: &str)
     }
 }
 
-/// Keys an item as `"name" => value`, the double-quoted literal Rector's
-/// String_::fromString() prints.
-fn add_key<'a>(arena: &'a Arena, item: &mut ExprArrayItem<'a>, name: &str) {
+/// Keys an item as `"name" => value`, renamed rows with the double-quoted
+/// literal Rector's String_::fromString() prints.
+fn add_key<'a>(arena: &'a Arena, item: &mut ExprArrayItem<'a>, name: &str, quote: u8) {
     let mut leading = None;
     if let Some(value) = item.val.as_mut() {
         leading = leading_token(value).and_then(|token| token.free_floating);
         set_leading_trivia(arena, value, tokens::whitespace(arena, " "));
     }
-    let encoded = String::from_utf8_lossy(&encode(name.as_bytes(), b'"')).into_owned();
+    let encoded = String::from_utf8_lossy(&encode(name.as_bytes(), quote)).into_owned();
     let token = tokens::with_trivia(
         arena,
         tokens::token(arena, TokenId::T_CONSTANT_ENCAPSED_STRING, &encoded),
@@ -387,6 +430,48 @@ final class SomeTest extends TestCase
         ];
         for (source, expected) in cases {
             assert_rule(&NamedArgumentForDataProvider::default(), &source, &expected);
+        }
+    }
+
+    #[test]
+    fn adds_missing_keys() {
+        let parameters = "array $items, int $daysBefore, int $max, bool $expected";
+        assert_rule(
+            &NamedArgumentForDataProvider::default(),
+            &test_class("yield [['first'], 'daysBefore' => 1, 'max' => 5, false];", parameters),
+            &test_class(
+                "yield ['items' => ['first'], 'daysBefore' => 1, 'max' => 5, 'expected' => false];",
+                parameters,
+            ),
+        );
+        assert_rule(
+            &NamedArgumentForDataProvider::default(),
+            &test_class(
+                "return [\n            [\n                [\n                    'first' => null,\n                ],\n                'daysBefore' => 1, 'max' => 5, true,\n            ],\n        ];",
+                parameters,
+            ),
+            &test_class(
+                "return [\n            [\n                'items' => [\n                    'first' => null,\n                ],\n                'daysBefore' => 1, 'max' => 5, 'expected' => true,\n            ],\n        ];",
+                parameters,
+            ),
+        );
+    }
+
+    #[test]
+    fn keeps_rows_without_a_safe_name() {
+        let parameters = "array $items, int $daysBefore, int $max, bool $expected";
+        for (row, parameters) in [
+            ("[['first'], 1, 'max' => 5, 'expected' => false]", parameters),
+            ("[['first'], 'max' => 5, 'daysBefore' => 1, false]", parameters),
+            ("[['first'], 'daysBefore' => 1, 'max' => 5, false, 'extra']", parameters),
+            ("[['first'], 'daysBefore' => 1, ...[5, false]]", parameters),
+            (
+                "[['first'], 'daysBefore' => 1, 5]",
+                "array $items, int $daysBefore, int ...$rest",
+            ),
+        ] {
+            let source = test_class(&format!("yield {row};"), parameters);
+            assert_rule(&NamedArgumentForDataProvider::default(), &source, &source);
         }
     }
 }
