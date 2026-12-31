@@ -117,6 +117,30 @@ pub fn parse(comment: &str) -> Option<Docblock> {
     Some(Docblock { lines })
 }
 
+/// A one-line `/** @tag value */` as the multi-line form, which goes as a
+/// whole once its tag is removed; any other docblock as it is.
+pub fn multi_line(comment: &str) -> String {
+    match comment.strip_prefix("/**").and_then(|inner| inner.strip_suffix("*/")) {
+        Some(inner) if !comment.contains('\n') => format!("/**\n * {}\n */", inner.trim()),
+        _ => comment.to_string(),
+    }
+}
+
+/// The rewritten form of a [`multi_line`] docblock put back on one line, when it was written so.
+pub fn restore_one_line(original: &str, rewritten: String) -> String {
+    if original.contains('\n') {
+        return rewritten;
+    }
+    let text = rewritten
+        .strip_prefix("/**\n * ")
+        .and_then(|inner| inner.strip_suffix("\n */"))
+        .filter(|inner| !inner.contains('\n'));
+    match text {
+        Some(text) => format!("/** {text} */"),
+        None => rewritten,
+    }
+}
+
 /// Length of the `[ \t]*\*[ \t]?` prefix opening a docblock line, if any.
 fn line_prefix_length(line: &str) -> Option<usize> {
     let bytes = line.as_bytes();
