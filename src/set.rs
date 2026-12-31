@@ -890,6 +890,7 @@ const PHPUNIT_COMPOSER_BASED: &[&str] = &[
     "any-matcher-to-new-any-invoked-count",
     "allow-mock-objects-where-parent-class",
     "allow-mock-objects-for-data-provider",
+    "add-expects-to-with-call",
     "exception-annotation-to-expect-exception",
     "delegate-exception-arguments",
     "get-mock-to-create-mock",
