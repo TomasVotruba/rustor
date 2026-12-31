@@ -578,6 +578,33 @@ mod tests {
     use rustor_base::testing::{assert_rule, with_root};
 
     #[test]
+    fn keeps_an_item_only_a_docblock_types() {
+        let source = r"<?php
+
+final class Names
+{
+    /** @return array<string> */
+    public function all(): array
+    {
+        return [100];
+    }
+}
+
+final class SomeTest extends \PHPUnit\Framework\TestCase
+{
+    public function test()
+    {
+        $names = (new Names())->all();
+        self::assertIsArray($names);
+        self::assertNotEmpty($names);
+        self::assertEquals('first', $names[0]);
+    }
+}
+";
+        assert_rule(&AssertEqualsToSame::new(), source, source);
+    }
+
+    #[test]
     fn narrows_int_locals() {
         assert_rule(
             &AssertEqualsToSame::new(),

@@ -118,6 +118,48 @@ pub(crate) const CONFIGURING_SETS: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// The rules the sets configure, for the PHP version and the installed package versions. A rule bound to a package is
+/// left out when no version is known, as its change may not exist there yet.
+pub(crate) fn configured_by_sets(
+    set_names: &[String],
+    root: &Path,
+    php_version: Option<Version>,
+) -> Vec<ConfiguredCall> {
+    let mut configured = Vec::new();
+    let mut read_sources: Vec<&str> = Vec::new();
+    for (_, sources) in CONFIGURING_SETS
+        .iter()
+        .filter(|(name, _)| set_names.iter().any(|set_name| set_name == name))
+    {
+        // once, also when two sets load the file
+        for source in *sources {
+            if !read_sources.contains(source) {
+                configured.extend(rectorphp::parse_source(source.as_bytes(), root).configured);
+                read_sources.push(source);
+            }
+        }
+    }
+    retain_for_versions(&mut configured, &PackageConstraints::read(root), php_version);
+    configured
+}
+
+/// Keeps the configured rules the installed packages and the PHP version allow.
+fn retain_for_versions(
+    configured: &mut Vec<ConfiguredCall>,
+    package_constraints: &PackageConstraints,
+    php_version: Option<Version>,
+) {
+    let php_id = php_version.map(|version| version.major * 10000 + version.minor * 100);
+    configured.retain(|call| {
+        call.package
+            .as_ref()
+            .is_none_or(|(package, constraint)| package_constraints.installs(package, constraint))
+            && call
+                .php_version
+                .is_none_or(|id| php_id.is_none_or(|target| id <= target))
+    });
+}
+
 /// The set files of Rector extensions, from the package directory, with their set constants.
 const SET_FILES: &[(&str, &str)] = &[
     (
@@ -897,17 +939,7 @@ impl Selection {
         let only_version_bound = selected > 0 && rules.is_empty();
         configured.extend(configured_in_file);
         // the version picked in withPhpSets() is the target of its rules, even above the one of the project
-        let target_php_id = ceiling
-            .or(php_version)
-            .map(|version| version.major * 10000 + version.minor * 100);
-        configured.retain(|call| {
-            call.package
-                .as_ref()
-                .is_none_or(|(package, constraint)| package_constraints.installs(package, constraint))
-                && call
-                    .php_version
-                    .is_none_or(|id| target_php_id.is_none_or(|target| id <= target))
-        });
+        retain_for_versions(&mut configured, &package_constraints, ceiling.or(php_version));
         let mut seen = HashSet::new();
         rules.retain(|rule| seen.insert(*rule));
 
@@ -1594,6 +1626,30 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
                 .count()
         };
         assert_eq!(annotation_rules(&new), 2);
+    }
+
+    #[test]
+    fn takes_the_rules_named_sets_configure_for_the_installed_version() {
+        let renames = |name: &str, files: &[(&str, &str)]| {
+            let project = Project::new(name, files);
+            configured_by_sets(&["phpunit-composer-based".to_string()], &project.0, None)
+                .iter()
+                .filter(|call| {
+                    call.package
+                        .as_ref()
+                        .is_some_and(|(_, constraint)| constraint == ">=13.2")
+                })
+                .count()
+        };
+        let installed = |version: &str| {
+            format!(r#"{{"packages": [{{"name": "phpunit/phpunit", "version_normalized": "{version}"}}]}}"#)
+        };
+        let file = "vendor/composer/installed.json";
+        assert_eq!(renames("named-set-13-5", &[(file, &installed("13.5.7.0"))]), 1);
+        assert_eq!(renames("named-set-12", &[(file, &installed("12.5.0.0"))]), 0);
+        // the new method may not exist in an unknown version
+        assert_eq!(renames("named-set-unknown", &[("composer.json", "{}")]), 0);
+        assert!(configured_by_sets(&["dead-code".to_string()], Path::new("/project"), None).is_empty());
     }
 
     #[test]
