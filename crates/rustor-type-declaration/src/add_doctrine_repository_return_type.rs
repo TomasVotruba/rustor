@@ -5,8 +5,9 @@
 //! `->getOneOrNullResult()`, gets `?Entity` (PHP 7.1+); one whose every return
 //! is `$this->findBy(...)` gets `array` and an `@return Entity[]` tag.
 //!
-//! The call must be what the method returns; a query chain that picks its own
-//! select, methods named like the EntityRepository API and methods a subclass
+//! The call must be what the method returns, straight or through a variable, next to
+//! an early `return null;` or `return [];`; a query chain that picks its own
+//! select or hydration, methods named like the EntityRepository API and methods a subclass
 //! overrides are skipped.
 
 use std::collections::{HashMap, HashSet};
@@ -20,12 +21,15 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock;
 use rustor_base::rule::internal::docclass;
+use rustor_base::rule::internal::funccall::plain_string;
 use rustor_base::rule::internal::methodreturn::{
     add_type, always_returns, collect_returns, contains_yield, file_registry, overridden_methods_in,
 };
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, text};
-use rustor_base::rule::internal::nodewalk::inspect_mut;
+use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
+use rustor_base::rule::internal::nullargument;
 use rustor_base::rule::internal::scope;
+use rustor_base::rule::internal::variablescope::{count_variable, has_hidden_access};
 
 const ENTITY_REPOSITORY_CLASS: &str = "Doctrine\\ORM\\EntityRepository";
 
@@ -44,8 +48,8 @@ const ENTITY_REPOSITORY_METHODS: &[&str] = &[
     "__call",
 ];
 
-/// Query builder methods that change what it hydrates, lowercased.
-const SELECTING_METHODS: &[&str] = &["select", "addselect", "from", "add", "resetdqlpart", "resetdqlparts"];
+/// Query and query builder methods that may change what it returns, lowercased.
+const RESULT_CHANGING_METHODS: &[&str] = &["add", "from", "resetdqlpart", "resetdqlparts", "sethydrationmode"];
 
 /// What a method gets typed with.
 enum Change {
@@ -84,7 +88,7 @@ impl AddDoctrineRepositoryReturnType {
         if returns.is_empty() || contains_yield(body) || !always_returns(body) {
             return None;
         }
-        if every_return(&returns, &|expr| is_this_call(expr, "findBy")) {
+        if every_return(body, &returns, &is_empty_array, &|expr| is_this_call(expr, "findBy")) {
             let carrier = docblock::leading_token(method)?;
             let free_floating = carrier.free_floating.unwrap_or_default();
             if docblock::comment_index(free_floating).is_some() {
@@ -103,7 +107,9 @@ impl AddDoctrineRepositoryReturnType {
                 indent: indent.to_string(),
             });
         }
-        if every_return(&returns, &is_single_result_call) {
+        if every_return(body, &returns, &nullargument::is_null, &|expr| {
+            is_single_result_call(body, expr)
+        }) {
             if self
                 .php_version
                 .is_some_and(|version| version.less(&Version::new(7, 1)))
@@ -290,16 +296,33 @@ fn is_candidate(method: &StmtClassMethod<'_>) -> bool {
     })
 }
 
-fn every_return(returns: &[&StmtReturn<'_>], matches: &dyn Fn(&Node<'_>) -> bool) -> bool {
-    returns
-        .iter()
-        .all(|return_node| return_node.expr.as_ref().is_some_and(matches))
+/// Whether every return but an ignored one, such as `null`, matches, and at least one does.
+fn every_return<'t, 'a>(
+    body: &'t Node<'a>,
+    returns: &[&'t StmtReturn<'a>],
+    ignored: &dyn Fn(&Node<'_>) -> bool,
+    matches: &dyn Fn(&'t Node<'a>) -> bool,
+) -> bool {
+    let mut found = false;
+    returns.iter().all(|return_node| {
+        let Some(expr) = &return_node.expr else {
+            return false;
+        };
+        let expr = assigned_value(body, expr);
+        let is_matched = matches(expr);
+        found |= is_matched;
+        is_matched || ignored(expr)
+    }) && found
+}
+
+fn is_empty_array(expr: &Node<'_>) -> bool {
+    matches!(expr, Node::ExprArray(array) if array.items.as_ref().is_none_or(|items| items.is_empty()))
 }
 
 /// Matches `$this->findOneBy(...)`, and a query chain rooted at
 /// `$this->createQueryBuilder(...)` ending in `->getOneOrNullResult()` with no
 /// call that changes what it selects.
-fn is_single_result_call(expr: &Node<'_>) -> bool {
+fn is_single_result_call<'t, 'a>(body: &'t Node<'a>, expr: &'t Node<'a>) -> bool {
     if is_this_call(expr, "findOneBy") {
         return true;
     }
@@ -310,19 +333,76 @@ fn is_single_result_call(expr: &Node<'_>) -> bool {
         return false;
     }
     let mut call: &ExprMethodCall<'_> = call;
+    let mut resolved = HashSet::new();
     loop {
-        let Some(inner @ Node::ExprMethodCall(inner_call)) = &call.var else {
+        let Some(object) = &call.var else {
+            return false;
+        };
+        // two variables assigned from each other never end
+        if let Node::ExprVariable(variable) = object
+            && !resolved.insert(identifier_name(variable.name.as_ref()))
+        {
+            return false;
+        }
+        let inner = assigned_value(body, object);
+        let Node::ExprMethodCall(inner_call) = inner else {
             return false;
         };
         if is_this_call(inner, "createQueryBuilder") {
             return true;
         }
-        match identifier_name(inner_call.method.as_ref()) {
-            Some(name) if !SELECTING_METHODS.contains(&name.to_lowercase().as_str()) => {}
-            _ => return false,
+        if changes_result(inner_call) {
+            return false;
         }
         call = inner_call;
     }
+}
+
+/// The value of a variable assigned once and only read by method calls and returns, as in `$builder =
+/// $this->createQueryBuilder('p')`, else the expression itself. Any other use may change it.
+fn assigned_value<'t, 'a>(body: &'t Node<'a>, expr: &'t Node<'a>) -> &'t Node<'a> {
+    let Node::ExprVariable(variable) = expr else {
+        return expr;
+    };
+    let Some(name) = identifier_name(variable.name.as_ref()).filter(|name| *name != "$this") else {
+        return expr;
+    };
+    let is_variable = |node: Option<&Node<'_>>| matches!(node, Some(Node::ExprVariable(variable)) if identifier_name(variable.name.as_ref()) == Some(name));
+    let mut values = Vec::new();
+    let mut reads = 0;
+    let mut is_changed = has_hidden_access(body);
+    inspect(body, &mut |node| {
+        match node {
+            Node::ExprAssign(assign) if is_variable(assign.var.as_ref()) => values.extend(&assign.expr),
+            Node::ExprMethodCall(call) => {
+                reads += usize::from(is_variable(call.var.as_ref()));
+                is_changed |= changes_result(call);
+            }
+            Node::StmtReturn(node) => reads += usize::from(is_variable(node.expr.as_ref())),
+            _ => {}
+        }
+        true
+    });
+    match values.as_slice() {
+        [value] if !is_changed && count_variable(value, name) == 0 && count_variable(body, name) == reads + 1 => value,
+        _ => expr,
+    }
+}
+
+/// Whether the call changes what the query returns. A select of plain aliases, as in `addSelect('category')`, does not.
+fn changes_result(call: &ExprMethodCall<'_>) -> bool {
+    let Some(name) = identifier_name(call.method.as_ref()) else {
+        return true;
+    };
+    let name = name.to_lowercase();
+    if ["select", "addselect"].contains(&name.as_str()) {
+        return !call.args.iter().flatten().all(|argument| {
+            matches!(argument, Node::Argument(argument) if argument.expr.as_ref().and_then(plain_string).is_some_and(|alias| {
+                !alias.is_empty() && alias.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            }))
+        });
+    }
+    RESULT_CHANGING_METHODS.contains(&name.as_str())
 }
 
 fn is_this_call(expr: &Node<'_>, method_name: &str) -> bool {
@@ -494,6 +574,42 @@ use App\Entity\SomeObject;
                 format!("{HEADER}{expected}")
             };
             assert_applies(&source, &expected);
+        }
+    }
+
+    fn repository(method: &str, return_type: &str, body: &str) -> String {
+        format!(
+            "{HEADER}final class ProductRepository extends EntityRepository\n{{\n    public function {method}($id){return_type}\n    {{\n        {body}\n    }}\n}}"
+        )
+    }
+
+    #[test]
+    fn reads_a_variable_and_an_early_return() {
+        for body in [
+            "$builder = $this->createQueryBuilder('p');\n        $builder->where('p.id = 1')->addSelect('category');\n\n        return $builder->getQuery()->getOneOrNullResult();",
+            "$product = $this->findOneBy(['id' => $id]);\n\n        return $product;",
+            "if ($id === null) {\n            return null;\n        }\n\n        return $this->findOneBy(['id' => $id]);",
+        ] {
+            assert_applies(
+                &repository("some", "", body),
+                &repository("some", ": ?SomeObject", body),
+            );
+        }
+    }
+
+    #[test]
+    fn keeps_a_query_whose_result_changes() {
+        for body in [
+            "return $this->createQueryBuilder('p')->add('select', 'COUNT(p.id)')->getQuery()->getOneOrNullResult();",
+            "return $this->createQueryBuilder('p')->addSelect('COUNT(p.id)')->getQuery()->getOneOrNullResult();",
+            "return $this->createQueryBuilder('p')->getQuery()->setHydrationMode(2)->getOneOrNullResult();",
+            "$builder = $this->createQueryBuilder('p');\n        $builder->select('COUNT(p.id)');\n\n        return $builder->getQuery()->getOneOrNullResult();",
+            "$builder = $this->createQueryBuilder('p');\n        $this->filter($builder);\n\n        return $builder->getQuery()->getOneOrNullResult();",
+            "$first = $second->next();\n        $second = $first->next();\n\n        return $first->getOneOrNullResult();",
+            "return null;",
+        ] {
+            let source = repository("some", "", body);
+            assert_applies(&source, &source);
         }
     }
 

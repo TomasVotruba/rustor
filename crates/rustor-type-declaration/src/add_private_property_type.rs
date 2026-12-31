@@ -2928,6 +2928,38 @@ final class User
     }
 
     #[test]
+    fn types_a_property_assigned_after_the_object_is_stored_as_not_nullable() {
+        check(
+            &constructed(
+                "final class",
+                "private static $instance;\n    private $name;",
+                "self::$instance = $this;\n        $this->name = $name;",
+            ),
+            &constructed(
+                "final class",
+                "private static ?self $instance = null;\n    private string $name;",
+                "self::$instance = $this;\n        $this->name = $name;",
+            ),
+        );
+    }
+
+    #[test]
+    fn keeps_nullable_when_project_code_runs_after_the_object_is_stored() {
+        check(
+            &constructed(
+                "final class",
+                "private static $instance;\n    private $name;",
+                "self::$instance = $this;\n        boot();\n        $this->name = $name;",
+            ),
+            &constructed(
+                "final class",
+                "private static ?self $instance = null;\n    private ?string $name = null;",
+                "self::$instance = $this;\n        boot();\n        $this->name = $name;",
+            ),
+        );
+    }
+
+    #[test]
     fn keeps_nullable_in_a_class_a_child_could_extend() {
         check(
             &constructed("class", "private $name;", "$this->name = $name;"),

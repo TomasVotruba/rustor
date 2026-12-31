@@ -1,5 +1,6 @@
 //! Replaces a null limit passed to `preg_split()` with 0, which PHP has always read null as, since PHP 8.1
-//! deprecates null for the int parameter. Only a `null` literal, or a variable provably holding one, counts as null.
+//! deprecates null for the int parameter. A value known to be null, such as a
+//! variable assigned one, stays with a `?? 0` instead, as it may change where the types do not see it.
 
 use std::collections::HashSet;
 
@@ -7,9 +8,9 @@ use php_parser::ast::Node;
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::literalvariable;
-use rustor_base::rule::internal::nodewalk::inspect_mut;
-use rustor_base::rule::internal::nullargument;
+use rustor_base::rule::internal::nodeutil::node_id;
+use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut};
+use rustor_base::rule::internal::nullargument::{self, Nulls};
 
 /// Rewrites `preg_split($pattern, $subject, null)` to `preg_split($pattern, $subject, 0)`.
 #[derive(Default)]
@@ -46,14 +47,26 @@ impl Rule for NullToStrictIntPregSplitLimitArg {
             return false;
         }
 
-        let mut null_variables: HashSet<usize> =
-            nullargument::variables(root, "preg_split", 3, 2).into_keys().collect();
-        null_variables.extend(nullargument::variables(root, "preg_split", 4, 2).into_keys());
+        let limits: HashSet<usize> = {
+            let tree = &*root;
+            let nulls = Nulls::new(tree, context.file_object_types(tree));
+            let mut limits = HashSet::new();
+            inspect(tree, &mut |node| {
+                if let Some(call) = nullargument::called(node, "preg_split")
+                    && let Some(argument) = nullargument::find(call, "limit", Some(2))
+                    && argument.expr.as_ref().is_some_and(|expr| nulls.holds(expr))
+                {
+                    limits.insert(node_id(node));
+                }
+                true
+            });
+            limits
+        };
 
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
-            if nullargument::called(node, "preg_split").is_none() {
+            if !limits.contains(&node_id(node)) {
                 return true;
             }
             let Node::ExprFunctionCall(call) = node else {
@@ -62,14 +75,8 @@ impl Rule for NullToStrictIntPregSplitLimitArg {
             let Some(argument) = nullargument::find_mut(call, "limit", Some(2)) else {
                 return true;
             };
-            let Some(expr) = argument.expr.as_ref() else {
-                return true;
-            };
-            let is_null_variable = matches!(expr, Node::ExprVariable(variable) if null_variables.contains(&literalvariable::address(variable)));
-            if nullargument::is_null(expr) || is_null_variable {
-                nullargument::replace(arena, argument, nullargument::zero(arena));
-                changed = true;
-            }
+            nullargument::replace(arena, argument, nullargument::zero(arena));
+            changed = true;
             true
         });
         changed
@@ -113,7 +120,15 @@ mod tests {
     fn replaces_a_variable_holding_null() {
         check(
             r"<?php function run($output) { $limit = null; return preg_split('/\s/', $output, $limit); }",
-            r"<?php function run($output) { $limit = null; return preg_split('/\s/', $output, 0); }",
+            r"<?php function run($output) { $limit = null; return preg_split('/\s/', $output, $limit ?? 0); }",
+        );
+    }
+
+    #[test]
+    fn coalesces_a_null_a_closure_takes_by_reference() {
+        check(
+            "<?php function run($text) { $max = null; $split = function () use ($text, &$max) { return preg_split('/,/', $text, $max); }; $max = 2; return $split(); }",
+            "<?php function run($text) { $max = null; $split = function () use ($text, &$max) { return preg_split('/,/', $text, $max ?? 0); }; $max = 2; return $split(); }",
         );
     }
 

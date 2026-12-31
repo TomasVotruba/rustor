@@ -53,7 +53,8 @@ fn is_hidden_access(node: &Node<'_>) -> bool {
     }
 }
 
-fn is_scope(node: &Node<'_>) -> bool {
+/// Whether the node has local variables of its own, or declares members that do.
+pub fn is_scope(node: &Node<'_>) -> bool {
     matches!(
         node,
         Node::ExprClosure(_)
