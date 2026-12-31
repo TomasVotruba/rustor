@@ -880,6 +880,7 @@ const PHPUNIT_COMPOSER_BASED: &[&str] = &[
     "assert-contains-only-method-call",
     "assert-is-type-method-call",
     "is-type-string-to-native-type-enum",
+    "covers-class-on-trait-to-covers-trait",
     "remove-override-final-construct-test-case",
     "any-matcher-to-new-any-invoked-count",
     "allow-mock-objects-where-parent-class",

@@ -396,6 +396,7 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(change_mock_object_return_union_to_intersection::ChangeMockObjectReturnUnionToIntersection::default().with_class_registry(data.registry())),
         Box::new(construct_class_method_to_set_up_test_case::ConstructClassMethodToSetUpTestCase { php_version: data.php_version }),
         Box::new(covers_annotation_to_attribute::CoversAnnotationToAttribute::with_collector(data.php_version, data.signatures()).with_class_registry(data.registry())),
+        Box::new(covers_class_on_trait_to_covers_trait::CoversClassOnTraitToCoversTrait::with_registry(data.registry())),
         Box::new(create_stub_in_coalesce_arg::CreateStubInCoalesceArg::with_signatures(data.signatures()).with_class_registry(data.registry())),
         Box::new(create_stub_over_create_mock_arg::CreateStubOverCreateMockArg::with_collector(data.signatures()).with_class_registry(data.registry())),
         Box::new(data_provider_annotation_to_attribute::DataProviderAnnotationToAttribute { php_version: data.php_version, class_registry: Some(data.registry()) }),
