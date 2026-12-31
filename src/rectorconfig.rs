@@ -1626,6 +1626,11 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
                 .count()
         };
         assert_eq!(annotation_rules(&new), 2);
+        // InvocationMocker was replaced by InvocationStubber in PHPUnit 12.1
+        let before_rename = read("phpunit-composer-based-12-0", "12.0.10.0");
+        assert!(!constraints(&before_rename).contains(&">=12.1".to_string()));
+        let after_rename = read("phpunit-composer-based-12-1", "12.1.0.0");
+        assert!(constraints(&after_rename).contains(&">=12.1".to_string()));
     }
 
     #[test]
