@@ -57,7 +57,7 @@ impl Rule for MockObjectVarToStub {
                 if count_tags(comment, "@var") != 1 {
                     continue;
                 }
-                let updated = replace_var_types(comment);
+                let updated = replace_var_types(comment, STUB_CLASS, &is_mock_object_member);
                 if updated != comment {
                     update(context.arena, carrier, doc_index, &updated);
                     changed = true;
@@ -68,9 +68,10 @@ impl Rule for MockObjectVarToStub {
     }
 }
 
-/// Rewrites each `@var` tag whose type is a plain name or a union or
-/// intersection of plain names, as `(@var\s+)([\\\w]+(?:[|&][\\\w]+)*)(\s|$)`.
-fn replace_var_types(comment: &str) -> String {
+/// Swaps the members is_replaced accepts for the fully qualified class_name in
+/// each `@var` tag whose type is a plain name or a union or intersection of
+/// plain names, as `(@var\s+)([\\\w]+(?:[|&][\\\w]+)*)(\s|$)`.
+pub(crate) fn replace_var_types(comment: &str, class_name: &str, is_replaced: &dyn Fn(&str) -> bool) -> String {
     let bytes = comment.as_bytes();
     let mut result = String::with_capacity(comment.len());
     let mut copied = 0;
@@ -90,7 +91,11 @@ fn replace_var_types(comment: &str) -> String {
             continue;
         }
         result.push_str(&comment[copied..type_start]);
-        result.push_str(&replace_mock_object(&comment[type_start..type_end]));
+        result.push_str(&replace_members(
+            &comment[type_start..type_end],
+            class_name,
+            is_replaced,
+        ));
         copied = type_end;
         search = (type_end + 1).min(bytes.len());
     }
@@ -128,9 +133,11 @@ fn is_space(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | b'\x0c')
 }
 
-/// Swaps each member whose short name is MockObject for the fully qualified
-/// Stub.
-fn replace_mock_object(type_text: &str) -> String {
+fn is_mock_object_member(member: &str) -> bool {
+    member.rsplit('\\').next() == Some("MockObject")
+}
+
+fn replace_members(type_text: &str, class_name: &str, is_replaced: &dyn Fn(&str) -> bool) -> String {
     let mut builder = String::with_capacity(type_text.len());
     let mut start = 0;
     for (index, byte) in type_text.bytes().chain(std::iter::once(0)).enumerate() {
@@ -138,10 +145,9 @@ fn replace_mock_object(type_text: &str) -> String {
             continue;
         }
         let member = &type_text[start..index];
-        let short = member.rsplit('\\').next().unwrap_or(member);
-        if short == "MockObject" {
+        if is_replaced(member) {
             builder.push('\\');
-            builder.push_str(STUB_CLASS);
+            builder.push_str(class_name);
         } else {
             builder.push_str(member);
         }

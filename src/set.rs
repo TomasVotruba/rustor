@@ -876,6 +876,7 @@ const PHPUNIT_COMPOSER_BASED: &[&str] = &[
     "add-stub-intersection-var-to-stub-property",
     "remove-expect-any-from-mock",
     "mock-object-arg-create-stub-to-create-mock",
+    "create-stub-with-expects-to-create-mock",
     "expects-param-to-mock-object",
     "add-intersection-param-to-mock-object-param",
     "non-static-closure-for-invocation-matcher",

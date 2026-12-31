@@ -42,6 +42,7 @@ pub mod covers_annotation_to_attribute;
 pub mod covers_class_on_trait_to_covers_trait;
 pub mod create_stub_in_coalesce_arg;
 pub mod create_stub_over_create_mock_arg;
+pub mod create_stub_with_expects_to_create_mock;
 pub mod data_provider_annotation_to_attribute;
 pub mod data_provider_annotation_to_codeception_attribute;
 pub mod data_provider_array_items_newlined;
