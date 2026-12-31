@@ -1,15 +1,17 @@
 //! Folds a chain of comparisons of one subject against several values into an
 //! `in_array()` call, shared by the `||` of `===` and the `&&` of `!==` rules.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use php_parser::ast::{Arena, ExprArray, ExprArrayItem, ExprConstFetch, IntoNode, Name, Node, Vec as ArenaVec};
 
+use super::flow::{Atom, Kind};
 use super::funccall;
 use super::nodeutil::{name_part, node_id};
 use super::nodewalk::{self, comment_text, leading_token, set_leading_trivia, token_comments, token_text};
 use super::sideeffect;
 use super::tokens::{self, Trivia};
+use crate::rector::FileContext;
 
 /// The shortest chain worth folding, as in Rector.
 const MINIMUM_COMPARISONS: usize = 3;
@@ -24,16 +26,58 @@ pub type Join =
 pub type Compare =
     for<'t, 'a> fn(&'t mut Node<'a>) -> Option<(&'t mut Option<Node<'a>>, &'t mut Option<Node<'a>>, bool)>;
 
+/// The type of a compared value.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ValueKind {
+    Null,
+    Native(Kind),
+}
+
+/// The types of the values compared in the file by node id, unknown ones left out. None without a chain of
+/// booleans, to skip the types.
+pub fn value_kinds<'a>(root: &Node<'a>, context: &FileContext<'a>) -> Option<HashMap<usize, ValueKind>> {
+    let mut has_chain = false;
+    let mut values = Vec::new();
+    nodewalk::inspect(root, &mut |node| {
+        match node {
+            Node::ExprBinaryBooleanOr(_) | Node::ExprBinaryBooleanAnd(_) => has_chain = true,
+            Node::ExprBinaryIdentical(comparison) => values.extend(&comparison.right),
+            Node::ExprBinaryEqual(comparison) => values.extend(&comparison.right),
+            Node::ExprBinaryNotIdentical(comparison) => values.extend(&comparison.right),
+            Node::ExprBinaryNotEqual(comparison) => values.extend(&comparison.right),
+            _ => {}
+        }
+        true
+    });
+    if !has_chain || values.len() < MINIMUM_COMPARISONS {
+        return None;
+    }
+
+    let types = context.file_object_types(root);
+    let kinds = values.into_iter().filter_map(|value| {
+        let kind = match types.kind(value) {
+            Kind::Unknown if types.bound(value)?.is(&Atom::Null) => ValueKind::Null,
+            Kind::Unknown => return None,
+            kind => ValueKind::Native(kind),
+        };
+        Some((node_id(value), kind))
+    });
+    Some(kinds.collect())
+}
+
 /// Builds `in_array($subject, [values...][, true])` from a left-nested chain of
 /// at least three comparisons of the same side-effect free subject. Strict and
-/// loose comparisons mixed, a value that is not safe to evaluate eagerly, or a
-/// comment past the chain's first token decline. Brackets around the whole chain stay, as Rector prints it. The chain's leading trivia is
-/// detached and returned, for the caller to put on whatever now comes first.
+/// loose comparisons mixed, a value that is not safe to evaluate eagerly, an
+/// empty string, values of different types, or a comment past the chain's first
+/// token decline. Brackets around the whole chain stay, as Rector prints it.
+/// The chain's leading trivia is detached and returned, for the caller to put
+/// on whatever now comes first.
 pub fn fold<'a>(
     arena: &'a Arena,
     chain: &mut Node<'a>,
     join: Join,
     compare: Compare,
+    kinds: &HashMap<usize, ValueKind>,
 ) -> Option<(Node<'a>, Trivia<'a>)> {
     if matches!(chain, Node::ExprBrackets(_)) {
         return None;
@@ -91,6 +135,16 @@ pub fn fold<'a>(
         }
     }
 
+    if values.iter().filter_map(|value| value.as_ref()).any(is_empty_string) {
+        return None;
+    }
+    let mut known_kinds = values.iter().filter_map(|value| kinds.get(&node_id(value.as_ref()?)));
+    if let Some(first) = known_kinds.next()
+        && known_kinds.any(|kind| kind != first)
+    {
+        return None;
+    }
+
     let mut subject = subjects.pop()?.take()?;
     set_leading_trivia(arena, &mut subject, None);
 
@@ -141,6 +195,10 @@ pub fn fold<'a>(
         );
     }
     Some((funccall::new(arena, "in_array", arguments), leading_trivia))
+}
+
+fn is_empty_string(value: &Node<'_>) -> bool {
+    matches!(value, Node::ScalarString(_)) && matches!(token_text(value).as_str(), "''" | "\"\"")
 }
 
 /// Whether reading the subject once is the same as reading it once per comparison.
