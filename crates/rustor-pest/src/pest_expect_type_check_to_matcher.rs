@@ -40,6 +40,8 @@ const MATCHERS: &[(&str, &str)] = &[
 
 /// The matchers that accept only a value of the type the function takes.
 const TYPED_MATCHERS: &[(&str, &str, Kind)] = &[
+    // is_file() is left out, as toBeFile() checks with file_exists()
+    ("file_exists", "toBeFile", Kind::String),
     ("is_dir", "toBeDirectory", Kind::String),
     ("is_infinite", "toBeInfinite", Kind::Float),
     ("is_nan", "toBeNan", Kind::Float),
@@ -191,6 +193,7 @@ it('checks types', function () {
     expect(empty($items))->toBeFalse();
     expect(empty(array_filter($items)))->toBeTrue();
     expect(is_dir('/tmp'))->toBeTrue();
+    expect(file_exists('/tmp/file'))->toBeFalse();
     expect(is_nan(sqrt(-1.0)))->toBeTrue();
     expect(is_array($items))->toBeTrue()->and(is_float(1.5))->toBeTrue();
 });",
@@ -206,6 +209,7 @@ it('checks types', function () {
     expect($items)->not->toBeEmpty();
     expect(array_filter($items))->toBeEmpty();
     expect('/tmp')->toBeDirectory();
+    expect('/tmp/file')->not->toBeFile();
     expect(sqrt(-1.0))->toBeNan();
     expect($items)->toBeArray()->and(1.5)->toBeFloat();
 });",
@@ -229,6 +233,8 @@ it('keeps checks', function (int $count, Countable $collection, string $word) {
     $counts = array_count_values(str_split($word));
     expect(empty($counts['b']))->toBeTrue();
     expect(is_nan($count))->toBeFalse();
+    expect(is_file($word))->toBeTrue();
+    expect(file_exists($collection))->toBeFalse();
     expect(is_callable($handle, true))->toBeFalse();
 });";
         assert_rule(&PestExpectTypeCheckToMatcher::new(), source, source);

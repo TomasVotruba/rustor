@@ -3,8 +3,10 @@
 use php_parser::ast::{Arena, Argument, ExprMethodCall, ExprPropertyFetch, IntoNode, Node, Vec};
 use php_parser::token::TokenId;
 
+use crate::classresolver::Registry;
+
 use super::callarg::positional_arguments;
-use super::flow::{Atom, Type};
+use super::flow::{Atom, Type, TypeMap};
 use super::funccall::single_name_part;
 use super::nodeutil::{identifier, identifier_name, move_leading_trivia, text};
 use super::nodewalk::{inspect_mut, set_leading_trivia};
@@ -199,6 +201,34 @@ pub fn is_literal(expr: &Node<'_>) -> bool {
         expr,
         Node::ScalarString(_) | Node::ScalarLnumber(_) | Node::ScalarDnumber(_) | Node::ExprConstFetch(_)
     )
+}
+
+/// Whether the expression is a variable or its properties and literal items, that give the same value on each read.
+pub fn is_repeatable(mut expr: &Node<'_>) -> bool {
+    loop {
+        let var = match expr {
+            Node::ExprVariable(_) => return true,
+            Node::ExprPropertyFetch(fetch) => fetch.var.as_ref(),
+            Node::ExprArrayDimFetch(fetch) if fetch.dim.as_ref().is_some_and(is_literal) => fetch.var.as_ref(),
+            _ => None,
+        };
+        let Some(var) = var else {
+            return false;
+        };
+        expr = var;
+    }
+}
+
+/// Whether every value of a known type is a number or a date, what the comparison matchers take.
+pub fn is_comparable(expected: &Node<'_>, flow: &TypeMap, registry: &Registry) -> bool {
+    flow.documented(expected).is_some_and(|known| {
+        !known.is_never()
+            && known.atoms().iter().all(|atom| match atom.base() {
+                Atom::Int | Atom::Float => true,
+                Atom::Class(name) => registry.is_subtype_of(&name, "DateTimeInterface"),
+                _ => false,
+            })
+    })
 }
 
 /// Whether every value of a known type is an int or a float.
