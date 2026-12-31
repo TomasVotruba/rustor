@@ -236,7 +236,7 @@ impl AnnotationToAttribute {
         renames: &HashMap<String, AliasRename>,
     ) -> Option<Converted> {
         let (doc_index, comment) = doctrineannotation::doc_comment(node)?;
-        let doc = doctrineannotation::parse(comment)?;
+        let doc = doctrineannotation::parse(&doctrineannotation::multi_line(comment))?;
 
         let mut doctrine_groups = Vec::new();
         let mut generic_groups = Vec::new();
@@ -289,7 +289,7 @@ impl AnnotationToAttribute {
         doctrine_replacements.extend(generic_replacements);
         Some(Converted {
             doc_index,
-            comment: doc.rewrite(&doctrine_replacements),
+            comment: doctrineannotation::restore_one_line(comment, doc.rewrite(&doctrine_replacements)),
             groups: doctrine_groups,
         })
     }
@@ -767,6 +767,55 @@ final class NotAnAttribute {}
 
     fn check(source: &str, expected: &str) {
         assert_rule(&rule(Version::new(8, 1)), source, expected);
+    }
+
+    #[test]
+    fn one_line_docblock() {
+        check(
+            r#"<?php
+
+use Source\GenericAnnotation;
+
+final class OneLine
+{
+    /** @When */
+    public function simpleTag() {}
+
+    /** @GenericAnnotation("value")*/
+    public function annotationClass() {}
+
+    /** @GenericAnnotation("value") some text */
+    public function textAfter() {}
+
+    /** Some description @GenericAnnotation("value") */
+    public function tagInText() {}
+
+    /** @return int */
+    public function otherTag() {}
+}"#,
+            r#"<?php
+
+use Source\GenericAnnotation;
+
+final class OneLine
+{
+    #[\Behat\Step\When]
+    public function simpleTag() {}
+
+    #[GenericAnnotation('value')]
+    public function annotationClass() {}
+
+    /** some text */
+    #[GenericAnnotation('value')]
+    public function textAfter() {}
+
+    /** Some description @GenericAnnotation("value") */
+    public function tagInText() {}
+
+    /** @return int */
+    public function otherTag() {}
+}"#,
+        );
     }
 
     #[test]

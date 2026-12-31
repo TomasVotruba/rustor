@@ -20,19 +20,11 @@ impl DocTags {
     /// Reads the docblock of a class, method or other node taking attributes.
     pub fn read(node: &Node<'_>) -> Option<Self> {
         let (doc_index, comment) = doctrineannotation::doc_comment(node)?;
-        let mut comment = comment.to_string();
+        let mut comment = doctrineannotation::multi_line(comment);
         // a `**/` closer reads as `*/`
         let trimmed = comment.trim_end_matches(['*', '/']);
         if comment.ends_with("**/") && trimmed.trim_end_matches([' ', '\t']).ends_with('\n') {
             comment = format!("{trimmed}*/");
-        }
-        // a one-line `/** @tag value */` reads as the multi-line form, which
-        // goes as a whole once its tag is removed
-        if let Some(inner) = comment.strip_prefix("/**")
-            && !comment.contains('\n')
-            && let Some(inner) = inner.strip_suffix("*/")
-        {
-            comment = format!("/**\n * {}\n */", inner.trim());
         }
         let doc = doctrineannotation::parse(&comment)?;
         Some(DocTags {
