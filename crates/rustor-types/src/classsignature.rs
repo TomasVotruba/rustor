@@ -19,6 +19,7 @@ use crate::nodeutil::{has_modifier_in, identifier_name, name_text, text};
 use crate::nodewalk::inspect;
 use crate::phpstring;
 
+mod abstractmethods;
 mod doctypes;
 mod hierarchy;
 mod requireextends;
@@ -866,15 +867,7 @@ impl Collector {
             if !seen.insert(trait_name) {
                 continue;
             }
-            let (methods, used) = match (self.trait_methods.get(trait_name), self.trait_constants.get(trait_name)) {
-                (Some(Some(methods)), Some(Some((_, used)))) => (methods, used),
-                (None, None) => self
-                    .vendor
-                    .as_ref()
-                    .and_then(|vendor| vendor.trait_declaration(trait_name))
-                    .map(|(methods, used)| (methods, used))?,
-                _ => return None,
-            };
+            let (methods, used) = self.trait_declaration(trait_name)?;
             if let Some(method) = methods.get(method_key) {
                 if found.is_some() {
                     return None;
@@ -884,6 +877,19 @@ impl Collector {
             pending.extend(used);
         }
         Some(found)
+    }
+
+    /// The methods the trait declares and the traits it uses, none when it is unknown or declared twice.
+    fn trait_declaration(&self, trait_name: &str) -> Option<(&HashMap<String, Method>, &Vec<String>)> {
+        match (self.trait_methods.get(trait_name), self.trait_constants.get(trait_name)) {
+            (Some(Some(methods)), Some(Some((_, used)))) => Some((methods, used)),
+            (None, None) => self
+                .vendor
+                .as_ref()
+                .and_then(|vendor| vendor.trait_declaration(trait_name))
+                .map(|(methods, used)| (methods, used)),
+            _ => None,
+        }
     }
 
     /// Whether any collected class, interface or trait declares a method of

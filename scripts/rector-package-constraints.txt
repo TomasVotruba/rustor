@@ -106,6 +106,7 @@ GetFiltersAndFunctionsToAsTwigAttributeRector twig/twig >=3.21
 GetHelperControllerToServiceRector symfony/framework-bundle >=6.0
 GetListenersToGetAllListenersRector doctrine/event-manager >=1.2 <4.0
 GetMockBuilderGetMockToCreateMockRector phpunit/phpunit >=5.4
+GetMockForAbstractClassToGetMockRector phpunit/phpunit >=10.1
 GetMockRector phpunit/phpunit >=5.4 <8.0
 GetNestedExceptionsToGetWrappedExceptionsRector symfony/messenger >=6.4
 GetRequestRector symfony/framework-bundle >=2.5 <5.0
