@@ -193,6 +193,12 @@ mod tests {
     }
 
     #[test]
+    fn keeps_an_invalid_method_name() {
+        let source = "<?php\nfinal class Runner {\n    public function go($items) {\n        call_user_func([$this, 'parent::run'], $items);\n        call_user_func([$this, 'some method'], $items);\n        call_user_func([$this, 'some-method'], $items);\n        call_user_func([$this, ''], $items);\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
     fn keeps_a_static_method_context() {
         let source = "<?php\nfinal class Runner {\n    public static function go() {\n        call_user_func([$this, 'run']);\n    }\n}";
         check(source, source);

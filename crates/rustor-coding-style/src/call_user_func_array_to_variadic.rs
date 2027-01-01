@@ -16,6 +16,7 @@ use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::arraycallable::is_label;
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier, identifier_name, node_id, text};
 use rustor_base::rule::internal::nodewalk::{self, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::scope;
@@ -235,14 +236,6 @@ fn string_callable(name: &str, namespaced_functions: &HashSet<String>) -> Option
     })
 }
 
-fn is_label(name: &str) -> bool {
-    !name.is_empty()
-        && !name.starts_with(|character: char| character.is_ascii_digit())
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80)
-}
-
 /// The lowercase short names of the functions the file declares in a namespace.
 fn namespaced_functions(root: &Node<'_>) -> HashSet<String> {
     let mut names = HashSet::new();
@@ -401,6 +394,12 @@ mod tests {
     #[test]
     fn keeps_an_object_of_unknown_class_and_a_static_method_context() {
         let source = "<?php\nfinal class Runner {\n    public function go($items, $other) {\n        call_user_func_array([$this->redirector, 'run'], $items);\n        call_user_func_array([$other, 'run'], $items);\n    }\n    public static function run($items) {\n        call_user_func_array([$this, 'run'], $items);\n    }\n}";
+        check(source, source);
+    }
+
+    #[test]
+    fn keeps_an_invalid_method_name() {
+        let source = "<?php\nfinal class Runner {\n    public function go($items) {\n        call_user_func_array([$this, 'parent::run'], $items);\n        call_user_func_array([$this, 'some method'], $items);\n        call_user_func_array([$this, 'some-method'], $items);\n        call_user_func_array([$this, ''], $items);\n    }\n}";
         check(source, source);
     }
 

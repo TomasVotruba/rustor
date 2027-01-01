@@ -77,7 +77,7 @@ impl<'o, 'r> Resolver<'o, 'r> {
         }
         let (method_name, _) = phpstring::decode(literal.value.unwrap_or_default())?;
         let method_name = String::from_utf8(method_name).ok()?;
-        if method_name.is_empty() {
+        if !is_label(&method_name) {
             return None;
         }
 
@@ -111,6 +111,15 @@ impl<'o, 'r> Resolver<'o, 'r> {
             .and_then(|classes| classes.get(name))
             .is_some_and(|class_name| !class_name.is_empty())
     }
+}
+
+/// Whether a string is a valid PHP name of a function, method or class.
+pub fn is_label(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(|character: char| character.is_ascii_digit())
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80)
 }
 
 fn is_static(method: &StmtClassMethod<'_>) -> bool {
