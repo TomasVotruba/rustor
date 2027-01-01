@@ -428,6 +428,7 @@ const PEST_CODE_QUALITY: &[&str] = &[
     "pest-simplify-bool-expectation",
     "pest-skip-os-family-to-skip-on-os",
     "pest-throws-if-not-to-throws-unless",
+    "pest-expect-exception-to-throws",
 ];
 
 /// Rector set `pest-uses-to-extend`.

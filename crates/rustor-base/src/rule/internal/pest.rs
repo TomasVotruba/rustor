@@ -46,6 +46,23 @@ pub fn is_rooted_in_test_call(mut expr: &Node<'_>) -> bool {
     is_function_call(expr, &["it", "test"])
 }
 
+/// Whether a method call chain starts at an `it()` or `test()` call with a closure. Without one, `test()` may return
+/// the running test case instead of a test call.
+pub fn is_rooted_in_test_call_with_closure(mut expr: &Node<'_>) -> bool {
+    while let Node::ExprMethodCall(call) = expr {
+        let Some(var) = call.var.as_ref() else {
+            return false;
+        };
+        expr = var;
+    }
+    function_arguments(expr, &["it", "test"]).is_some_and(|arguments| {
+        matches!(
+            arguments[..],
+            [_, Node::ExprClosure(_) | Node::ExprArrowFunction(_), ..]
+        )
+    })
+}
+
 /// Whether a chain of method calls and property fetches starts at an `expect()` call.
 pub fn is_rooted_in_expect(mut expr: &Node<'_>) -> bool {
     loop {

@@ -214,7 +214,7 @@ Rector parity
 -------------
 
 Rustor ports all 876 of reco's rules (100%), see [PARITY.md](PARITY.md) for the sets still to port. Counted against
-Rector, the ported rules cover all 857 non-deprecated Rector rules (100%):
+Rector, the ported rules cover all 858 non-deprecated Rector rules (100%):
 
 | Rector package | Ported | Rules |
 |---|---:|---:|
@@ -223,8 +223,8 @@ Rector, the ported rules cover all 857 non-deprecated Rector rules (100%):
 | doctrine | 83 (100%) | 83 |
 | phpunit | 108 (100%) | 108 |
 | downgrade-php | 97 (100%) | 97 |
-| pest | 20 (100%) | 20 |
-| **total** | **857 (100%)** | **857** |
+| pest | 21 (100%) | 21 |
+| **total** | **858 (100%)** | **858** |
 
 Rules counts only non-deprecated Rector rules, as reco counts them. The symfony, doctrine, phpunit, downgrade-php and
 pest counts are the rule sets bundled with Rector dev-main.
