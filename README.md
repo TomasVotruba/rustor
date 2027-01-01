@@ -247,7 +247,8 @@ Four core rules are smarter than Rector's on purpose, so do not compare their ou
   "Cannot modify readonly property". A call naming its class with `X::class` keeps only the property of that class
   writable, any other call every property of that name. `scripts/parity.py` counts no `readonly` difference of a private
   property, in either direction.
-- `ReadOnlyClassRector` (`readonly-class`) also declines a class using a trait. `scripts/parity.py` counts no class
+- `ReadOnlyClassRector` (`readonly-class`) also declines a class using a trait that declares a property, reaches one the
+  class does not declare, or cannot be read. `scripts/parity.py` counts no class
   only one of them makes readonly, nor the member `readonly` that class modifier drops.
 - `AddVoidReturnTypeWhereNoReturnRector` (`add-public-method-void-return-type`) reads the child classes too. It adds no
   `void` when an override in a child class returns a value, as PHP then fails with "Declaration of B::run() must be

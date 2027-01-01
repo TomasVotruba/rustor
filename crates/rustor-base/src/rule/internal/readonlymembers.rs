@@ -5,7 +5,9 @@ use std::collections::HashSet;
 
 use php_parser::ast::{Arena, Identifier, IntoNode, Node, StmtClass, StmtClassMethod, Vec};
 use php_parser::token::TokenId;
+use php_parser::visitor::nsresolver::attributes_resolved_name;
 
+use super::memberaccess;
 use super::nodeutil::text;
 use super::nodewalk;
 use super::tokens;
@@ -15,15 +17,20 @@ pub use super::nodeutil::has_modifier_in as has_modifier;
 /// Whether the class may become readonly. Like Rector it requires every
 /// property and promoted parameter to be readonly already, every constructor
 /// parameter to be typed, and at least one property somewhere. Beyond Rector it
-/// declines any parent, any trait, and any `$this` property fetch the class
+/// declines any parent, any trait that declares a property, reaches one the
+/// class does not or cannot be read, and any `$this` property fetch the class
 /// does not declare.
-pub fn members(class: &StmtClass<'_>) -> bool {
-    class.extends.is_none() && members_below_readonly_parent(class)
+pub fn members(class: &StmtClass<'_>, member_collector: &memberaccess::Collector) -> bool {
+    class.extends.is_none() && are_readonly(class, Some(member_collector))
 }
 
 /// [`members`] for a class whose parent, if any, the caller proved a readonly
-/// class.
+/// class. Declines any trait.
 pub fn members_below_readonly_parent(class: &StmtClass<'_>) -> bool {
+    are_readonly(class, None)
+}
+
+fn are_readonly(class: &StmtClass<'_>, member_collector: Option<&memberaccess::Collector>) -> bool {
     if has_modifier(class.modifiers.as_deref(), "readonly") {
         return false;
     }
@@ -31,10 +38,11 @@ pub fn members_below_readonly_parent(class: &StmtClass<'_>) -> bool {
     let mut has_properties = false;
     let mut declared = HashSet::new();
     let mut has_constructor_params = false;
+    let mut uses_trait = false;
 
     for statement in class.stmts.iter().flatten() {
         match statement {
-            Node::StmtTraitUse(_) => return false,
+            Node::StmtTraitUse(_) => uses_trait = true,
             Node::StmtPropertyList(member) => {
                 if member.r#type.is_none()
                     || member.hooks.is_some()
@@ -83,6 +91,15 @@ pub fn members_below_readonly_parent(class: &StmtClass<'_>) -> bool {
 
     if !has_properties && !has_constructor_params {
         return false;
+    }
+    if uses_trait {
+        let (Some(member_collector), Some(class_fqn)) = (member_collector, attributes_resolved_name(&class.attributes))
+        else {
+            return false;
+        };
+        if !member_collector.traits_keep_to_properties(class_fqn, &declared) {
+            return false;
+        }
     }
     !fetches_undeclared_property(class, &declared)
 }
