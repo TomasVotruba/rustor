@@ -131,6 +131,7 @@ impl<'a> Flow<'a, '_> {
             }
             if let Some(holds) = &mut holds {
                 holds.prove_non_empty(place);
+                holds.prove_not_null(place);
             }
             return (holds, fails);
         }
@@ -440,13 +441,23 @@ impl<'a> Flow<'a, '_> {
                 None => return self.unclear(checked, env),
             }
         };
-        self.split(env, place, |known| match known {
+        let (mut holds, mut fails) = self.split(env, place, |known| match known {
             Some(known) => (
                 Some(known.keep(|member| *member == atom)),
                 Some(known.keep(|member| *member != atom)),
             ),
             None => (Some(atom.clone().into()), None),
-        })
+        });
+        if atom == Atom::Null {
+            // null is no object the variable is documented as
+            if let (Some(holds), Place::Variable(name)) = (&mut holds, place) {
+                holds.documented.remove(name);
+            }
+            if let Some(fails) = &mut fails {
+                fails.prove_not_null(place);
+            }
+        }
+        (holds, fails)
     }
 
     /// Stops knowing a checked variable PHPStan narrows further than the pass: one that may hold several types.

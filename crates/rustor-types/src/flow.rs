@@ -675,6 +675,16 @@ impl<'a> Env<'a> {
         }
     }
 
+    /// Notes that a variable is not null, in what PHPStan reads it as.
+    fn prove_not_null(&mut self, place: Place<'a>) {
+        if let Place::Variable(name) = place
+            && let Some(documented) = self.documented.get(name)
+        {
+            let proven = documented.without_null();
+            self.documented.insert(name, proven);
+        }
+    }
+
     /// Narrows a place; None stops knowing it.
     fn narrow(&mut self, place: Place<'a>, value: Option<Type>) {
         match place {

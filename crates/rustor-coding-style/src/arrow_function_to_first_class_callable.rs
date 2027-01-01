@@ -121,6 +121,39 @@ function run(Dispatcher $dispatcher, $events, $other) {
     }
 
     #[test]
+    fn converts_a_method_of_a_documented_array_item() {
+        let source = r#"<?php
+class Package { public function url(string $path): string { return $path; } }
+class Assets {
+    /** @var array<string, Package> */
+    private array $packages;
+    /** @var array<string, mixed> */
+    private array $any;
+    public function run(array $paths) {
+        $package = $this->packages['asset'] ?? null;
+        $any = $this->any['asset'] ?? null;
+        $maybe = $this->packages['other'] ?? null;
+        array_map(fn (string $path): string => $maybe->url($path), $paths);
+        if ($package === null || $any === null) {
+            return;
+        }
+        array_map(fn (string $path): string => $package->url($path), $paths);
+        array_map(fn (string $path): string => $any->url($path), $paths);
+    }
+}"#;
+        let expected = source.replace(
+            "fn (string $path): string => $package->url($path)",
+            "$package->url(...)",
+        );
+        let collector = rustor_base::testing::collector(&[source]);
+        assert_rule(
+            &ArrowFunctionToFirstClassCallable::with_collector(Some(Version::new(8, 1)), Some(Arc::new(collector))),
+            source,
+            &expected,
+        );
+    }
+
+    #[test]
     fn skips_before_php_81() {
         let source = "<?php\nfunction format($item) {}\n$result = array_map(fn ($item) => format($item), $items);";
         assert_rule(
