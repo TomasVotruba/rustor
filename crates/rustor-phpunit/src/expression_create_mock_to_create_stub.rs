@@ -235,6 +235,43 @@ final class SkipExpectsInHelperMethod extends TestCase
     }
 
     #[test]
+    fn skips_a_mock_passed_as_variadic_or_pushed_to_a_property_in_a_helper_method() {
+        assert_unchanged(
+            r#"<?php
+use PHPUnit\Framework\TestCase;
+
+final class SkipKeptInHelperMethod extends TestCase
+{
+    private array $items = [];
+
+    public function testVariadic()
+    {
+        $item = $this->createMock(Item::class);
+        $this->expectAll($item);
+    }
+
+    public function testPushed()
+    {
+        $item = $this->createMock(Item::class);
+        $this->addItem($item);
+    }
+
+    private function expectAll(Item ...$items): void
+    {
+        foreach ($items as $item) {
+            $item->expects($this->once())->method('run');
+        }
+    }
+
+    private function addItem(Item $item): void
+    {
+        array_push($this->items, $item);
+    }
+}"#,
+        );
+    }
+
+    #[test]
     fn skips_a_mock_configured_through_a_foreach_alias() {
         assert_unchanged(
             r#"<?php

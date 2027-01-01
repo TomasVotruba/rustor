@@ -515,6 +515,8 @@ struct Selection {
     php_version: Option<Version>,
     /// Whether `withPhpSets()` is used, and the version it names.
     php_sets: Option<Option<Version>>,
+    /// The packages of `polyfillPackages()`, read instead of composer.json.
+    polyfill_packages: Option<Vec<String>>,
     import_names: Option<bool>,
     partial_imports: Vec<String>,
     import_short_classes: Option<bool>,
@@ -629,6 +631,18 @@ impl Selection {
                 Some(version) => self.php_version = Some(version),
                 None => self.unreadable(call),
             },
+            "polyfillPackages" => {
+                let Some(Value::Array(packages)) = call.argument(0, "polyfillPackages") else {
+                    self.unreadable(call);
+                    return Ok(());
+                };
+                self.polyfill_packages = Some(
+                    packages
+                        .iter()
+                        .filter_map(|(_, package)| polyfill_package(package))
+                        .collect(),
+                );
+            }
             "withTypeCoverageLevel" => self.add_level(call, "type-declaration"),
             "withTypeCoverageDocblockLevel" => self.add_level(call, "type-declaration-docblocks"),
             "withDeadCodeLevel" => self.add_level(call, "dead-code"),
@@ -943,7 +957,10 @@ impl Selection {
         let mut seen = HashSet::new();
         rules.retain(|rule| seen.insert(*rule));
 
-        let required = composer::required_packages(&self.root);
+        let required = self
+            .polyfill_packages
+            .take()
+            .unwrap_or_else(|| composer::required_packages(&self.root));
         let polyfilled_rules = POLYFILLED_RULES
             .iter()
             .filter(|(rule, package)| {
@@ -1045,6 +1062,17 @@ fn string(value: &Value) -> Option<String> {
 fn integer(value: &Value) -> Option<u64> {
     match value {
         Value::Scalar(number) => number.as_u64(),
+        _ => None,
+    }
+}
+
+/// Reads `PolyfillPackage::PHP_80` or `'symfony/polyfill-php80'`.
+fn polyfill_package(value: &Value) -> Option<String> {
+    match value {
+        Value::String(package) => Some(package.clone()),
+        Value::Constant(class, name) if short_name(class) == "PolyfillPackage" => {
+            Some(format!("symfony/polyfill-php{}", name.strip_prefix("PHP_")?))
+        }
         _ => None,
     }
 }
@@ -1430,6 +1458,19 @@ return \\Rector\\Config\\RectorConfig::configure()->withPaths($paths)->withRootF
         let config = project.read().expect("reads");
         assert_eq!(config.polyfilled_rules, ["json-validate"]);
         assert_eq!(config.polyfilled_php_version, None);
+    }
+
+    #[test]
+    fn reads_polyfill_packages() {
+        let source = "<?php return static function (\\Rector\\Config\\RectorConfig $rectorConfig): void {
+    $rectorConfig->rule(\\Rector\\Php80\\Rector\\Identical\\StrStartsWithRector::class);
+    $rectorConfig->phpVersion(\\Rector\\ValueObject\\PhpVersion::PHP_74);
+    $rectorConfig->polyfillPackages([\\Rector\\ValueObject\\PolyfillPackage::PHP_80]);
+};";
+        let config = Project::new("polyfill-packages", &[("rector.php", source)])
+            .read()
+            .expect("reads");
+        assert_eq!(config.polyfilled_rules, ["strpos-to-str-starts-with"]);
     }
 
     #[test]

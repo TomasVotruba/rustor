@@ -1,6 +1,6 @@
 //! Renames configured methods, a port of Rector's RenameMethodRector. A call is
 //! renamed only when its receiver is proven to be the configured class or a
-//! subtype; a declaration in such a class, interface or trait is renamed
+//! subtype; a declaration in such a class, interface, trait or enum is renamed
 //! alongside.
 
 use std::collections::HashMap;
@@ -261,6 +261,7 @@ fn class_like_statements<'t, 'a>(class_like: Option<&'t Node<'a>>) -> &'t [Node<
         Some(Node::StmtClass(typed)) => typed.stmts.as_deref().unwrap_or_default(),
         Some(Node::StmtTrait(typed)) => typed.stmts.as_deref().unwrap_or_default(),
         Some(Node::StmtInterface(typed)) => typed.stmts.as_deref().unwrap_or_default(),
+        Some(Node::StmtEnum(typed)) => typed.stmts.as_deref().unwrap_or_default(),
         _ => &[],
     }
 }
@@ -315,7 +316,7 @@ impl Rule for RenameMethod {
                         call.call.as_ref(),
                         call.class.as_ref().and_then(|class| resolver.class_types(class, scope)),
                     ),
-                    Node::StmtClass(_) | Node::StmtTrait(_) | Node::StmtInterface(_) => {
+                    Node::StmtClass(_) | Node::StmtTrait(_) | Node::StmtInterface(_) | Node::StmtEnum(_) => {
                         self.rename_declarations(&resolver, scope, &mut renamed);
                         return;
                     }
@@ -515,6 +516,11 @@ enum SomeEnumWithMethod: string { case FIRST = 'first'; public function oldEnumM
             (
                 r#"<?php namespace Fixture; use Source\SomeTrait; final class Overwritten { use SomeTrait; public function _test() {} }"#,
                 r#"<?php namespace Fixture; use Source\SomeTrait; final class Overwritten { use SomeTrait; public function test() {} }"#,
+            ),
+            // renames a method an enum implements
+            (
+                r#"<?php namespace Fixture; use Source\DifferentInterface; enum Kind implements DifferentInterface { case FIRST; public function renameMe(): int { return 1; } public function run(self $case): int { return self::FIRST->renameMe() + $this->renameMe() + $case->renameMe(); } }"#,
+                r#"<?php namespace Fixture; use Source\DifferentInterface; enum Kind implements DifferentInterface { case FIRST; public function toNewVersion(): int { return 1; } public function run(self $case): int { return self::FIRST->toNewVersion() + $this->toNewVersion() + $case->toNewVersion(); } }"#,
             ),
             // renames an interface method extending the configured interface
             (

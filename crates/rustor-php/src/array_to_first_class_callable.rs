@@ -12,7 +12,11 @@
 //! compared directly by an operator, a `match` arm, a `case`, `in_array()` or
 //! `array_search()`, as every first-class callable is a new object. A method of
 //! another object has to be public, and one named through another class's
-//! `::class` has to be public and static.
+//! `::class` has to be public and static. A class named by a string,
+//! `['App\Foo', 'method']`, can be plain data, so it is converted only where a
+//! callable is expected: an argument of a callable parameter or the return of
+//! a function declaring a callable. There the constructor of the class does
+//! not matter either, as PHP creates no object for a callable.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -23,11 +27,12 @@ use php_parser::version::Version;
 
 use rustor_base::classsignature::{self, Collector, Method, Parameter};
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::callbackposition::callback_arguments;
 use rustor_base::rule::internal::classscope::Kind;
 use rustor_base::rule::internal::localcallee::is_this;
 use rustor_base::rule::internal::localvalue::sole_definition;
 use rustor_base::rule::internal::nativeclass;
-use rustor_base::rule::internal::nodeutil::{has_modifier, identifier, identifier_name, text};
+use rustor_base::rule::internal::nodeutil::{fully_qualified_name, has_modifier, identifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{inspect, leading_token, replace, set_leading_trivia, token_text};
 use rustor_base::rule::internal::scope::{self, Scope};
 use rustor_base::rule::internal::tokens;
@@ -111,19 +116,21 @@ fn plans(root: &Node<'_>, context: &FileContext<'_>, collector: &Collector) -> H
         collector,
         resolver: context.file_object_types(root),
         skipped: skipped_arrays(root),
+        expected_callables: HashSet::new(),
         static_this: static_this(root),
         var_tags: var_tag_classes(root),
         anonymous_classes: anonymous_class_methods(root),
         plans: HashMap::new(),
     };
-    mark_returns_rejecting_closure(root, &mut converter.skipped);
+    mark_returns(root, &mut converter.skipped, &is_array_not_accepting_closure);
+    mark_returns(root, &mut converter.expected_callables, &is_callable_type);
 
     scope::walk(root, &mut |node, scope| match node {
         Node::ExprMethodCall(_)
         | Node::ExprNullsafeMethodCall(_)
         | Node::ExprStaticCall(_)
         | Node::ExprNew(_)
-        | Node::ExprFunctionCall(_) => converter.mark_arguments_rejecting_closure(node, scope),
+        | Node::ExprFunctionCall(_) => converter.mark_arguments(node, scope),
         Node::ExprArray(_) => {
             if let Some(plan) = converter.convert(node, scope) {
                 converter.plans.insert(node_id(node), plan);
@@ -137,11 +144,12 @@ fn plans(root: &Node<'_>, context: &FileContext<'_>, collector: &Collector) -> H
 fn build<'a>(arena: &'a Arena, plan: &Plan, caller: Node<'a>) -> Option<Node<'a>> {
     Some(match plan {
         Plan::Static(method) => {
-            let Node::ExprClassConstFetch(fetch) = caller else {
-                return None;
+            let class = match caller {
+                Node::ExprClassConstFetch(fetch) => fetch.class.take(),
+                caller => Some(fully_qualified_name(arena, &string_class(&caller)?, None)),
             };
             ExprStaticCall {
-                class: fetch.class.take(),
+                class,
                 double_colon_tkn: Some(tokens::token(arena, TokenId::T_PAAMAYIM_NEKUDOTAYIM, "::")),
                 call: Some(identifier(arena, TokenId::T_STRING, method)),
                 open_parenthesis_tkn: Some(tokens::char_token(arena, b'(')),
@@ -170,6 +178,8 @@ struct Converter<'t, 'a, 'c> {
     resolver: Types<'t>,
     /// The arrays the context rules out
     skipped: HashSet<usize>,
+    /// The arrays passed to a callable parameter or returned as a callable
+    expected_callables: HashSet<usize>,
     /// The `$this` reads in a static method or closure, which have no object
     static_this: HashSet<usize>,
     /// The values assigned under a `@var` tag naming one class, with that class
@@ -192,9 +202,16 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
         if method_name == "__construct" {
             return None;
         }
-        let class_name = self.caller_class(caller, scope)?;
+        let is_expected = self.expected_callables.contains(&node_id(node));
+        let class_name = if is_expected && let Some(class_name) = string_class(caller) {
+            class_name
+        } else {
+            self.caller_class(caller, scope, is_expected)?
+        };
         // a built-in class, as `[\Closure::class, 'fromCallable']`
-        if matches!(caller, Node::ExprClassConstFetch(_)) && !self.collector.is_class(&class_name) {
+        if matches!(caller, Node::ExprClassConstFetch(_) | Node::ScalarString(_))
+            && !self.collector.is_class(&class_name)
+        {
             return nativeclass::has_public_static_method(&class_name, &method_name)
                 .then_some(Plan::Static(method_name));
         }
@@ -213,6 +230,10 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
                 }
                 Some(Plan::Static(method_name))
             }
+            Node::ScalarString(_) => {
+                let is_own = class_name.eq_ignore_ascii_case(&scope.class_name);
+                (is_own || (method.is_static && method.visibility == "public")).then_some(Plan::Static(method_name))
+            }
             Node::ExprVariable(_) | Node::ExprPropertyFetch(_) => {
                 if !is_this(Some(caller)) && !method.visibility.is_empty() && method.visibility != "public" {
                     return None;
@@ -224,8 +245,9 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
     }
 
     /// The class of the first item: a `::class` of a class whose constructor
-    /// needs no argument, or an object of one known class.
-    fn caller_class(&self, caller: &Node<'_>, scope: &Scope<'t, 'a>) -> Option<String> {
+    /// needs no argument, unless a callable is expected, or an object of one
+    /// known class.
+    fn caller_class(&self, caller: &Node<'_>, scope: &Scope<'t, 'a>, is_expected: bool) -> Option<String> {
         let Node::ExprClassConstFetch(fetch) = caller else {
             if matches!(caller, Node::ExprVariable(_)) && self.static_this.contains(&node_id(caller)) {
                 return None;
@@ -262,7 +284,8 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
         if !self.collector.is_class(&class_name) {
             return nativeclass::exists(&class_name).then_some(class_name);
         }
-        if let Some(constructor) = self.collector.method(&class_name, "__construct")
+        if !is_expected
+            && let Some(constructor) = self.collector.method(&class_name, "__construct")
             && constructor.params.iter().any(|param| !param.has_default)
         {
             return None;
@@ -320,9 +343,19 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
         Some(returned.strip_prefix('\\').unwrap_or(returned).to_string())
     }
 
-    /// Skips the array callables passed to a parameter whose declared type
-    /// does not accept a Closure, or which the method reads as an array.
-    fn mark_arguments_rejecting_closure(&mut self, call: &Node<'_>, scope: &Scope<'t, 'a>) {
+    /// Marks the array callables passed to a callable parameter, and skips the
+    /// ones passed to a parameter whose declared type does not accept a
+    /// Closure, or which the method reads as an array.
+    fn mark_arguments(&mut self, call: &Node<'_>, scope: &Scope<'t, 'a>) {
+        if let Node::ExprFunctionCall(typed) = call {
+            for index in callback_arguments(typed) {
+                if let Some(Node::Argument(argument)) = typed.args.as_deref().and_then(|args| args.get(index))
+                    && let Some(array @ Node::ExprArray(_)) = &argument.expr
+                {
+                    self.expected_callables.insert(node_id(array));
+                }
+            }
+        }
         let arguments = match call {
             Node::ExprMethodCall(typed) => &typed.args,
             Node::ExprNullsafeMethodCall(typed) => &typed.args,
@@ -348,11 +381,16 @@ impl<'t, 'a, 'c> Converter<'t, 'a, 'c> {
             let Some((class_name, method)) = &called else {
                 return;
             };
-            if let Some(param_position) = match_parameter(argument, position, &method.params)
-                && (!accepts_closure(&method.params[param_position].r#type.text)
-                    || self.reads_as_array(class_name, method, param_position, &mut HashSet::new()))
+            let Some(param_position) = match_parameter(argument, position, &method.params) else {
+                continue;
+            };
+            let param_type = &method.params[param_position].r#type.text;
+            if !accepts_closure(param_type)
+                || self.reads_as_array(class_name, method, param_position, &mut HashSet::new())
             {
                 self.skipped.insert(node_id(array_node));
+            } else if is_callable_text(param_type) {
+                self.expected_callables.insert(node_id(array_node));
             }
         }
     }
@@ -448,9 +486,23 @@ fn accepts_closure(type_text: &str) -> bool {
         })
 }
 
-/// Skips an array returned straight from a function whose return type is an
-/// array or iterable that takes no Closure.
-fn mark_returns_rejecting_closure(root: &Node<'_>, skipped: &mut HashSet<usize>) {
+/// Whether a declared type takes only a callable, null aside.
+fn is_callable_text(type_text: &str) -> bool {
+    let type_text = type_text.strip_prefix('?').unwrap_or(type_text).to_lowercase();
+    let mut is_callable = false;
+    for part in type_text.split('|') {
+        let part = part.trim();
+        match part.strip_prefix('\\').unwrap_or(part) {
+            "callable" | "closure" => is_callable = true,
+            "null" => {}
+            _ => return false,
+        }
+    }
+    is_callable
+}
+
+/// Marks an array returned straight from a function whose return type matches.
+fn mark_returns(root: &Node<'_>, marked: &mut HashSet<usize>, matches_type: &dyn Fn(Option<&Node<'_>>) -> bool) {
     inspect(root, &mut |node| {
         let (return_type, body) = match node {
             Node::StmtFunction(typed) => (typed.return_type.as_ref(), typed.stmts.as_deref()),
@@ -464,15 +516,15 @@ fn mark_returns_rejecting_closure(root: &Node<'_>, skipped: &mut HashSet<usize>)
             Node::ExprClosure(typed) => (typed.return_type.as_ref(), typed.stmts.as_deref()),
             Node::ExprArrowFunction(typed) => {
                 if let Some(array @ Node::ExprArray(_)) = &typed.expr
-                    && is_array_not_accepting_closure(typed.return_type.as_ref())
+                    && matches_type(typed.return_type.as_ref())
                 {
-                    skipped.insert(node_id(array));
+                    marked.insert(node_id(array));
                 }
                 return true;
             }
             _ => return true,
         };
-        if !is_array_not_accepting_closure(return_type) {
+        if !matches_type(return_type) {
             return true;
         }
         for statement in body.unwrap_or_default() {
@@ -480,7 +532,7 @@ fn mark_returns_rejecting_closure(root: &Node<'_>, skipped: &mut HashSet<usize>)
                 Node::StmtFunction(_) | Node::StmtClass(_) | Node::ExprClosure(_) | Node::ExprArrowFunction(_) => false,
                 Node::StmtReturn(typed) => {
                     if let Some(array @ Node::ExprArray(_)) = &typed.expr {
-                        skipped.insert(node_id(array));
+                        marked.insert(node_id(array));
                     }
                     true
                 }
@@ -489,6 +541,15 @@ fn mark_returns_rejecting_closure(root: &Node<'_>, skipped: &mut HashSet<usize>)
         }
         true
     });
+}
+
+/// Whether a return type is `callable` or `?callable`.
+fn is_callable_type(return_type: Option<&Node<'_>>) -> bool {
+    let return_type = match return_type {
+        Some(Node::Nullable(nullable)) => nullable.expr.as_ref(),
+        _ => return_type,
+    };
+    return_type.is_some_and(|return_type| token_text(return_type).trim().eq_ignore_ascii_case("callable"))
 }
 
 /// Whether a return type names array or iterable, and neither callable,
@@ -835,7 +896,18 @@ fn callable_parts<'t, 'a>(items: &'t [Node<'a>]) -> Option<(&'t Node<'a>, String
     });
     let (caller, method) = (values.next()??, values.next()??);
 
-    let Node::ScalarString(literal) = method else {
+    Some((caller, string_value(method)?))
+}
+
+/// The class a string names, `'App\Foo'` or `'\App\Foo'`.
+fn string_class(caller: &Node<'_>) -> Option<String> {
+    let value = string_value(caller)?.replace("\\\\", "\\");
+    Some(value.strip_prefix('\\').unwrap_or(&value).to_string())
+}
+
+/// The text between the quotes of a plain string literal.
+fn string_value(node: &Node<'_>) -> Option<String> {
+    let Node::ScalarString(literal) = node else {
         return None;
     };
     if literal.minus_tkn.is_some() {
@@ -850,7 +922,7 @@ fn callable_parts<'t, 'a>(items: &'t [Node<'a>]) -> Option<(&'t Node<'a>, String
     if bytes[0] == b'"' && name.contains(['\\', '$']) {
         return None;
     }
-    Some((caller, name.to_string()))
+    Some(name.to_string())
 }
 
 /// Whether a class is named as written, as opposed to self, static or parent.
@@ -936,6 +1008,32 @@ mod tests {
             expected,
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn converts_a_class_named_by_a_string_where_a_callable_is_expected() {
+        check(
+            r"<?php namespace App; class A { public function run($v) { usort($v, ['App\A', 'sort']); usort($v, ['\App\A', 'sort']); $this->set(['App\A', 'sort']); } private static function sort($a, $b) {} private function set(?callable $c) {} public function give(): ?callable { return ['App\A', 'sort']; } }",
+            r"<?php namespace App; class A { public function run($v) { usort($v, \App\A::sort(...)); usort($v, \App\A::sort(...)); $this->set(\App\A::sort(...)); } private static function sort($a, $b) {} private function set(?callable $c) {} public function give(): ?callable { return \App\A::sort(...); } }",
+        );
+    }
+
+    #[test]
+    fn keeps_a_class_named_by_a_string_as_data() {
+        keeps(
+            r"<?php namespace App; class A { public function run() { $route = ['App\A', 'show']; $this->add(['App\A', 'show']); return ['App\A', 'show']; } public static function show() {} private function add(array|callable $r) {} public function give(): array|callable { return ['App\A', 'show']; } }",
+        );
+        keeps(
+            r"<?php namespace App; class A { public function run($v) { usort($v, ['App\B', 'hidden']); usort($v, ['App\B', 'bound']); } } class B { private static function hidden($a, $b) {} public function bound($a, $b) {} }",
+        );
+    }
+
+    #[test]
+    fn converts_a_class_with_a_required_constructor_param_where_a_callable_is_expected() {
+        check(
+            "<?php class A { public function __construct(private int $d) {} public function run($v) { usort($v, [self::class, 'sort']); return [self::class, 'sort']; } public static function sort($a, $b) {} }",
+            "<?php class A { public function __construct(private int $d) {} public function run($v) { usort($v, self::sort(...)); return [self::class, 'sort']; } public static function sort($a, $b) {} }",
+        );
     }
 
     #[test]

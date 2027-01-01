@@ -1,6 +1,6 @@
 //! Folds a block that builds an array key by key and returns it into a single
 //! `return [...]`: `$person = []; $person['name'] = 'Timmy'; return $person;`
-//! becomes `return ['name' => 'Timmy'];`. Every statement but the return has
+//! becomes `return ['name' => 'Timmy'];`, one item per line. Every statement but the return has
 //! to assign into the variable under literal keys or `[]`, and no value may read
 //! the variable. A function body may skip the `$person = [];` start; any other
 //! block needs it. A nested key only merges into the item right before it, and
@@ -9,7 +9,7 @@
 use std::collections::HashSet;
 
 use php_parser::ast::{Arena, ExprArray, ExprArrayItem, IntoNode, Node, StmtReturn};
-use php_parser::token::TokenId;
+use php_parser::token::{Token, TokenId};
 use php_parser::visitor::walk::for_each_child;
 
 use rustor_base::rector::{FileContext, Rule};
@@ -147,6 +147,7 @@ fn is_inlinable<'a>(statements: &[Node<'a>], function: &Node<'a>) -> bool {
 
 /// The `return [...]` replacing an approved statement list.
 fn build<'a>(arena: &'a Arena, statements: &mut php_parser::ast::Vec<'a, Node<'a>>) -> Node<'a> {
+    let indent = nodewalk::indentation(&statements[0]);
     let first_trivia = leading_token(&statements[0]).and_then(|token| token.free_floating);
     let name = match statements.last() {
         Some(Node::StmtReturn(return_node)) => variable_name(return_node.expr.as_ref()).unwrap_or_default(),
@@ -164,6 +165,7 @@ fn build<'a>(arena: &'a Arena, statements: &mut php_parser::ast::Vec<'a, Node<'a
         }
     }
     let mut array = build_array(arena, items);
+    newline_items(arena, &mut array, &indent);
     set_leading_trivia(arena, &mut array, tokens::whitespace(arena, " "));
     let mut statement = StmtReturn {
         return_tkn: Some(tokens::with_trivia(
@@ -313,15 +315,55 @@ fn build_array<'a>(arena: &'a Arena, items: Vec<ArrayItem<Node<'a>>>) -> Node<'a
     .node(arena)
 }
 
+/// Puts each item on its own line, the lines inside the items moved along.
+fn newline_items<'a>(arena: &'a Arena, array: &mut Node<'a>, indent: &str) {
+    nodewalk::for_each_token_mut(array, &mut |slot| {
+        let Some(trivia) = slot.free_floating else {
+            return;
+        };
+        if !trivia.iter().any(|item| item.bytes().contains(&b'\n')) {
+            return;
+        }
+        let moved: Vec<Token<'a>> = trivia
+            .iter()
+            .map(|item| {
+                let text = String::from_utf8_lossy(item.bytes()).replace('\n', "\n    ");
+                // blank lines stay empty
+                let text = text.replace("\n    \n", "\n\n").replace("\n    \n", "\n\n");
+                let value: &'a [u8] = arena.alloc_slice_copy(text.as_bytes());
+                Token {
+                    value: Some(value),
+                    ..*item
+                }
+            })
+            .collect();
+        *slot = tokens::with_trivia(arena, slot, Some(arena.alloc_slice_copy(&moved)));
+    });
+    let Node::ExprArray(array) = array else {
+        return;
+    };
+    for item in array.items.iter_mut().flatten() {
+        set_leading_trivia(arena, item, tokens::whitespace(arena, &format!("\n{indent}    ")));
+    }
+    if let Some(separators) = &mut array.separator_tkns {
+        separators.push(tokens::char_token(arena, b','));
+    }
+    array.close_bracket_tkn = Some(tokens::with_trivia(
+        arena,
+        tokens::char_token(arena, b']'),
+        tokens::whitespace(arena, &format!("\n{indent}")),
+    ));
+}
+
 /// The indexes of the integer keys PHP would assign anyway, the next index
-/// after the largest one so far. A negative key changes how the next index is
-/// picked across PHP versions, so none is dropped then.
+/// after the largest one so far. After a negative first key the next index
+/// depends on the PHP version, so it is unknown until a key from 0 up.
 fn implicit_integer_keys(items: &[ArrayItem<Node<'_>>]) -> HashSet<usize> {
     let mut implicit = HashSet::new();
-    let mut next_index: i64 = 0;
+    let mut next_index: Option<i64> = Some(0);
     for (index, item) in items.iter().enumerate() {
         let Some(key) = &item.key else {
-            next_index = next_index.wrapping_add(1);
+            next_index = next_index.map(|next| next.wrapping_add(1));
             continue;
         };
         let Some(number) = item.key_id.strip_prefix("i:") else {
@@ -329,17 +371,16 @@ fn implicit_integer_keys(items: &[ArrayItem<Node<'_>>]) -> HashSet<usize> {
         };
         let value: i64 = number.parse().unwrap_or_default();
         if value < 0 {
-            return HashSet::new();
+            next_index = next_index.filter(|&next| next != 0);
+            continue;
         }
         if let Node::ScalarLnumber(literal) = key
-            && value == next_index
+            && Some(value) == next_index
             && literal.value == Some(number.as_bytes())
         {
             implicit.insert(index);
         }
-        if value >= next_index {
-            next_index = value.wrapping_add(1);
-        }
+        next_index = Some(next_index.unwrap_or(0).max(value.wrapping_add(1)));
     }
     implicit
 }
@@ -355,6 +396,12 @@ fn key_id(key: &Node<'_>) -> String {
                 .collect();
             parse_integer_literal(&digits).map_or_else(String::new, |number| format!("i:{number}"))
         }
+        Node::ExprUnaryMinus(minus) => match minus.expr.as_ref().map(key_id).unwrap_or_default().strip_prefix("i:") {
+            Some(number) if matches!(minus.expr, Some(Node::ScalarLnumber(_))) => number
+                .parse::<i64>()
+                .map_or_else(|_| String::new(), |number| format!("i:{}", number.wrapping_neg())),
+            _ => String::new(),
+        },
         Node::ScalarString(literal) => {
             let text = String::from_utf8_lossy(literal.value.unwrap_or_default()).into_owned();
             let bytes = text.as_bytes();
@@ -534,7 +581,7 @@ mod tests {
     fn inlines_keyed_assigns_after_an_empty_start() {
         check(
             "<?php\nfunction run()\n{\n    $person = [];\n    $person['name'] = 'Timmy';\n    $person['surname'] = 'Back';\n    return $person;\n}",
-            "<?php\nfunction run()\n{\n    return ['name' => 'Timmy', 'surname' => 'Back'];\n}",
+            "<?php\nfunction run()\n{\n    return [\n        'name' => 'Timmy',\n        'surname' => 'Back',\n    ];\n}",
         );
     }
 
@@ -542,7 +589,7 @@ mod tests {
     fn inlines_a_function_body_without_a_start_merging_nested_keys() {
         check(
             "<?php\nfunction run()\n{\n    $data[0]['date'] = $date;\n    $data[0]['plus'] = +5;\n    $data[1]['minus'] = -6;\n    return $data;\n}",
-            "<?php\nfunction run()\n{\n    return [['date' => $date, 'plus' => +5], ['minus' => -6]];\n}",
+            "<?php\nfunction run()\n{\n    return [\n        ['date' => $date, 'plus' => +5],\n        ['minus' => -6],\n    ];\n}",
         );
     }
 
@@ -550,7 +597,31 @@ mod tests {
     fn inlines_appends_and_keeps_the_leading_comment() {
         check(
             "<?php\nfunction run()\n{\n    // build\n    $items = [];\n    $items[] = 'Timmy';\n    $items['surname'] = 'Back';\n    return $items;\n}",
-            "<?php\nfunction run()\n{\n    // build\n    return ['Timmy', 'surname' => 'Back'];\n}",
+            "<?php\nfunction run()\n{\n    // build\n    return [\n        'Timmy',\n        'surname' => 'Back',\n    ];\n}",
+        );
+    }
+
+    #[test]
+    fn inlines_items_after_a_negative_key() {
+        check(
+            "<?php\nfunction run()\n{\n    $items[-5] = 'a';\n    $items[0] = 'b';\n    $items[1] = 'c';\n    $items[] = 'd';\n    return $items;\n}",
+            "<?php\nfunction run()\n{\n    return [\n        -5 => 'a',\n        0 => 'b',\n        'c',\n        'd',\n    ];\n}",
+        );
+    }
+
+    #[test]
+    fn inlines_items_appended_to_nested_arrays() {
+        check(
+            "<?php\nfunction run()\n{\n    $events['save'][] = ['onSave', 255];\n    $events['delete'][] = ['onDelete', 255];\n    $events['delete'][] = ['onDeleteLate', -10];\n    return $events;\n}",
+            "<?php\nfunction run()\n{\n    return [\n        'save' => [['onSave', 255]],\n        'delete' => [['onDelete', 255], ['onDeleteLate', -10]],\n    ];\n}",
+        );
+    }
+
+    #[test]
+    fn moves_the_lines_of_a_multi_line_item_along() {
+        check(
+            "<?php\nfunction run()\n{\n    $items = [];\n    $items['a'] = [\n        'b' => 1,\n\n        'c' => 2,\n    ];\n    return $items;\n}",
+            "<?php\nfunction run()\n{\n    return [\n        'a' => [\n            'b' => 1,\n\n            'c' => 2,\n        ],\n    ];\n}",
         );
     }
 
@@ -632,7 +703,7 @@ mod tests {
     fn drops_the_var_tag_of_the_variable() {
         check(
             "<?php\nfunction run()\n{\n    // the person\n    /** @var array<string, string> $person */\n    $person = [];\n    $person['name'] = 'Timmy';\n    $person['id'] = 1;\n    return $person;\n}",
-            "<?php\nfunction run()\n{\n    // the person\n    return ['name' => 'Timmy', 'id' => 1];\n}",
+            "<?php\nfunction run()\n{\n    // the person\n    return [\n        'name' => 'Timmy',\n        'id' => 1,\n    ];\n}",
         );
     }
 }
