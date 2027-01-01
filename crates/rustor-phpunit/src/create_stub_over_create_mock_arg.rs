@@ -524,6 +524,36 @@ final class SkipArgumentStoredInProperty extends TestCase
     }
 
     #[test]
+    fn keeps_a_mock_passed_as_variadic_or_pushed_to_a_property_in_the_test_s_own_method() {
+        let source = r#"<?php
+use PHPUnit\Framework\TestCase;
+
+final class SkipKeptInHelperMethod extends TestCase
+{
+    private array $items = [];
+
+    public function test()
+    {
+        $this->expectAll($this->createMock(Item::class));
+        $this->addItem($this->createMock(Item::class));
+    }
+
+    private function expectAll(Item ...$items): void
+    {
+        foreach ($items as $item) {
+            $item->expects($this->once())->method('run');
+        }
+    }
+
+    private function addItem(Item $item): void
+    {
+        array_push($this->items, $item);
+    }
+}"#;
+        assert_rule(&CreateStubOverCreateMockArg::new(), source, source);
+    }
+
+    #[test]
     fn keeps_an_array_item_inside_an_anonymous_class() {
         assert_rule(
             &CreateStubOverCreateMockArg::new(),

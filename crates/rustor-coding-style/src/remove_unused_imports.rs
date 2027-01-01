@@ -1,5 +1,6 @@
 //! Deletes the `use` imports nothing references, as Rector's UnusedImportRemovingPostRector: per namespace,
-//! the names written in code and the names of docblock tags count. An import of a list goes alone.
+//! the names written in code and the names of docblock tags count. A short function or constant name
+//! never resolves through a class import, so it keeps none. An import of a list goes alone.
 
 use std::collections::HashSet;
 
@@ -9,7 +10,7 @@ use php_parser::visitor::leading::{leading_token, leading_token_mut};
 
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::commentwalk::{self, Edit};
-use rustor_base::rule::internal::nodeutil::{name_text, text};
+use rustor_base::rule::internal::nodeutil::{name_text, node_id, text};
 use rustor_base::rule::internal::nodewalk;
 use rustor_base::rule::internal::tokens;
 
@@ -128,11 +129,12 @@ fn plan_scope<'a>(
         return;
     }
     let mut names = std::vec::Vec::new();
+    let mut short_names = std::vec::Vec::new();
     for doc in own_docs {
         names.extend(doc_names(doc));
     }
     for statement in &mut statements[range.clone()] {
-        collect_code_names(statement, &mut names);
+        collect_code_names(statement, &mut names, &mut short_names);
         commentwalk::edit_with_id(arena, statement, &mut |id, comment| {
             if id == TokenId::T_DOC_COMMENT {
                 names.extend(doc_names(comment));
@@ -142,14 +144,20 @@ fn plan_scope<'a>(
     }
     let mut seen = HashSet::new();
     names.retain(|name| seen.insert(name.clone()));
-    let lowercase: std::vec::Vec<String> = names.iter().map(|name| name.to_lowercase()).collect();
+    let class_names: std::vec::Vec<String> = names.iter().map(|name| name.to_lowercase()).collect();
+    names.extend(short_names.into_iter().filter(|name| seen.insert(name.clone())));
+    let all_names: std::vec::Vec<String> = names.iter().map(|name| name.to_lowercase()).collect();
 
     for index in range {
         let Node::StmtUseList(use_list) = &statements[index] else {
             continue;
         };
         let is_constant = is_constant_list(use_list);
-        let compared = if is_constant { &names } else { &lowercase };
+        let compared = match &use_list.r#type {
+            _ if is_constant => &names,
+            Some(_) => &all_names,
+            None => &class_names,
+        };
         let namespace = namespace.map(|name| {
             if is_constant {
                 name.to_string()
@@ -185,11 +193,25 @@ fn is_constant_list(use_list: &StmtUseList<'_>) -> bool {
     matches!(&use_list.r#type, Some(Node::Identifier(kind)) if text(kind.value).eq_ignore_ascii_case("const"))
 }
 
-/// The names written in code, as written, the leading `\\` left out; imports are skipped, group uses read.
-fn collect_code_names(statement: &Node<'_>, names: &mut std::vec::Vec<String>) {
+/// The names written in code, as written, the leading `\\` left out; imports are skipped, group uses read. The
+/// functions called and constants read by a name of one part go to the short names.
+fn collect_code_names(
+    statement: &Node<'_>,
+    names: &mut std::vec::Vec<String>,
+    short_names: &mut std::vec::Vec<String>,
+) {
+    let mut function_or_constant = None;
     nodewalk::inspect(statement, &mut |node| {
         let parts = match node {
             Node::StmtUseList(_) => return false,
+            Node::ExprFunctionCall(call) => {
+                function_or_constant = call.function.as_ref().map(node_id);
+                return true;
+            }
+            Node::ExprConstFetch(fetch) => {
+                function_or_constant = fetch.r#const.as_ref().map(node_id);
+                return true;
+            }
             Node::Name(name) => name.parts.as_deref(),
             Node::NameFullyQualified(name) => name.parts.as_deref(),
             Node::NameRelative(name) => {
@@ -199,7 +221,12 @@ fn collect_code_names(statement: &Node<'_>, names: &mut std::vec::Vec<String>) {
             }
             _ => return true,
         };
-        names.push(join_parts(parts.unwrap_or_default()));
+        let parts = parts.unwrap_or_default();
+        if parts.len() == 1 && function_or_constant == Some(node_id(node)) {
+            short_names.push(join_parts(parts));
+        } else {
+            names.push(join_parts(parts));
+        }
         true
     });
 }
@@ -447,6 +474,14 @@ mod tests {
 
     fn check(source: &str, expected: &str) {
         assert_rule(&RemoveUnusedImports, source, expected);
+    }
+
+    #[test]
+    fn removes_a_class_import_named_as_a_called_function_or_constant() {
+        check(
+            "<?php\nuse App\\Config;\nuse App\\Status;\nuse App\\Used;\nuse function App\\config;\nuse const App\\STATUS;\n\nconfig('a') . STATUS . Used\\run();\n",
+            "<?php\nuse App\\Used;\nuse function App\\config;\nuse const App\\STATUS;\n\nconfig('a') . STATUS . Used\\run();\n",
+        );
     }
 
     #[test]

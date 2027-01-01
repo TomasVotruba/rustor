@@ -229,10 +229,14 @@ impl<'t, 'a> MockUsage<'t, 'a> {
 
     /// Whether a helper method of the test class configures its parameter with expects(), even when the parameter has
     /// the mocked type, or keeps or hands it on to code that may: assigned, returned, captured by a closure or passed to
-    /// another method of the test. Only a class with an expects() call has such code.
+    /// another method of the test. Only a class with an expects() call has such code. A variadic parameter counts always, as
+    /// its items are hard to follow.
     fn is_param_expected_in_own_method(&self, call: &Node<'_>, param: &Parameter<'_>) -> bool {
         if matches!(call, Node::ExprNew(_)) {
             return false;
+        }
+        if param.variadic_tkn.is_some() {
+            return true;
         }
         let Some(name) = param.var.as_ref().and_then(variable_name) else {
             return false;
@@ -257,6 +261,7 @@ impl<'t, 'a> MockUsage<'t, 'a> {
                         let class = typed.class.as_ref().map(name_text).unwrap_or_default().to_lowercase();
                         ["self", "static", "parent"].contains(&class.as_str()) && passes(node, name)
                     }
+                    Node::ExprFunctionCall(_) => pushes(node, name),
                     Node::ExprAssign(assign) => {
                         may_be_variable(assign.expr.as_ref(), name) || is_variable_in_array(assign.expr.as_ref(), name)
                     }
@@ -603,6 +608,23 @@ fn has_expects_call(body: &Node<'_>) -> bool {
 fn passes(call: &Node<'_>, variable_name: &str) -> bool {
     !call_name(call).is_some_and(is_assert_name)
         && call_arguments(call).iter().any(
+            |argument| matches!(argument, Node::Argument(argument) if is_variable(argument.expr.as_ref(), variable_name)),
+        )
+}
+
+/// Whether the call adds the variable (no `$`) to an array, e.g. `array_push($this->items, $item)`.
+fn pushes(call: &Node<'_>, variable_name: &str) -> bool {
+    let Node::ExprFunctionCall(typed) = call else {
+        return false;
+    };
+    let function_name = typed
+        .function
+        .as_ref()
+        .map(name_text)
+        .unwrap_or_default()
+        .to_lowercase();
+    ["array_push", "array_unshift"].contains(&trim_backslash(&function_name))
+        && typed.args.iter().flatten().skip(1).any(
             |argument| matches!(argument, Node::Argument(argument) if is_variable(argument.expr.as_ref(), variable_name)),
         )
 }

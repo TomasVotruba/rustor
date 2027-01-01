@@ -2,14 +2,18 @@
 //! first statement mentioning the variable overwrites it. The assigned value
 //! must be free of side effects, the condition and the overrides must not read
 //! the variable, and the variable must not be global, static or bound by
-//! reference anywhere in the file. Only function bodies are touched.
+//! reference anywhere in the file. Only function bodies are touched. In a `try`
+//! block a call in the `if` can throw before the override, so the assignment
+//! stays when a `catch`, the `finally` or the code after them may read it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use php_parser::ast::{Arena, Node, StmtIf, Vec};
+use php_parser::ast::{Arena, Node, StmtIf, StmtTry, Vec};
+use php_parser::visitor::walk::for_each_child;
 
 use rustor_base::rector::{FileContext, Rule};
-use rustor_base::rule::internal::nodeutil::{identifier_name, node_id};
+use rustor_base::rule::internal::nativefunction;
+use rustor_base::rule::internal::nodeutil::{identifier_name, name_text, node_id};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect, inspect_mut, remove_statements, rewrite_statements,
 };
@@ -37,6 +41,8 @@ impl Rule for RemoveOverriddenAssignBeforeIfElse {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let bound = bound_names(root);
+        let mut thrown = HashMap::new();
+        collect_reads_after_throw(root, false, &mut thrown);
         let arena = context.arena;
         let mut changed = false;
         inspect_mut(root, &mut |node| {
@@ -47,7 +53,7 @@ impl Rule for RemoveOverriddenAssignBeforeIfElse {
                 return true;
             }
             rewrite_statements(node, &mut |statements| {
-                changed |= remove_overridden(arena, statements, &bound);
+                changed |= remove_overridden(arena, statements, &bound, &thrown);
             });
             false
         });
@@ -55,10 +61,100 @@ impl Rule for RemoveOverriddenAssignBeforeIfElse {
     }
 }
 
-fn remove_overridden<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, bound: &HashSet<String>) -> bool {
+/// The variables that may be read after an if in a `try` block throws, by the id of the if.
+type ReadsAfterThrow = HashMap<usize, Reads>;
+
+enum Reads {
+    Any,
+    Named(HashSet<String>),
+}
+
+/// Collects what the code after a throw reads, for each if in a `try` block that calls something.
+fn collect_reads_after_throw(node: &Node<'_>, is_in_try: bool, thrown: &mut ReadsAfterThrow) {
+    match node {
+        Node::StmtFunction(_)
+        | Node::StmtClassMethod(_)
+        | Node::ExprClosure(_)
+        | Node::ExprArrowFunction(_)
+        | Node::StmtClass(_) => {
+            for_each_child(node, &mut |child| collect_reads_after_throw(child, false, thrown));
+            return;
+        }
+        Node::StmtTry(try_node) => {
+            for statement in try_node.stmts.iter().flatten() {
+                if !is_in_try && matches!(statement, Node::StmtIf(_)) && may_throw(statement) {
+                    thrown.insert(node_id(statement), reads_after_try(try_node));
+                }
+                collect_reads_after_throw(statement, true, thrown);
+            }
+            for handler in try_node.catches.iter().flatten().chain(&try_node.finally) {
+                collect_reads_after_throw(handler, is_in_try, thrown);
+            }
+            return;
+        }
+        // the catch and finally of an outer try are not followed from here
+        Node::StmtIf(_) if is_in_try && may_throw(node) => {
+            thrown.entry(node_id(node)).or_insert(Reads::Any);
+        }
+        _ => {}
+    }
+    for_each_child(node, &mut |child| collect_reads_after_throw(child, is_in_try, thrown));
+}
+
+/// What the `catch` and `finally` blocks read, anything when a `catch` goes on to the code after the `try`.
+fn reads_after_try(try_node: &StmtTry<'_>) -> Reads {
+    let mut names = HashSet::new();
+    for handler in try_node.catches.iter().flatten().chain(&try_node.finally) {
+        if has_hidden_access(handler)
+            || matches!(handler, Node::StmtCatch(catch) if !leaves_function(catch.stmts.as_deref()))
+        {
+            return Reads::Any;
+        }
+        mark_all(Some(handler), &mut names);
+    }
+    Reads::Named(names)
+}
+
+/// Whether the statements end with a return or a throw.
+fn leaves_function(statements: Option<&[Node<'_>]>) -> bool {
+    match statements.and_then(<[_]>::last) {
+        Some(Node::StmtReturn(_) | Node::StmtThrow(_)) => true,
+        Some(Node::StmtExpression(statement)) => matches!(statement.expr, Some(Node::ExprThrow(_))),
+        _ => false,
+    }
+}
+
+/// Whether the node calls anything but a native function without side effects.
+fn may_throw(node: &Node<'_>) -> bool {
+    let mut found = false;
+    inspect(node, &mut |child| {
+        found |= match child {
+            Node::ExprMethodCall(_) | Node::ExprNullsafeMethodCall(_) | Node::ExprStaticCall(_) | Node::ExprNew(_) => {
+                true
+            }
+            Node::ExprFunctionCall(call) => !call
+                .function
+                .as_ref()
+                .is_some_and(|function| nativefunction::has_no_side_effects(&name_text(function))),
+            _ => false,
+        };
+        !found
+    });
+    found
+}
+
+fn remove_overridden<'a>(
+    arena: &'a Arena,
+    statements: &mut Vec<'a, Node<'a>>,
+    bound: &HashSet<String>,
+    thrown: &ReadsAfterThrow,
+) -> bool {
     let dead: HashSet<usize> = statements
         .windows(2)
-        .filter(|pair| matches!(&pair[1], Node::StmtIf(if_node) if is_overridden(&pair[0], if_node, &pair[1], bound)))
+        .filter(|pair| {
+            matches!(&pair[1], Node::StmtIf(if_node) if is_overridden(&pair[0], if_node, &pair[1], bound))
+                && !is_read_after_throw(&pair[0], &pair[1], thrown)
+        })
         .map(|pair| node_id(&pair[0]))
         .collect();
     if dead.is_empty() {
@@ -66,6 +162,14 @@ fn remove_overridden<'a>(arena: &'a Arena, statements: &mut Vec<'a, Node<'a>>, b
     }
     remove_statements(arena, statements, &mut |statement| dead.contains(&node_id(statement)));
     true
+}
+
+fn is_read_after_throw(statement: &Node<'_>, if_statement: &Node<'_>, thrown: &ReadsAfterThrow) -> bool {
+    match thrown.get(&node_id(if_statement)) {
+        None => false,
+        Some(Reads::Any) => true,
+        Some(Reads::Named(names)) => assigned_name(statement).is_some_and(|name| names.contains(name)),
+    }
 }
 
 /// Whether a statement only assigns a value the next if/else overwrites in
@@ -189,6 +293,49 @@ mod tests {
         assert_rule(&RemoveOverriddenAssignBeforeIfElse::new(), source, expected);
     }
 
+    const BRANCHES: &str = "if ($a) { $image = $this->load(); } else { $image = $this->make(); }";
+
+    #[test]
+    fn keeps_an_assign_read_after_a_throw() {
+        for source in [
+            format!(
+                "<?php function run($a) {{ try {{ $image = null; {BRANCHES} return 1; }} finally {{ clean($image); }} }}"
+            ),
+            format!(
+                "<?php function run($a) {{ try {{ $image = null; {BRANCHES} return 1; }} catch (E $e) {{ return $image; }} }}"
+            ),
+            format!(
+                "<?php function run($a) {{ try {{ $image = null; {BRANCHES} }} catch (E $e) {{ log($e); }} return $image; }}"
+            ),
+            format!(
+                "<?php function run($a) {{ try {{ if ($b) {{ $image = null; {BRANCHES} }} }} finally {{ clean($image); }} }}"
+            ),
+        ] {
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn drops_an_assign_no_throw_leads_to() {
+        for (before, after) in [
+            ("try { ", " return $image; } catch (E $e) { throw new F(); }"),
+            (
+                "try { ",
+                " return $image; } catch (E $e) { return null; } finally { clean(); }",
+            ),
+            ("try { go(); } catch (E $e) { ", " return $image; }"),
+        ] {
+            check(
+                &format!("<?php function run($a) {{ {before}$image = null; {BRANCHES}{after} }}"),
+                &format!("<?php function run($a) {{ {before}{BRANCHES}{after} }}"),
+            );
+        }
+        check(
+            "<?php function run($a) { try { $image = null; if ($a) { $image = 1; } else { $image = 2; } go(); } finally { clean($image); } }",
+            "<?php function run($a) { try { if ($a) { $image = 1; } else { $image = 2; } go(); } finally { clean($image); } }",
+        );
+    }
+
     #[test]
     fn drops_an_assign_both_branches_override() {
         check(
@@ -279,6 +426,7 @@ function run(bool $value)
 function caught(bool $value)
 {
     try {
+        $result = [];
         if ($value) {
             $result = load();
         } else {

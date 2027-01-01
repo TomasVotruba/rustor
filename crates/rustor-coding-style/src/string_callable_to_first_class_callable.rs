@@ -3,7 +3,8 @@
 //! `array_map(trim(...), $items)`, at each parameter of the builtin typed
 //! `callable`. Inside a namespace the name is written fully qualified when the
 //! namespace declares or imports a function of the same name. A `'Foo::bar'`
-//! string names a static method and becomes `\Foo::bar(...)`.
+//! string names a static method of a global class and becomes `\Foo::bar(...)`,
+//! `'self::bar'` becomes `self::bar(...)`.
 
 use std::collections::HashSet;
 
@@ -14,45 +15,10 @@ use php_parser::token::TokenId;
 use php_parser::version::Version;
 
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::callbackposition::callback_arguments;
 use rustor_base::rule::internal::nodeutil::{fully_qualified_name, identifier, text};
+use rustor_base::rule::internal::nodewalk;
 use rustor_base::rule::internal::tokens::{self, Trivia};
-use rustor_base::rule::internal::{funccall, nodewalk};
-
-/// Each builtin with the positions of its parameters typed `callable`, as
-/// PHP 8.4 reflection gives them.
-const CALLBACK_POSITIONS: [(&str, &[usize]); 31] = [
-    ("array_all", &[1]),
-    ("array_any", &[1]),
-    ("array_filter", &[1]),
-    ("array_find", &[1]),
-    ("array_find_key", &[1]),
-    ("array_map", &[0]),
-    ("array_reduce", &[1]),
-    ("array_walk", &[1]),
-    ("array_walk_recursive", &[1]),
-    ("call_user_func", &[0]),
-    ("call_user_func_array", &[0]),
-    ("forward_static_call", &[0]),
-    ("forward_static_call_array", &[0]),
-    ("header_register_callback", &[0]),
-    ("iterator_apply", &[1]),
-    ("libxml_set_external_entity_loader", &[0]),
-    ("mb_ereg_replace_callback", &[1]),
-    ("preg_replace_callback", &[1]),
-    ("readline_callback_handler_install", &[1]),
-    ("readline_completion_function", &[0]),
-    ("register_shutdown_function", &[0]),
-    ("register_tick_function", &[0]),
-    ("session_set_save_handler", &[2, 3, 4, 5, 6, 7, 8]),
-    ("set_error_handler", &[0]),
-    ("set_exception_handler", &[0]),
-    ("spl_autoload_register", &[0]),
-    ("spl_autoload_unregister", &[0]),
-    ("uasort", &[1]),
-    ("uksort", &[1]),
-    ("unregister_tick_function", &[0]),
-    ("usort", &[1]),
-];
 
 /// Functions acting on the scope of their caller, which neither form of
 /// callback has.
@@ -81,7 +47,6 @@ impl StringCallableToFirstClassCallable {
 
 /// How a bare function name resolves where a callback sits.
 struct Scope {
-    namespaced: bool,
     /// The lowercased names a bare call would resolve to a namespaced or
     /// imported function rather than the global one
     shadowed: HashSet<String>,
@@ -150,7 +115,7 @@ fn regions(statements: &[Node<'_>]) -> Vec<(Vec<usize>, Scope)> {
                     collect_shadowed(&statements[index], &mut shadowed);
                 }
             }
-            (indices, Scope { namespaced, shadowed })
+            (indices, Scope { shadowed })
         })
         .collect()
 }
@@ -204,18 +169,9 @@ fn is_function_type(node: Option<&Node<'_>>) -> bool {
 }
 
 fn convert_callback<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>, scope: &Scope) -> bool {
-    let Some(part) = funccall::single_name_part(call.function.as_ref()) else {
-        return false;
-    };
-    let function = text(part.value).to_lowercase();
-    let Some(&(_, positions)) = CALLBACK_POSITIONS.iter().find(|(name, _)| *name == function) else {
-        return false;
-    };
     let mut changed = false;
-    for &position in positions {
-        if let Some(index) = callback_argument(call.args.as_deref().unwrap_or_default(), position) {
-            changed |= convert_argument(arena, call, index, scope);
-        }
+    for index in callback_arguments(call) {
+        changed |= convert_argument(arena, call, index, scope);
     }
     changed
 }
@@ -237,39 +193,13 @@ fn convert_argument<'a>(arena: &'a Arena, call: &mut ExprFunctionCall<'a>, index
     }
     let leading = literal.string_tkn.and_then(|token| token.free_floating);
     argument.expr = Some(match name.split_once("::") {
-        Some((class_name, method_name)) => {
-            static_first_class_callable(arena, class_name, method_name, scope.namespaced, leading)
-        }
+        Some((class_name, method_name)) => static_first_class_callable(arena, class_name, method_name, leading),
         None => {
             let shadowed = scope.shadowed.contains(&name.to_lowercase());
             first_class_callable(arena, &name, shadowed, leading)
         }
     });
     true
-}
-
-/// The position of the argument bound to the callback parameter: the
-/// positional one at its position, or one named `callback`. A spread argument
-/// before it hides which parameter it binds to.
-fn callback_argument(arguments: &[Node<'_>], position: usize) -> Option<usize> {
-    for (index, argument) in arguments.iter().enumerate() {
-        let Node::Argument(argument) = argument else {
-            return None;
-        };
-        if argument.variadic_tkn.is_some() || argument.ampersand_tkn.is_some() {
-            return None;
-        }
-        if let Some(name) = &argument.name {
-            if matches!(name, Node::Identifier(identifier) if text(identifier.value).eq_ignore_ascii_case("callback")) {
-                return Some(index);
-            }
-            continue;
-        }
-        if index == position {
-            return Some(index);
-        }
-    }
-    None
 }
 
 /// The function or `Class::method` a string literal names.
@@ -296,10 +226,6 @@ fn callable_name(literal: &ScalarString<'_>) -> Option<String> {
     };
     if let Some((class_name, method_name)) = name.split_once("::") {
         if !is_function_name(class_name) || !is_identifier(method_name) {
-            return None;
-        }
-        let bare = class_name.strip_prefix('\\').unwrap_or(class_name).to_lowercase();
-        if matches!(bare.as_str(), "self" | "parent" | "static") {
             return None;
         }
         return Some(name);
@@ -346,15 +272,15 @@ fn first_class_callable<'a>(arena: &'a Arena, name: &str, shadowed: bool, leadin
 }
 
 /// Builds `Class::method(...)`. A string names the class from the global
-/// namespace, so inside a namespace it is fully qualified.
+/// namespace, so it is fully qualified, apart from self, static and parent.
 fn static_first_class_callable<'a>(
     arena: &'a Arena,
     class_name: &str,
     method_name: &str,
-    namespaced: bool,
     leading: Trivia<'a>,
 ) -> Node<'a> {
-    let fully_qualified = class_name.starts_with('\\') || namespaced || class_name.contains('\\');
+    let class_name = class_name.strip_prefix('\\').unwrap_or(class_name);
+    let fully_qualified = !matches!(class_name.to_lowercase().as_str(), "self" | "static" | "parent");
     let mut args = ArenaVec::new_in(arena);
     args.push(placeholder_argument(arena));
     ExprStaticCall {
@@ -482,8 +408,8 @@ mod tests {
     #[test]
     fn keeps_a_self_method_string_and_a_dynamic_name() {
         assert(
-            "<?php\narray_map('self::bar', $items);\narray_map(\"trim$suffix\", $items);",
-            "<?php\narray_map('self::bar', $items);\narray_map(\"trim$suffix\", $items);",
+            "<?php\narray_map('self::bar', $items);\narray_map('Foo::bar', $items);\narray_map(\"trim$suffix\", $items);",
+            "<?php\narray_map(self::bar(...), $items);\narray_map(\\Foo::bar(...), $items);\narray_map(\"trim$suffix\", $items);",
         );
     }
 
