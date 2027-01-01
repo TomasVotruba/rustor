@@ -798,6 +798,7 @@ pub fn pest_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(
             pest_throws_if_not_to_throws_unless::PestThrowsIfNotToThrowsUnless::with_signatures(data.signatures()),
         ),
+        Box::new(pest_expect_exception_to_throws::PestExpectExceptionToThrows::with_signatures(data.signatures())),
         Box::new(pest_uses_to_pest_extend::PestUsesToPestExtend::with_registry(
             data.registry(),
         )),

@@ -4,6 +4,7 @@ pub mod pest_assert_to_expect;
 pub mod pest_expect_array_function_to_matcher;
 pub mod pest_expect_comparison_to_matcher;
 pub mod pest_expect_count_to_have_count;
+pub mod pest_expect_exception_to_throws;
 pub mod pest_expect_identical_or_to_be_in;
 pub mod pest_expect_identical_to_to_be;
 pub mod pest_expect_object_to_have_method_to_class;

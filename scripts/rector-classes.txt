@@ -590,6 +590,7 @@ pest-assert-to-expect Rector\Pest\CodeQuality\Rector\Expression\AssertToExpectRe
 pest-expect-array-function-to-matcher Rector\Pest\CodeQuality\Rector\Expression\ExpectArrayFunctionToMatcherRector
 pest-expect-comparison-to-matcher Rector\Pest\CodeQuality\Rector\Expression\ExpectComparisonToMatcherRector
 pest-expect-count-to-have-count Rector\Pest\CodeQuality\Rector\Expression\ExpectCountToHaveCountRector
+pest-expect-exception-to-throws Rector\Pest\CodeQuality\Rector\MethodCall\ExpectExceptionToThrowsRector
 pest-expect-identical-or-to-be-in Rector\Pest\CodeQuality\Rector\Expression\ExpectIdenticalOrToBeInRector
 pest-expect-identical-to-to-be Rector\Pest\CodeQuality\Rector\Expression\ExpectIdenticalToToBeRector
 pest-expect-object-to-have-method-to-class Rector\Pest\Pest30\Rector\MethodCall\ExpectObjectToHaveMethodToClassRector
