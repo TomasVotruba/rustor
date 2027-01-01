@@ -5,14 +5,16 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use php_parser::ast::{Arena, ExprArray, ExprArrayItem, IntoNode, Node, ScalarString, StmtClass, StmtClassMethod};
+use php_parser::ast::{
+    Arena, ExprArray, ExprArrayItem, IntoNode, Node, ScalarString, StmtClass, StmtClassMethod, StmtForeach,
+};
 use php_parser::token::TokenId;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::string_value;
 use rustor_base::rule::internal::nodeutil::{attributes, has_modifier, identifier_name};
-use rustor_base::rule::internal::nodewalk::{inspect_mut, leading_token, set_leading_trivia};
+use rustor_base::rule::internal::nodewalk::{inspect, inspect_mut, leading_token, set_leading_trivia};
 use rustor_base::rule::internal::phpstring::{decode, encode};
 use rustor_base::rule::internal::phpunit::{TestClasses, array_items, array_items_mut, variable_name};
 use rustor_base::rule::internal::tokens;
@@ -152,8 +154,9 @@ fn find_method(class: &StmtClass<'_>, name: &str) -> Option<usize> {
 }
 
 /// The literal rows a provider hands out, each counted as often as it is
-/// listed: each `yield [...]`, each array item of `return [...]`, and the
-/// items of a local array variable the returned array lists or unpacks.
+/// listed: each `yield [...]`, each array item of `return [...]`, the items of
+/// a local array variable the returned array lists or unpacks, and those of one
+/// a foreach only yields.
 fn data_provider_rows(provider: &StmtClassMethod<'_>) -> HashMap<usize, usize> {
     let mut rows = HashMap::new();
     let Some(Node::StmtStmtList(body)) = &provider.stmt else {
@@ -176,37 +179,93 @@ fn data_provider_rows(provider: &StmtClassMethod<'_>) -> HashMap<usize, usize> {
         }
     };
     for statement in statements {
-        match statement {
-            Node::StmtExpression(expression) => {
-                if let Some(Node::ExprYield(yielded)) = &expression.expr
-                    && let Some(row) = &yielded.val
-                {
-                    add(row);
+        inspect(statement, &mut |node| {
+            match node {
+                Node::ExprClosure(_) | Node::ExprArrowFunction(_) | Node::StmtFunction(_) | Node::StmtClass(_) => {
+                    return false;
                 }
-            }
-            Node::StmtReturn(returned) => {
-                let Some(Node::ExprArray(returned)) = &returned.expr else {
-                    continue;
-                };
-                for item in items(returned) {
-                    let Some(value) = &item.val else {
-                        continue;
-                    };
-                    add(value);
-                    let Some(assigned) = variable_name(value).and_then(|name| assigned_arrays.get(name)) else {
-                        continue;
-                    };
-                    for listed in items(assigned) {
-                        if let Some(row) = &listed.val {
-                            add(row);
+                Node::ExprYield(yielded) => {
+                    if let Some(row) = &yielded.val {
+                        add(row);
+                    }
+                }
+                Node::StmtForeach(foreach) => {
+                    if let Some(name) = yielded_array_name(foreach)
+                        && let Some(assigned) = assigned_arrays.get(name)
+                        && is_only_assigned_and_iterated(statements, name)
+                    {
+                        for listed in items(assigned) {
+                            if let Some(row) = &listed.val {
+                                add(row);
+                            }
                         }
                     }
                 }
+                _ => {}
             }
-            _ => {}
+            true
+        });
+        if let Node::StmtReturn(returned) = statement {
+            let Some(Node::ExprArray(returned)) = &returned.expr else {
+                continue;
+            };
+            for item in items(returned) {
+                let Some(value) = &item.val else {
+                    continue;
+                };
+                add(value);
+                let Some(assigned) = variable_name(value).and_then(|name| assigned_arrays.get(name)) else {
+                    continue;
+                };
+                for listed in items(assigned) {
+                    if let Some(row) = &listed.val {
+                        add(row);
+                    }
+                }
+            }
         }
     }
     rows
+}
+
+/// The `$cases` of `foreach ($cases as $key => $case) { yield $key => $case; }`.
+fn yielded_array_name<'t>(foreach: &'t StmtForeach<'_>) -> Option<&'t str> {
+    if foreach.ampersand_tkn.is_some() {
+        return None;
+    }
+    let body = foreach.stmt.as_ref()?;
+    let only_statement = match body {
+        Node::StmtStmtList(list) => match list.stmts.as_deref()? {
+            [only_statement] => only_statement,
+            _ => return None,
+        },
+        _ => body,
+    };
+    let Node::StmtExpression(expression) = only_statement else {
+        return None;
+    };
+    let Some(Node::ExprYield(yielded)) = &expression.expr else {
+        return None;
+    };
+    let value_name = foreach.var.as_ref().and_then(variable_name)?;
+    if yielded.val.as_ref().and_then(variable_name) != Some(value_name) {
+        return None;
+    }
+    foreach.expr.as_ref().and_then(variable_name)
+}
+
+/// Whether the variable is read nowhere else, as its keys might be needed there.
+fn is_only_assigned_and_iterated(statements: &[Node<'_>], name: &str) -> bool {
+    let mut count = 0;
+    for statement in statements {
+        inspect(statement, &mut |node| {
+            if variable_name(node) == Some(name) {
+                count += 1;
+            }
+            true
+        });
+    }
+    count == 2
 }
 
 fn items<'t, 'a>(array: &'t ExprArray<'a>) -> std::vec::Vec<&'t ExprArrayItem<'a>> {
@@ -471,6 +530,41 @@ final class SomeTest extends TestCase
             ),
         ] {
             let source = test_class(&format!("yield {row};"), parameters);
+            assert_rule(&NamedArgumentForDataProvider::default(), &source, &source);
+        }
+    }
+
+    const CASES: &str = "$cases = ['first' => ['service_name' => 'some', 'expected' => true], 'second' => ['service_name' => 'other', 'expected' => false]];";
+
+    fn renamed(source: &str) -> String {
+        source
+            .replace("'service_name'", "'serviceName'")
+            .replace("'expected'", "'isExpected'")
+    }
+
+    #[test]
+    fn renames_rows_yielded_in_foreach() {
+        let parameters = "string $serviceName, bool $isExpected";
+        for body in [
+            "foreach (['a', 'b'] as $service) { yield $service => ['service_name' => $service, 'expected' => true]; if ($service === 'a') { yield ['service_name' => $service, 'expected' => false]; } }".to_string(),
+            format!("{CASES} foreach ($cases as $key => $case) {{ yield $key => $case; }}"),
+            format!("{CASES} foreach ($cases as $case) yield $case;"),
+        ] {
+            let source = test_class(&body, parameters);
+            assert_rule(&NamedArgumentForDataProvider::default(), &source, &renamed(&source));
+        }
+    }
+
+    #[test]
+    fn keeps_foreach_rows_used_elsewhere() {
+        let parameters = "string $serviceName, bool $isExpected";
+        for body in [
+            format!("{CASES} echo $cases['first']['service_name']; foreach ($cases as $case) {{ yield $case; }}"),
+            format!("{CASES} foreach ($cases as $case) {{ unset($case['service_name']); yield $case; }}"),
+            format!("{CASES} foreach ($cases as $case) {{ yield array_values($case); }}"),
+            "$items = function () { yield ['service_name' => 'some', 'expected' => true]; }; foreach ($items() as $item) { yield array_values($item); }".to_string(),
+        ] {
+            let source = test_class(&body, parameters);
             assert_rule(&NamedArgumentForDataProvider::default(), &source, &source);
         }
     }
