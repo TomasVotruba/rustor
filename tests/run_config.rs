@@ -168,17 +168,19 @@ fn runs_configured_rules_next_to_the_others() {
 }
 
 #[test]
-fn shortens_added_names_only_when_the_config_imports_names() {
-    let source = "<?php\n\nnamespace App;\n\nuse App\\Models\\Photo;\n\n$make = fn () => new Photo();\n";
+fn imports_added_names_as_the_file_does() {
+    let importing = "<?php\n\nnamespace App;\n\nuse App\\Models\\Photo;\n\n$make = fn () => new Photo();\n";
+    let qualified = "<?php\n\nnamespace App;\n\n$make = fn () => new \\App\\Models\\Photo();\n";
     let config = |calls: &str| {
         format!(
             "<?php\nreturn \\Rector\\Config\\RectorConfig::configure()\n    ->withPaths([__DIR__ . '/src'])\n    \
              ->withPreparedSets(typeDeclarations: true){calls};\n"
         )
     };
-    for (name, calls, type_name) in [
-        ("qualified", "", "\\App\\Models\\Photo"),
-        ("imported", "\n    ->withImportNames()", "Photo"),
+    for (name, calls, source, type_name) in [
+        ("qualified", "", qualified, "\\App\\Models\\Photo"),
+        ("imported", "", importing, "Photo"),
+        ("import-names", "\n    ->withImportNames()", importing, "Photo"),
     ] {
         let root = project(name, &[("rector.php", &config(calls)), ("src/A.php", source)]);
         assert!(rustor(&root, &[]).status.success());

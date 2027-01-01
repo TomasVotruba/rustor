@@ -96,8 +96,8 @@ name the file already imports is written with its imported short name or alias, 
 with its short name, unless an import clashes. This covers names in code, in added types like `function (): ?Photo` and
 in new docblocks.
 
-With the rules of `rector.php`, names follow its `withImportNames()` instead: without it every added name stays fully
-qualified, as Rector writes it.
+With the rules of `rector.php`, names follow its `withImportNames()` instead: without it an added name is imported in a
+file that imports classes already, in A-Z order, and stays fully qualified in any other, as Rector writes it.
 
 Configuration
 -------------

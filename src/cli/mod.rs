@@ -201,7 +201,7 @@ fn run_sets(
             reason: "rector.php imports names".to_string(),
             namespaces: config.partial_imports.clone(),
         }),
-        (None, Some(_)) => Some(ImportNames::Qualified("rector.php does not import names".to_string())),
+        (None, Some(_)) => Some(ImportNames::AsFile("rector.php does not import names".to_string())),
         _ => import_decision(import_flag, paths),
     };
 
@@ -712,14 +712,17 @@ pub fn process(rector: &Rector, path: &Path, source: &[u8], decision: &ImportNam
     if print(&root) != source {
         return Outcome::Skipped("printer does not round-trip");
     }
+    // without an import of its own, the file keeps every added name fully qualified
     let skips_imports = skips.skips_imports(path);
+    let stays_qualified =
+        skips_imports || matches!(decision, ImportNames::AsFile(_)) && !importnames::imports_classes(&root);
     let rules = rector.process_tracked(&arena, &mut root, path, source, &print_into, &|rule_name| {
         skips.skips_rule_in(rule_name, path) || (skips_imports && IMPORT_RULES.contains(&rule_name))
     });
     if rules.is_empty() {
         return Outcome::Unchanged;
     }
-    let imports = if skips_imports {
+    let imports = if stays_qualified {
         FileImports::default()
     } else {
         importnames::import_added_names(&arena, &mut root, source, decision)

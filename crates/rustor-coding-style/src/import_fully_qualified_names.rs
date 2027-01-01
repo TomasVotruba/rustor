@@ -1201,9 +1201,8 @@ fn new_use_statement<'a>(arena: &'a Arena, fully_qualified: &str, symbol: Option
     .node(arena)
 }
 
-/// Adds one `use` per name, in the given order, at the head of the `use` block, ahead of the
-/// imports already there. The block opens with a blank line; every later import
-/// sits on the next line.
+/// Adds one `use` per name: sorted in when the imports of its kind are sorted, after the last of them otherwise.
+/// The block opens with a blank line.
 fn insert_use_statements<'a>(
     arena: &'a Arena,
     root: &mut Node<'a>,
@@ -1250,54 +1249,56 @@ fn insert_use_statements<'a>(
             rest.push(statement);
         }
     }
-    let mut merged: std::vec::Vec<Node<'a>> = names
-        .iter()
-        .map(|(symbol, name)| new_use_statement(arena, name, *symbol))
-        .collect();
-    // the comments of the first import go to the first new one, as Rector's mirrorUseComments
-    if let Some(comments) = existing.first_mut().and_then(|first| take_use_comments(arena, first))
-        && let Some(slot) = merged.first_mut().and_then(use_token_mut)
-        && let Some(use_tkn) = *slot
-    {
-        let mut trivia = std::vec::Vec::from(tokens::whitespace(arena, "\n").unwrap_or_default());
-        trivia.extend_from_slice(comments);
-        if !comments.last().is_some_and(|comment| comment.bytes().ends_with(b"\n")) {
-            trivia.extend_from_slice(tokens::whitespace(arena, "\n").unwrap_or_default());
+    // the comments of the first import go to a new one placed ahead of it, as Rector's mirrorUseComments
+    let mut merged = existing;
+    let mut names: std::vec::Vec<&(Option<Symbol>, String)> = names.iter().collect();
+    names.sort_by_key(|(symbol, name)| (symbol_order(*symbol), sort_key(name)));
+    for (symbol, name) in names {
+        let mut new_use = new_use_statement(arena, name, *symbol);
+        let position = sorted_position(&merged, *symbol, &sort_key(name));
+        if position == 0
+            && let Some(comments) = merged.first_mut().and_then(|first| take_use_comments(arena, first))
+            && let Some(slot) = use_token_mut(&mut new_use)
+            && let Some(use_tkn) = *slot
+        {
+            let mut trivia = std::vec::Vec::from(tokens::whitespace(arena, "\n").unwrap_or_default());
+            trivia.extend_from_slice(comments);
+            if !comments.last().is_some_and(|comment| comment.bytes().ends_with(b"\n")) {
+                trivia.extend_from_slice(tokens::whitespace(arena, "\n").unwrap_or_default());
+            }
+            *slot = Some(tokens::with_trivia(
+                arena,
+                use_tkn,
+                Some(arena.alloc_slice_copy(&trivia)),
+            ));
         }
-        *slot = Some(tokens::with_trivia(
-            arena,
-            use_tkn,
-            Some(arena.alloc_slice_copy(&trivia)),
-        ));
+        if position == 0
+            && let Some(next) = merged.first_mut()
+        {
+            set_leading_whitespace(arena, next, "\n");
+        }
+        set_leading_whitespace(arena, &mut new_use, "\n");
+        merged.insert(position, new_use);
     }
-    merged.extend(existing);
 
-    for (index, use_list) in merged.iter_mut().enumerate() {
-        let mut leading_whitespace = if index == 0 { "\n\n" } else { "\n" };
-        if index == 0 && !open_tag.is_empty() {
-            let ends_with_newline = open_tag.last().is_some_and(|tag| tag.bytes().ends_with(b"\n"));
-            leading_whitespace = if ends_with_newline { "\n" } else { "\n\n" };
+    if let Some(first) = merged.first_mut() {
+        let ends_with_newline = open_tag.last().is_some_and(|tag| tag.bytes().ends_with(b"\n"));
+        set_leading_whitespace(arena, first, if ends_with_newline { "\n" } else { "\n\n" });
+        if !open_tag.is_empty()
+            && let Some(slot) = use_token_mut(first)
+            && let Some(use_tkn) = *slot
+        {
+            let trivia: std::vec::Vec<Token<'a>> = open_tag
+                .iter()
+                .chain(use_tkn.free_floating.unwrap_or_default())
+                .copied()
+                .collect();
+            *slot = Some(tokens::with_trivia(
+                arena,
+                use_tkn,
+                Some(arena.alloc_slice_copy(&trivia)),
+            ));
         }
-        let Some(slot) = use_token_mut(use_list) else {
-            continue;
-        };
-        let Some(use_tkn) = *slot else {
-            continue;
-        };
-        let mut trivia: std::vec::Vec<Token<'a>> = use_tkn.free_floating.unwrap_or_default().to_vec();
-        let whitespace = tokens::whitespace(arena, leading_whitespace).unwrap_or_default();
-        match trivia.first_mut() {
-            Some(first) if first.id == TokenId::T_WHITESPACE => *first = whitespace[0],
-            _ => trivia.insert(0, whitespace[0]),
-        }
-        if index == 0 && !open_tag.is_empty() {
-            trivia.splice(0..0, open_tag.iter().copied());
-        }
-        *slot = Some(tokens::with_trivia(
-            arena,
-            use_tkn,
-            Some(arena.alloc_slice_copy(&trivia)),
-        ));
     }
     if !open_tag.is_empty()
         && let Some(next) = rest.first_mut()
@@ -1309,6 +1310,73 @@ fn insert_use_statements<'a>(
 
     statements.extend(merged);
     statements.extend(rest);
+}
+
+/// Class imports come first, then constants, then functions.
+fn symbol_order(symbol: Option<Symbol>) -> usize {
+    match symbol {
+        None => 0,
+        Some(Symbol::Constant) => 1,
+        Some(Symbol::Function) => 2,
+    }
+}
+
+/// The key imports sort by, like PHP-CS-Fixer's ordered_imports: case-insensitive, `\` ahead of any letter.
+fn sort_key(name: &str) -> String {
+    name.trim_start_matches('\\').to_ascii_lowercase().replace('\\', " ")
+}
+
+/// Where a new import goes among the imports.
+fn sorted_position(imports: &[Node<'_>], symbol: Option<Symbol>, key: &str) -> usize {
+    let same_kind: std::vec::Vec<(usize, String)> = imports
+        .iter()
+        .enumerate()
+        .filter_map(|(index, statement)| {
+            let Node::StmtUseList(list) = statement else {
+                return None;
+            };
+            let Some(Node::StmtUse(item)) = list.uses.as_deref().and_then(<[Node<'_>]>::first) else {
+                return None;
+            };
+            (symbol_of(list.r#type.as_ref()) == symbol)
+                .then(|| item.r#use.as_ref().map(|name| (index, sort_key(&name_text(name)))))
+                .flatten()
+        })
+        .collect();
+    let Some((last, _)) = same_kind.last() else {
+        return if symbol.is_none() { 0 } else { imports.len() };
+    };
+    let sorted = same_kind.windows(2).all(|pair| pair[0].1 <= pair[1].1);
+    same_kind
+        .iter()
+        .find(|(_, existing)| sorted && existing.as_str() > key)
+        .map_or(last + 1, |(index, _)| *index)
+}
+
+/// Replaces the whitespace an import opens with.
+fn set_leading_whitespace<'a>(arena: &'a Arena, statement: &mut Node<'a>, leading: &str) {
+    let Some(slot) = use_token_mut(statement) else {
+        return;
+    };
+    let Some(use_tkn) = *slot else {
+        return;
+    };
+    let trivia = use_tkn.free_floating.unwrap_or_default();
+    let rest = match trivia.first() {
+        Some(first) if first.id == TokenId::T_WHITESPACE => &trivia[1..],
+        _ => trivia,
+    };
+    let trivia: std::vec::Vec<Token<'a>> = tokens::whitespace(arena, leading)
+        .unwrap_or_default()
+        .iter()
+        .chain(rest)
+        .copied()
+        .collect();
+    *slot = Some(tokens::with_trivia(
+        arena,
+        use_tkn,
+        Some(arena.alloc_slice_copy(&trivia)),
+    ));
 }
 
 /// Finds the fully qualified names in the types of the docblock tags. A
@@ -1825,7 +1893,7 @@ class Controller
     }
 
     #[test]
-    fn imports_return_type_and_new_one_use_per_name_in_written_order() {
+    fn imports_return_type_and_new_one_use_per_name_in_sorted_order() {
         check(
             r#"<?php
 
@@ -1842,8 +1910,8 @@ class Controller
 
 namespace App;
 
-use Other\Result;
 use Made\Thing;
+use Other\Result;
 
 class Controller
 {
@@ -2047,8 +2115,8 @@ function run(Collection $items, \Some\Value\Item $item)
 
 declare(strict_types=1);
 
-use Some\Value\Item;
 use Some\Value\Collection;
+use Some\Value\Item;
 
 function run(Collection $items, Item $item)
 {
@@ -2087,8 +2155,8 @@ final class Visitor
 
 namespace App;
 
-use PhpParser\Node\Expr\Variable;
 use PhpParser\Node;
+use PhpParser\Node\Expr\Variable;
 
 final class Visitor
 {
@@ -2177,8 +2245,8 @@ class Product
 
 namespace App;
 
-use Doctrine\ORM\Mapping\Entity;
 use Doctrine\ORM\Mapping\Column;
+use Doctrine\ORM\Mapping\Entity;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 #[Entity]
@@ -2436,8 +2504,8 @@ class Repository
 
 namespace App;
 
-use App\Entity\Lead;
 use App\Entity\Company;
+use App\Entity\Lead;
 
 class Repository
 {
@@ -2511,7 +2579,7 @@ class Factory
     }
 
     #[test]
-    fn puts_a_new_import_ahead_of_the_existing_ones_as_rector_does() {
+    fn sorts_new_imports_into_the_existing_ones() {
         check(
             r#"<?php
 
@@ -2530,9 +2598,9 @@ class Controller
 
 namespace App;
 
-use App\Middle\Item;
 use App\Existing\Alpha;
 use App\Existing\Zulu;
+use App\Middle\Item;
 
 class Controller
 {
@@ -2561,8 +2629,8 @@ final class ImportNames
 
 namespace App;
 
-use PhpParser\Node\Expr\Assign;
 use PhpParser\Node\Expr;
+use PhpParser\Node\Expr\Assign;
 
 final class ImportNames
 {
@@ -2571,6 +2639,22 @@ final class ImportNames
         return $assign->expr;
     }
 }"#,
+        );
+    }
+
+    #[test]
+    fn sorts_a_new_import_between_the_existing_ones() {
+        check(
+            "<?php\n\nnamespace App;\n\nuse App\\First;\nuse Zoo\\Last;\n\nuse function App\\run;\n\nrun(new First(), new Last(), new \\Some\\Item());\n",
+            "<?php\n\nnamespace App;\n\nuse App\\First;\nuse Some\\Item;\nuse Zoo\\Last;\n\nuse function App\\run;\n\nrun(new First(), new Last(), new Item());\n",
+        );
+    }
+
+    #[test]
+    fn adds_a_new_import_after_unsorted_ones() {
+        check(
+            "<?php\n\nnamespace App;\n\nuse Zoo\\Last;\nuse App\\First;\n\nrun(new First(), new Last(), new \\Some\\Item());\n",
+            "<?php\n\nnamespace App;\n\nuse Zoo\\Last;\nuse App\\First;\nuse Some\\Item;\n\nrun(new First(), new Last(), new Item());\n",
         );
     }
 
@@ -2933,7 +3017,7 @@ class Controller
     fn imports_doctrine_annotations_nested_ones_too() {
         check(
             "<?php\n\nnamespace App;\n\nclass Controller\n{\n    /**\n     * @\\Symfony\\Routing\\Route(\"/first\", methods={\"GET\"})\n     * @\\Doc\\Property(items=@\\Doc\\Items(type=\"int\"))\n     */\n    public function run()\n    {\n    }\n}\n",
-            "<?php\n\nnamespace App;\n\nuse Symfony\\Routing\\Route;\nuse Doc\\Property;\nuse Doc\\Items;\n\nclass Controller\n{\n    /**\n     * @Route(\"/first\", methods={\"GET\"})\n     * @Property(items=@Items(type=\"int\"))\n     */\n    public function run()\n    {\n    }\n}\n",
+            "<?php\n\nnamespace App;\n\nuse Doc\\Items;\nuse Doc\\Property;\nuse Symfony\\Routing\\Route;\n\nclass Controller\n{\n    /**\n     * @Route(\"/first\", methods={\"GET\"})\n     * @Property(items=@Items(type=\"int\"))\n     */\n    public function run()\n    {\n    }\n}\n",
         );
     }
 
@@ -2952,11 +3036,11 @@ class Controller
     }
 
     #[test]
-    fn imports_docblock_names_in_the_order_they_are_written() {
+    fn imports_docblock_names_in_sorted_order() {
         check_configured(
             SHORT_CLASSES,
             "<?php\n\nnamespace App;\n\n/**\n * @\\Sym\\Route(\"/\")\n * @return \\DateTimeImmutable\n */\nfunction run()\n{\n}\n",
-            "<?php\n\nnamespace App;\n\nuse Sym\\Route;\nuse DateTimeImmutable;\n\n/**\n * @Route(\"/\")\n * @return DateTimeImmutable\n */\nfunction run()\n{\n}\n",
+            "<?php\n\nnamespace App;\n\nuse DateTimeImmutable;\nuse Sym\\Route;\n\n/**\n * @Route(\"/\")\n * @return DateTimeImmutable\n */\nfunction run()\n{\n}\n",
         );
     }
 
@@ -2965,7 +3049,7 @@ class Controller
         check_configured(
             SHORT_CLASSES,
             "<?php\n\nnamespace App;\n\n/**\n * @method \\DateTimeImmutable at(\\DateTimeZone $zone, int $hour = 0) The \\Exception text\n * @mixin \\ArrayObject\n * @extends \\ArrayIterator<int, \\Stringable>\n */\nclass Day\n{\n}\n",
-            "<?php\n\nnamespace App;\n\nuse DateTimeImmutable;\nuse DateTimeZone;\nuse ArrayObject;\nuse ArrayIterator;\nuse Stringable;\n\n/**\n * @method DateTimeImmutable at(DateTimeZone $zone, int $hour = 0) The \\Exception text\n * @mixin ArrayObject\n * @extends ArrayIterator<int, Stringable>\n */\nclass Day\n{\n}\n",
+            "<?php\n\nnamespace App;\n\nuse ArrayIterator;\nuse ArrayObject;\nuse DateTimeImmutable;\nuse DateTimeZone;\nuse Stringable;\n\n/**\n * @method DateTimeImmutable at(DateTimeZone $zone, int $hour = 0) The \\Exception text\n * @mixin ArrayObject\n * @extends ArrayIterator<int, Stringable>\n */\nclass Day\n{\n}\n",
         );
     }
 
@@ -2974,7 +3058,7 @@ class Controller
         check_configured(
             SHORT_CLASSES,
             "<?php\n\nnamespace App;\n\n/**\n * @param callable(\\DateTimeZone): \\DateTimeImmutable $factory\n */\nfunction run($factory)\n{\n}\n",
-            "<?php\n\nnamespace App;\n\nuse DateTimeZone;\nuse DateTimeImmutable;\n\n/**\n * @param callable(DateTimeZone): DateTimeImmutable $factory\n */\nfunction run($factory)\n{\n}\n",
+            "<?php\n\nnamespace App;\n\nuse DateTimeImmutable;\nuse DateTimeZone;\n\n/**\n * @param callable(DateTimeZone): DateTimeImmutable $factory\n */\nfunction run($factory)\n{\n}\n",
         );
     }
 
@@ -2996,7 +3080,7 @@ class Controller
     fn moves_the_comment_of_the_first_import_to_the_new_first_one() {
         check(
             "<?php\n\nnamespace App;\n\n/**\n * License\n */\n\nuse Lib\\A;\n\nnew A();\nnew \\Lib\\B();\n",
-            "<?php\n\nnamespace App;\n\n/**\n * License\n */\nuse Lib\\B;\nuse Lib\\A;\n\nnew A();\nnew B();\n",
+            "<?php\n\nnamespace App;\n\n/**\n * License\n */\n\nuse Lib\\A;\nuse Lib\\B;\n\nnew A();\nnew B();\n",
         );
     }
 

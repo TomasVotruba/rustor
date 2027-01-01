@@ -24,8 +24,8 @@ pub enum ImportNames {
         namespaces: Vec<String>,
     },
     Never(String),
-    /// Every added name stays fully qualified, also one the file imports, as Rector writes it.
-    Qualified(String),
+    /// As the file does: imported when it imports classes already, fully qualified in any other, as Rector writes it.
+    AsFile(String),
     /// Per namespace, by what the project's files do.
     Convention(Convention),
 }
@@ -33,8 +33,8 @@ pub enum ImportNames {
 impl ImportNames {
     pub fn imports(&self, namespace: &str) -> bool {
         match self {
-            ImportNames::Always(_) | ImportNames::Partially { .. } => true,
-            ImportNames::Never(_) | ImportNames::Qualified(_) => false,
+            ImportNames::Always(_) | ImportNames::Partially { .. } | ImportNames::AsFile(_) => true,
+            ImportNames::Never(_) => false,
             ImportNames::Convention(convention) => convention.prefers_import(namespace),
         }
     }
@@ -61,7 +61,8 @@ impl ImportNames {
             ImportNames::Always(reason) | ImportNames::Partially { reason, .. } => {
                 vec![format!("import names: yes - {reason}")]
             }
-            ImportNames::Never(reason) | ImportNames::Qualified(reason) => {
+            ImportNames::AsFile(reason) => vec![format!("import names: as the file - {reason}")],
+            ImportNames::Never(reason) => {
                 vec![format!("import names: no - {reason}")]
             }
             ImportNames::Convention(convention) => namespaces
@@ -252,6 +253,20 @@ pub struct FileImports {
     pub skipped: Vec<String>,
 }
 
+/// Whether the file imports a class.
+pub fn imports_classes(root: &Node<'_>) -> bool {
+    let mut imports = false;
+    inspect(root, &mut |node| {
+        imports |= match node {
+            Node::StmtUseList(list) => list.r#type.is_none(),
+            Node::StmtGroupUseList(list) => list.r#type.is_none(),
+            _ => false,
+        };
+        matches!(node, Node::Root(_) | Node::StmtNamespace(_))
+    });
+    imports
+}
+
 /// Shortens the fully qualified class names the rules added - in name nodes, type tokens and new docblocks, whose
 /// tokens are not in the source. A name the file already imports, or one of the file's namespace, always goes short;
 /// others are imported when the decision says so and the short name is free.
@@ -262,9 +277,6 @@ pub fn import_added_names<'a>(
     decision: &ImportNames,
 ) -> FileImports {
     let mut result = FileImports::default();
-    if matches!(decision, ImportNames::Qualified(_)) {
-        return result;
-    }
     let added = added_names(root, source);
     let mut any_wanted = false;
     for name in &added {
@@ -1095,11 +1107,28 @@ mod tests {
     }
 
     #[test]
-    fn keeps_an_already_imported_type_qualified_as_rector() {
-        let source = format!("<?php\n\nnamespace App;\n\nuse App\\Models\\Photo;\n{CLOSURE_CLASS}");
-        let decision = ImportNames::Qualified("test".to_string());
+    fn sorts_an_added_type_into_the_imports_of_the_file() {
+        let source = format!("<?php\n\nnamespace App;\n\nuse App\\First;\nuse Zoo\\Last;\n{CLOSURE_CLASS}");
+        let decision = ImportNames::AsFile("test".to_string());
         let output = add_types(&source, "?\\App\\Models\\Photo", None, &decision);
-        assert!(output.contains("function (): ?\\App\\Models\\Photo {"));
+        assert!(output.contains("function (): ?Photo {"));
+        assert!(output.contains("use App\\First;\nuse App\\Models\\Photo;\nuse Zoo\\Last;\n"));
+    }
+
+    #[test]
+    fn finds_class_imports() {
+        let imports = |source: &str| {
+            let arena = Arena::new();
+            let config = Config {
+                version: Some(Version::new(8, 5)),
+            };
+            let result = parse(&arena, source.as_bytes(), config).expect("parses");
+            imports_classes(&result.root.expect("root"))
+        };
+        assert!(imports("<?php\nnamespace App;\nuse Zoo\\Last;\n"));
+        assert!(imports("<?php\nnamespace App;\nuse Zoo\\{First, Last};\n"));
+        assert!(!imports("<?php\nnamespace App;\nuse function Zoo\\last;\n"));
+        assert!(!imports("<?php\nnamespace App;\nclass First { use Last; }\n"));
     }
 
     #[test]
