@@ -159,7 +159,7 @@ fn accepts_any_count(method: &StmtClassMethod<'_>) -> bool {
 }
 
 /// The literal data sets a provider yields, or lists in the array it returns.
-fn data_sets<'t, 'a>(provider: &'t StmtClassMethod<'a>) -> std::vec::Vec<&'t ExprArray<'a>> {
+pub(crate) fn data_sets<'t, 'a>(provider: &'t StmtClassMethod<'a>) -> std::vec::Vec<&'t ExprArray<'a>> {
     let mut yielded = std::vec::Vec::new();
     let mut returned = std::vec::Vec::new();
     let mut is_generator = false;

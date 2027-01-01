@@ -1,5 +1,5 @@
-//! Turns off the argument count validation of `#[DataProvider]` in a test that takes fewer arguments than another test
-//! sharing the data provider needs - port of Rector's DisableArgumentCountValidationForSharedDataProviderRector.
+//! Turns off the argument count validation of `#[DataProvider]` in a test that takes fewer arguments than the data
+//! provider gives, by its data sets or by another test sharing it - port of Rector's DisableArgumentCountValidationForSharedDataProviderRector.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -10,11 +10,13 @@ use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::{positional_arguments, string_value};
 use rustor_base::rule::internal::classmember;
-use rustor_base::rule::internal::nodeutil::attributes;
+use rustor_base::rule::internal::nodeutil::{attributes, identifier_name};
 use rustor_base::rule::internal::nodewalk::{inspect_mut, set_leading_trivia};
-use rustor_base::rule::internal::phpunit::TestClasses;
+use rustor_base::rule::internal::phpunit::{TestClasses, array_items};
 use rustor_base::rule::internal::snippet::parse_expression;
 use rustor_base::rule::internal::tokens;
+
+use crate::remove_extra_data_provider_items::data_sets;
 
 const DATA_PROVIDER: &str = "PHPUnit\\Framework\\Attributes\\DataProvider";
 
@@ -84,11 +86,13 @@ fn disable_validation<'a>(arena: &'a Arena, attribute: &mut Attribute<'a>) -> bo
 
 /// Collects the attributes, by address, of the tests that accept fewer arguments than their data provider gives.
 fn collect_validated(class: &StmtClass<'_>, validated: &mut std::vec::Vec<usize>) {
-    let mut required_counts: HashMap<String, usize> = HashMap::new();
+    let mut given_counts: HashMap<String, usize> = HashMap::new();
     for method in classmember::methods(class) {
         let required = required_count(method);
         for (_, name) in data_providers(method) {
-            let count = required_counts.entry(name).or_default();
+            let count = given_counts
+                .entry(name)
+                .or_insert_with_key(|name| data_set_item_count(class, name));
             *count = required.max(*count);
         }
     }
@@ -99,11 +103,30 @@ fn collect_validated(class: &StmtClass<'_>, validated: &mut std::vec::Vec<usize>
         }
         let accepted = method.params.as_deref().unwrap_or_default().len();
         for (attribute, name) in data_providers(method) {
-            if attribute.args.as_deref().unwrap_or_default().len() == 1 && required_counts[&name] > accepted {
+            if attribute.args.as_deref().unwrap_or_default().len() == 1 && given_counts[&name] > accepted {
                 validated.push(attribute_key(attribute));
             }
         }
     }
+}
+
+/// The count of items in the biggest literal data set of the provider.
+fn data_set_item_count(class: &StmtClass<'_>, provider_name: &str) -> usize {
+    classmember::methods(class)
+        .into_iter()
+        .filter(|method| {
+            identifier_name(method.name.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case(provider_name))
+        })
+        .flat_map(data_sets)
+        .map(|data_set| {
+            array_items(data_set)
+                .iter()
+                // an unpacked item can be empty
+                .filter(|item| matches!(item, Node::ExprArrayItem(item) if item.ellipsis_tkn.is_none()))
+                .count()
+        })
+        .max()
+        .unwrap_or_default()
 }
 
 /// The `#[DataProvider]` attributes of a method, with the lowercased name of the provider.
@@ -150,6 +173,10 @@ mod tests {
 
     /// A test case with a test per attribute and its parameters.
     fn test_class(tests: &[(&str, &str)]) -> String {
+        test_class_with_provider(tests, "return self::loadData();")
+    }
+
+    fn test_class_with_provider(tests: &[(&str, &str)], provider_body: &str) -> String {
         let methods: String = tests
             .iter()
             .enumerate()
@@ -165,9 +192,9 @@ use PHPUnit\Framework\TestCase;
 
 final class SomeTest extends TestCase
 {{
-{methods}    public static function provideData(): array
+{methods}    public static function provideData(): iterable
     {{
-        return [['first', 5]];
+        {provider_body}
     }}
 }}
 "
@@ -232,6 +259,32 @@ final class SomeTest extends TestCase
                 &DisableArgumentCountValidationForSharedDataProvider::default(),
                 &source,
                 &source,
+            );
+        }
+    }
+
+    #[test]
+    fn counts_data_set_items() {
+        for (parameters, provider_body, is_changed) in [
+            (CONTENT, "return [['first', 5]];", true),
+            (CONTENT, "return [['first'], ['second', 6]];", true),
+            (CONTENT, "return [['content' => 'first', 'size' => 5]];", true),
+            (CONTENT, "yield ['first']; yield 'named' => ['second', 6];", true),
+            ("", "return [['first', 5]];", true),
+            (SIZE, "return [['first', 5,]];", false),
+            (
+                "string $content, int $size = 5",
+                "return [['first'], ['second', 6]];",
+                false,
+            ),
+            ("string ...$contents", "return [['first', 5]];", false),
+            (CONTENT, "return [['first', ...self::EXTRA]];", false),
+        ] {
+            let expected = if is_changed { NOT_VALIDATED } else { VALIDATED };
+            assert_rule(
+                &DisableArgumentCountValidationForSharedDataProvider::default(),
+                &test_class_with_provider(&[(VALIDATED, parameters)], provider_body),
+                &test_class_with_provider(&[(expected, parameters)], provider_body),
             );
         }
     }
