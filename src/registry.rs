@@ -359,6 +359,7 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(add_method_mock_object_return_type::AddMethodMockObjectReturnType::with_registry(data.php_version, data.registry())),
         Box::new(add_private_property_setup_type::AddPrivatePropertySetupType::mock_object_with_registry(data.php_version, data.registry())),
         Box::new(add_does_not_perform_assertion_to_non_asserting_test::AddDoesNotPerformAssertionToNonAssertingTest::with_parents(data.php_version, data.parents())),
+        Box::new(add_expects_to_with_call::AddExpectsToWithCall::default().with_class_registry(data.registry())),
         Box::new(add_instanceof_assert_for_nullable_argument::AddInstanceofAssertForNullableArgument::with_collector(data.signatures()).with_class_registry(data.registry())),
         Box::new(add_instanceof_assert_for_nullable_instance::AddInstanceofAssertForNullableInstance::with_collector(data.signatures()).with_class_registry(data.registry())),
         Box::new(add_intersection_param_to_mock_object_param::AddIntersectionParamToMockObjectParam::default().with_class_registry(data.registry())),

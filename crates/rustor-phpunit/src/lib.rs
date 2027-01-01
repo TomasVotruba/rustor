@@ -1,6 +1,7 @@
 //! Ports of the rector-phpunit rules.
 
 pub mod add_does_not_perform_assertion_to_non_asserting_test;
+pub mod add_expects_to_with_call;
 pub mod add_instanceof_assert_for_nullable_argument;
 pub mod add_instanceof_assert_for_nullable_instance;
 pub mod add_intersection_param_to_mock_object_param;

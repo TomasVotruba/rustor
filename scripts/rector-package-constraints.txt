@@ -4,6 +4,7 @@ AddAnnotationToRepositoryRector doctrine/doctrine-bundle >=2.3
 AddDefaultProtocolToUrlTypeRector symfony/form >=7.1
 AddDependentFixtureInterfaceRector doctrine/doctrine-fixtures-bundle >=3.0
 AddDoesNotPerformAssertionToNonAssertingTestRector phpunit/phpunit >=6.0
+AddExpectsToWithCallRector phpunit/phpunit >=13.0
 AddFormatArgumentToIsValidRector symfony/uid >=8.1
 AddGetReferenceTypeRector doctrine/data-fixtures >=1.6
 AddGetSupportedTypesToNormalizerRector symfony/serializer >=7.0

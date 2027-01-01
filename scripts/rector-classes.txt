@@ -20,6 +20,7 @@ add-data-provider-param-type Rector\TypeDeclaration\Rector\ClassMethod\AddParamT
 add-default-protocol-to-url-type Rector\Symfony\Symfony80\Rector\MethodCall\AddDefaultProtocolToUrlTypeRector
 add-doctrine-repository-return-type Rector\TypeDeclaration\Rector\Class_\ChildDoctrineRepositoryClassTypeRector
 add-does-not-perform-assertion-to-non-asserting-test Rector\PHPUnit\PHPUnit60\Rector\ClassMethod\AddDoesNotPerformAssertionToNonAssertingTestRector
+add-expects-to-with-call Rector\PHPUnit\PHPUnit130\Rector\ClassMethod\AddExpectsToWithCallRector
 add-format-argument-to-ulid-is-valid Rector\Symfony\Symfony81\Rector\StaticCall\AddFormatArgumentToIsValidRector
 add-function-array-literal-return-type Rector\TypeDeclaration\Rector\ClassMethod\ReturnTypeFromReturnDirectArrayRector
 add-function-call-return-type Rector\TypeDeclaration\Rector\ClassMethod\ReturnTypeFromStrictTypedCallRector
