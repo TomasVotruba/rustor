@@ -190,6 +190,7 @@ RemoveServiceFromSensioRouteRector symfony/routing >=3.4
 RemoveSetMethodsMethodCallRector phpunit/phpunit >=10.0
 RemoveSigningSerializerMessageTypesArgumentRector symfony/messenger >=8.2
 RenameCopyOnWindowsOptionToFollowSymlinksRector symfony/filesystem >=8.1
+RenamePrivateMethodTakenByTestCaseRector phpunit/phpunit >=10.0
 ReplaceFetchAllMethodCallRector doctrine/dbal >=2.11 <5.0
 ReplaceLifecycleEventArgsByDedicatedEventArgsRector doctrine/orm >=2.14 <5.0
 ReplaceSensioRouteAnnotationWithSymfonyRector symfony/routing >=3.4
