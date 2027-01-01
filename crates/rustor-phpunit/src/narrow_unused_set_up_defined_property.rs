@@ -9,11 +9,12 @@ use php_parser::ast::{
 };
 use php_parser::token::TokenId;
 use php_parser::visitor::classresolver::Registry;
-use php_parser::visitor::nsresolver::resolved_name;
+use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
 
 use rustor_base::classresolver::Registry as ProjectRegistry;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::localcallee::is_this;
+use rustor_base::rule::internal::memberaccess::{self, Kind};
 use rustor_base::rule::internal::nodeutil::{has_modifier_in, identifier, identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{
     inspect, inspect_mut, leading_token, remove_statements, replace, set_leading_trivia,
@@ -29,12 +30,19 @@ const VARIABLE_SCOPE_FUNCTIONS: [&str; 4] = ["compact", "extract", "get_defined_
 #[derive(Default)]
 pub struct NarrowUnusedSetUpDefinedProperty {
     class_registry: Option<Arc<ProjectRegistry>>,
+    member_collector: Option<Arc<memberaccess::Collector>>,
 }
 
 impl NarrowUnusedSetUpDefinedProperty {
     /// Resolves the test case ancestry against project-wide data.
     pub fn with_class_registry(mut self, class_registry: Arc<ProjectRegistry>) -> Self {
         self.class_registry = Some(class_registry);
+        self
+    }
+
+    /// Sees the traits declared in other files.
+    pub fn with_member_collector(mut self, member_collector: Arc<memberaccess::Collector>) -> Self {
+        self.member_collector = Some(member_collector);
         self
     }
 }
@@ -46,7 +54,17 @@ impl Rule for NarrowUnusedSetUpDefinedProperty {
 
     fn apply<'a>(&self, root: &mut Node<'a>, context: &FileContext<'a>) -> bool {
         let test_classes = TestClasses::with_class_registry(root, self.class_registry.as_deref());
-        let narrowed = narrowed_properties(root, &test_classes);
+        let file_members;
+        let member_collector = match self.member_collector.as_deref() {
+            Some(member_collector) => member_collector,
+            None => {
+                let mut collector = memberaccess::Collector::new();
+                collector.collect(root);
+                file_members = collector;
+                &file_members
+            }
+        };
+        let narrowed = narrowed_properties(root, &test_classes, member_collector);
         if narrowed.is_empty() {
             return false;
         }
@@ -94,7 +112,11 @@ fn class_key(class: &StmtClass<'_>) -> usize {
 }
 
 /// The properties to narrow, by class.
-fn narrowed_properties(root: &Node<'_>, test_classes: &TestClasses) -> HashMap<usize, Vec<String>> {
+fn narrowed_properties(
+    root: &Node<'_>,
+    test_classes: &TestClasses,
+    member_collector: &memberaccess::Collector,
+) -> HashMap<usize, Vec<String>> {
     let mut registry = Registry::new();
     registry.collect_with_resolved_names(root);
     let mut narrowed = HashMap::new();
@@ -102,7 +124,7 @@ fn narrowed_properties(root: &Node<'_>, test_classes: &TestClasses) -> HashMap<u
         let Node::StmtClass(class) = node else {
             return true;
         };
-        if !test_classes.is_test_case(class) || uses_trait(class) || has_computed_this_fetch(node) {
+        if !test_classes.is_test_case(class) || has_computed_this_fetch(node) {
             return true;
         }
         let Some(set_up) = find_method(class, "setUp") else {
@@ -134,6 +156,7 @@ fn narrowed_properties(root: &Node<'_>, test_classes: &TestClasses) -> HashMap<u
             if used_outside(class, set_up, &name)
                 || !safe_in_set_up(set_up_body, &name)
                 || declares_variable(set_up, &name)
+                || used_by_trait(class, &name, member_collector)
             {
                 continue;
             }
@@ -179,6 +202,18 @@ fn used_outside<'a>(class: &StmtClass<'a>, set_up: &StmtClassMethod<'a>, name: &
     class.stmts.iter().flatten().any(|statement| {
         matches!(statement, Node::StmtClassMethod(method) if !std::ptr::eq(&**method, set_up) && fetches_property(statement, name))
     })
+}
+
+/// Whether a trait of the class, directly or nested, may declare or fetch the property: one that cannot be read counts.
+fn used_by_trait(class: &StmtClass<'_>, name: &str, member_collector: &memberaccess::Collector) -> bool {
+    if !uses_trait(class) {
+        return false;
+    }
+    let Some(class_fqn) = attributes_resolved_name(&class.attributes) else {
+        return true;
+    };
+    let (touched, resolvable) = member_collector.trait_touches(class_fqn, Kind::Property, name);
+    touched || !resolvable
 }
 
 /// Whether every fetch in setUp() reads the same value a local variable would:
@@ -342,8 +377,11 @@ fn uses_trait(class: &StmtClass<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::NarrowUnusedSetUpDefinedProperty;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::rule::internal::memberaccess;
+    use rustor_base::testing::{assert_rule, with_root};
 
     const HEADER: &str = "<?php use PHPUnit\\Framework\\MockObject\\MockObject;\nuse PHPUnit\\Framework\\TestCase;\n\n";
 
@@ -440,5 +478,65 @@ mod tests {
                 "final class SkipMisc extends TestCase\n{\n    private array $items = [];\n    private static SomeType $shared;\n    private SomeType $value;\n\n    protected function setUp(): void\n    {\n        sort($this->items);\n        self::$shared = new SomeType();\n        $value = 1;\n        $this->value = new SomeType($value);\n    }\n}",
             ),
         );
+    }
+
+    const CLASS_WITH_TRAIT: &str = "final class UsesTrait extends TestCase\n{\n    use SomeBehaviour;\n\n    private IdsCollection $ids;\n\n    protected function setUp(): void\n    {\n        $this->ids = new IdsCollection();\n        $this->boot($this->ids->create('channel'));\n    }\n}";
+
+    /// Checks [`CLASS_WITH_TRAIT`] with the traits declared in another file.
+    fn check_with_traits(traits: &str, narrows: bool) {
+        let source = with_header(CLASS_WITH_TRAIT);
+        let mut member_collector = memberaccess::Collector::new();
+        for collected in [traits, &source] {
+            with_root(collected, |_, root| member_collector.collect(root));
+        }
+        let expected = if narrows {
+            source
+                .replace("    private IdsCollection $ids;\n\n", "")
+                .replace("$this->ids", "$ids")
+        } else {
+            source.clone()
+        };
+        assert_rule(
+            &NarrowUnusedSetUpDefinedProperty::default().with_member_collector(Arc::new(member_collector)),
+            &source,
+            &expected,
+        );
+    }
+
+    #[test]
+    fn narrows_a_property_no_trait_touches() {
+        check_with_traits(
+            "<?php trait SomeBehaviour { use Nested; private $other; } trait Nested { function run() { return $this->other; } }",
+            true,
+        );
+    }
+
+    #[test]
+    fn skips_a_property_a_trait_fetches() {
+        check_with_traits(
+            "<?php trait SomeBehaviour { function run() { return $this->ids; } }",
+            false,
+        );
+    }
+
+    #[test]
+    fn skips_a_property_a_nested_trait_fetches() {
+        check_with_traits(
+            "<?php trait SomeBehaviour { use Nested; } trait Nested { function run() { return $this->ids; } }",
+            false,
+        );
+    }
+
+    #[test]
+    fn skips_a_property_a_trait_fetches_by_a_computed_name() {
+        check_with_traits(
+            "<?php trait SomeBehaviour { function run($name) { return $this->{$name}; } }",
+            false,
+        );
+    }
+
+    #[test]
+    fn skips_a_class_using_an_unknown_trait() {
+        check_with_traits("<?php trait Unrelated {}", false);
     }
 }

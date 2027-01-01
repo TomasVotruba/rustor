@@ -428,7 +428,7 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(named_argument_for_data_provider::NamedArgumentForDataProvider::default().with_class_registry(data.registry())),
         Box::new(narrow_identical_with_consecutive::NarrowIdenticalWithConsecutive::default().with_class_registry(data.registry())),
         Box::new(narrow_single_will_return_callback::NarrowSingleWillReturnCallback::default().with_class_registry(data.registry())),
-        Box::new(narrow_unused_set_up_defined_property::NarrowUnusedSetUpDefinedProperty::default().with_class_registry(data.registry())),
+        Box::new(narrow_unused_set_up_defined_property::NarrowUnusedSetUpDefinedProperty::default().with_class_registry(data.registry()).with_member_collector(data.member_accesses())),
         Box::new(no_setup_with_parent_call_override::NoSetupWithParentCallOverride::default().with_class_registry(data.registry())),
         Box::new(non_static_closure_for_invocation_matcher::NonStaticClosureForInvocationMatcher::default().with_class_registry(data.registry())),
         Box::new(parent_test_class_constructor::ParentTestClassConstructor::default().with_class_registry(data.registry())),
