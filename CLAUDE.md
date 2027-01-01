@@ -6,6 +6,10 @@ See [AGENTS.md](AGENTS.md).
 
 - Rustor is used only locally, on Linux. CI runs on `ubuntu-latest` only, no macOS or Windows.
 - Build with `cargo build --release`, incremental, no LTO or single codegen unit, to keep builds fast.
+- Build times for information, on a 24-thread laptop, January 2027:
+  - An edit in one rule takes about 1.5 s, an edit in `rustor-types` about 8 s, as it rebuilds all 15 crates.
+  - A full build takes about 50 s on a quiet machine and 110 s on a busy one. It peaks at about 3 GB of memory.
+  - `CARGO_BUILD_JOBS=12` is as fast as 24. With 4, a full build takes more than twice as long, edits the same.
 
 ## Pull requests
 
