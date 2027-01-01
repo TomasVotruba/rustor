@@ -746,7 +746,8 @@ impl<'a> Flow<'a, '_> {
             .and_then(|documented| Type::parse(&documented))
     }
 
-    /// The type PHPStan reads a static property of a named class as by its `@var`, where it fits the declared type.
+    /// The type PHPStan reads a static property of a named class as: its `@var` where it fits the declared type, the
+    /// declared type without one.
     pub(super) fn static_property(&self, fetch: &ExprStaticPropertyFetch<'a>) -> Option<Type> {
         let class = self.class_name(&self.class_atom(fetch.class.as_ref()?)?)?;
         let Some(Node::ExprVariable(variable)) = &fetch.prop else {
@@ -758,12 +759,16 @@ impl<'a> Flow<'a, '_> {
         }
         let property = format!("::{name}");
         let signatures = self.signatures?;
-        let documented = Type::parse(&signatures.read_property_var_type(&class, &property)?)?;
-        let declared = signatures.property_type(&class, name, true);
-        Some(match declared.and_then(|declared| Type::parse(&declared.source)) {
-            Some(declared) => fit_declared(documented, declared),
-            None => documented,
-        })
+        let documented = signatures
+            .read_property_var_type(&class, &property)
+            .and_then(|documented| Type::parse(&documented));
+        let declared = signatures
+            .property_type(&class, name, true)
+            .and_then(|declared| Type::parse(&declared.source));
+        match (documented, declared) {
+            (Some(documented), Some(declared)) => Some(fit_declared(documented, declared)),
+            (documented, declared) => documented.or(declared),
+        }
     }
 
     /// A property read through anything but a variable: its declared type, and the one its `@var` gives.
