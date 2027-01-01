@@ -437,7 +437,8 @@ impl<'a> Flow<'a, '_> {
                     .documented_value(left)
                     .filter(|_| is_empty)
                     .map(|documented| documented.without_null())
-                    .filter(|documented| matches!(documented.atoms(), [Atom::Array(Some(_))]));
+                    .filter(|documented| matches!(documented.atoms(), [Atom::Array(Some(_))]))
+                    .or_else(|| self.documented_object_or(left, right));
                 self.document(expr, documented);
                 if throws
                     && let Some(place) = Place::of(left)
@@ -724,7 +725,11 @@ impl<'a> Flow<'a, '_> {
             }
             Node::ExprArrayDimFetch(fetch) => {
                 self.children(expr, Type::never());
-                let documented = self.xml_child(fetch.var.as_ref());
+                let documented = self.xml_child(fetch.var.as_ref()).or_else(|| {
+                    // `$this->packages['asset']` of `@var array<string, Package>`
+                    fetch.dim.as_ref()?;
+                    self.documented_item(fetch.var.as_ref()?).filter(is_only_objects)
+                });
                 self.document(expr, documented);
                 None
             }
@@ -789,6 +794,13 @@ impl<'a> Flow<'a, '_> {
         };
         self.documented_value(array)
             .filter(|documented| matches!(documented.atoms(), [Atom::Array(Some(_))]))
+    }
+
+    /// What PHPStan reads `$object ?? $other` as, where its left side is documented as objects.
+    fn documented_object_or(&self, left: &Node<'a>, right: &Node<'a>) -> Option<Type> {
+        let object = self.documented_value(left)?.without_null();
+        is_only_objects(&object).then_some(())?;
+        Some(object.union(&self.documented_value(right)?))
     }
 
     /// The local an item write `$items[...] = ` writes, with the items it documents before.
@@ -1648,4 +1660,8 @@ fn class_name_of(object: &Type) -> Option<Type> {
     } else {
         string
     })
+}
+
+fn is_only_objects(value: &Type) -> bool {
+    !value.atoms().is_empty() && value.atoms().iter().all(Atom::is_object)
 }
