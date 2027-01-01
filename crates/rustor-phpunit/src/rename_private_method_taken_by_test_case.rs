@@ -58,7 +58,7 @@ const SUFFIX: &str = "Of";
 /// The new names of a class by the lowercased old ones.
 type Renames = HashMap<String, String>;
 
-/// Has no counterpart in Rector. A call from a trait the class uses is not seen.
+/// A call from a trait the class uses is not seen.
 #[derive(Default)]
 pub struct RenamePrivateMethodTakenByTestCase {
     class_registry: Option<Arc<Registry>>,

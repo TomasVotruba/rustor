@@ -743,6 +743,7 @@ rename-constant Rector\Renaming\Rector\ConstFetch\RenameConstantRector
 rename-copy-on-windows-option-to-follow-symlinks Rector\Symfony\Symfony81\Rector\MethodCall\RenameCopyOnWindowsOptionToFollowSymlinksRector
 rename-function Rector\Renaming\Rector\FuncCall\RenameFunctionRector
 rename-method Rector\Renaming\Rector\MethodCall\RenameMethodRector
+rename-private-method-taken-by-test-case Rector\PHPUnit\PHPUnit100\Rector\Class_\RenamePrivateMethodTakenByTestCaseRector
 rename-property Rector\Renaming\Rector\PropertyFetch\RenamePropertyRector
 repeated-and-not-equal-to-not-in-array Rector\CodeQuality\Rector\BooleanAnd\RepeatedAndNotEqualToNotInArrayRector
 repeated-or-equal-to-in-array Rector\CodeQuality\Rector\BooleanOr\RepeatedOrEqualToInArrayRector

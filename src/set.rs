@@ -912,6 +912,7 @@ const PHPUNIT_COMPOSER_BASED: &[&str] = &[
     "remove-set-methods-method-call",
     "property-exists-without-assert",
     "parent-test-class-constructor",
+    "rename-private-method-taken-by-test-case",
     "named-argument-for-data-provider",
 ];
 
@@ -1837,7 +1838,6 @@ final class BridgeImplementationTest extends \\PHPUnit\\Framework\\TestCase
         "remove-placeholder-docblock-tags",
         "remove-redundant-tags",
         "remove-useless-comments",
-        "rename-private-method-taken-by-test-case",
         "short-scalar-cast",
         "short-scalar-docblock-type",
         "single-space-use-import",
