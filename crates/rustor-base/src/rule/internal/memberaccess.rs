@@ -184,6 +184,20 @@ impl Collector {
         self.walk_traits(class_fqn, &|trait_members| trait_members.declares(kind, member_name))
     }
 
+    /// Whether every trait class_fqn uses - directly or nested - is resolvable, declares no property and reaches only
+    /// the given ones.
+    pub fn traits_keep_to_properties(&self, class_fqn: &str, property_names: &HashSet<String>) -> bool {
+        let strays = |members: &ClassMembers| {
+            members.computed.contains(&Kind::Property)
+                || members.declared.iter().any(|(kind, _)| *kind == Kind::Property)
+                || members
+                    .accessed
+                    .iter()
+                    .any(|(kind, name)| *kind == Kind::Property && !property_names.contains(name))
+        };
+        self.walk_traits(class_fqn, &strays) == (false, true)
+    }
+
     fn walk_traits(&self, class_fqn: &str, matches: &dyn Fn(&ClassMembers) -> bool) -> (bool, bool) {
         let Some(members) = self.lookup(class_fqn) else {
             return (false, false);

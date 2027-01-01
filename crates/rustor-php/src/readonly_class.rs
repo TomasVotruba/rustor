@@ -11,6 +11,7 @@ use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
+use rustor_base::rule::internal::memberaccess;
 use rustor_base::rule::internal::nodeutil::name_text;
 use rustor_base::rule::internal::nodewalk;
 use rustor_base::rule::internal::readonlymembers::{self, has_modifier, is_constructor};
@@ -22,6 +23,7 @@ const ALLOW_DYNAMIC_PROPERTIES: &str = "AllowDynamicProperties";
 pub struct ReadonlyClass {
     php_version: Option<Version>,
     collector: Option<Arc<Collector>>,
+    member_collector: Option<Arc<memberaccess::Collector>>,
 }
 
 impl ReadonlyClass {
@@ -41,7 +43,14 @@ impl ReadonlyClass {
         ReadonlyClass {
             php_version,
             collector: Some(collector),
+            ..Default::default()
         }
+    }
+
+    /// Sees the traits declared in other files.
+    pub fn with_member_collector(mut self, member_collector: Arc<memberaccess::Collector>) -> Self {
+        self.member_collector = Some(member_collector);
+        self
     }
 
     /// Whether the class extends a readonly class, which PHP only allows a
@@ -75,6 +84,17 @@ impl Rule for ReadonlyClass {
             return false;
         }
 
+        let file_members;
+        let member_collector = match self.member_collector.as_deref() {
+            Some(member_collector) => member_collector,
+            None => {
+                let mut collector = memberaccess::Collector::new();
+                collector.collect(root);
+                file_members = collector;
+                &file_members
+            }
+        };
+
         let arena = context.arena;
         let mut changed = false;
         nodewalk::inspect_mut(root, &mut |node| {
@@ -88,7 +108,7 @@ impl Rule for ReadonlyClass {
                 child_members(class)
             } else if has_modifier(class.modifiers.as_deref(), "final") {
                 // a class with children forces them all to be readonly too
-                readonlymembers::members(class)
+                readonlymembers::members(class, member_collector)
             } else {
                 false
             };
@@ -347,6 +367,46 @@ final readonly class Name { private string $name; }"#,
             r#"<?php final class Name { use Named; private readonly string $name; }"#,
             r#"<?php final class Name { use Named; private readonly string $name; }"#,
         );
+    }
+
+    /// Checks a class using Named, declared in another file, turns readonly or stays.
+    fn check_with_trait(traits: &str, turns_readonly: bool) {
+        let source = "<?php final class Name { use Named; private readonly string $name; }";
+        let mut member_collector = memberaccess::Collector::new();
+        for collected in [traits, source] {
+            with_root(collected, |_, root| member_collector.collect(root));
+        }
+        let expected = if turns_readonly {
+            "<?php final readonly class Name { use Named; private string $name; }"
+        } else {
+            source
+        };
+        assert_rule(
+            &ReadonlyClass::new().with_member_collector(Arc::new(member_collector)),
+            source,
+            expected,
+        );
+    }
+
+    #[test]
+    fn marks_a_class_using_a_trait_that_adds_no_property() {
+        check_with_trait(
+            "<?php trait Named { use Nested; function get() { return $this->name; } } trait Nested { function all() { return get_object_vars($this); } }",
+            true,
+        );
+    }
+
+    #[test]
+    fn leaves_a_class_using_a_trait_that_adds_or_reaches_another_property_untouched() {
+        for traits in [
+            "<?php trait Named { private string $other; }",
+            "<?php trait Named { use Nested; } trait Nested { private static $cache; }",
+            "<?php trait Named { function set() { $this->other = 1; } }",
+            "<?php trait Named { function set($key) { $this->{$key} = 1; } }",
+            "<?php trait Named { use Missing; }",
+        ] {
+            check_with_trait(traits, false);
+        }
     }
 
     #[test]
