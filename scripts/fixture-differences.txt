@@ -1,5 +1,16 @@
+rector-doctrine/rules-tests/TypedCollections/Rector/Class_/CompleteReturnDocblockFromToManyRector/Fixture/ManyToMany/getter_with_return_type.php.inc
+rector-doctrine/rules-tests/TypedCollections/Rector/Class_/CompleteReturnDocblockFromToManyRector/Fixture/OneToMany/with_invalid_return_type.php.inc
+rector-downgrade-php/rules-tests/DowngradePhp74/Rector/Array_/DowngradeArraySpreadRector/Fixture/on_class_constant_other_namespace.php.inc
+rector-downgrade-php/rules-tests/DowngradePhp80/Rector/Class_/DowngradeAttributeToAnnotationRector/Fixture/some_class.php.inc
+rector-downgrade-php/rules-tests/DowngradePhp80/Rector/Enum_/DowngradeEnumToConstantListClassRector/Fixture/no_type_param_method.php.inc
+rector-downgrade-php/rules-tests/DowngradePhp80/Rector/Enum_/DowngradeEnumToConstantListClassRector/Fixture/param_method.php.inc
+rector-downgrade-php/rules-tests/DowngradePhp80/Rector/Enum_/DowngradeEnumToConstantListClassRector/Fixture/param_nullale_method.php.inc
 rector-phpunit/tests/Issues/PHPUnit10DataProvider/Fixture/some_test.php.inc
+rector-src/rules-tests/CodeQuality/Rector/If_/ExplicitNullableObjectInstanceRector/Fixture/fqcn_in_namespace.php.inc
 rector-src/rules-tests/DeadCode/Rector/ClassMethod/RemoveUnusedPrivateMethodParameterRector/Fixture/remove_param_not_required_by_trait.php.inc
+rector-src/rules-tests/Php55/Rector/String_/StringClassNameToClassConstantRector/Fixture/use_name_from_alias.php.inc
+rector-src/rules-tests/Renaming/Rector/Name/RenameClassRector/Fixture/do_not_implement_interface_twice.php.inc
+rector-src/rules-tests/TypeDeclaration/Rector/Property/TypedPropertyFromAssignsRector/Fixture/non_nullable_mock_object_with_var.php.inc
 rector-src/rules-tests/TypeDeclaration/Rector/StmtsAwareInterface/SafeDeclareStrictTypesRector/Fixture/throw_after_exhaustive_switch_in_property_hook.php.inc
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_arg_value.php.inc
 rector-src/tests/Issues/AttributeAndArgValueRefresh/Fixture/replace_attribute_value.php.inc
@@ -8,3 +19,4 @@ rector-src/tests/Issues/ReturnEmptyNodes/Fixture/empty_if_stmts.php.inc
 rector-src/tests/Issues/ScopeNotAvailable/FixtureForeachValue/fixture.php.inc
 rector-src/tests/Issues/TernaryNarrowedScopeRefresh/Fixture/keep_args_of_narrowed_call_in_ternary.php.inc
 rector-src/tests/Testing/RectorRuleShouldNotBeApplied/Fixture/no_change.php.inc
+rector-symfony/rules-tests/CodeQuality/Rector/Class_/EventSubscriberToAttributeRector/Fixture/multiple_mixed_methods.php.inc

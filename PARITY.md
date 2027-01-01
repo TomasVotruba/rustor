@@ -33,7 +33,6 @@ A rule is listed only when it changes at least one file and no file differs. Of 
 quality, coding style, dead code, type declaration and PHP version sets, 231 change nothing there with either tool. The
 other 68 differ, mostly because:
 
-- rustor writes an added class name short when it is imported, Rector fully qualified
 - rustor adds no type to a method a subclass overrides or a trait declares, Rector does
 - Rector reads types PHPStan infers, which rustor does not know
 - Rector drops a comment or changes behavior

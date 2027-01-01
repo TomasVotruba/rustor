@@ -82,6 +82,7 @@ fn prune_imports<'a>(
 ) {
     let mut carried: Option<Trivia<'a>> = None;
     let mut kept = std::vec::Vec::with_capacity(statements.len());
+    let mut keeps_import = false;
     for statement in statements.iter_mut() {
         if let Node::StmtUseList(use_list) = statement
             && is_removable_import(use_list, renamed_old, used_names)
@@ -94,11 +95,15 @@ fn prune_imports<'a>(
         }
         if let Some(lead) = carried.take() {
             // the statement takes the place of the removed imports, spacing
-            // included, unless a comment leads it
-            if nodewalk::leading_token(statement).is_some_and(|token| whitespace_only(token.free_floating)) {
+            // included, unless a comment leads it or it follows a kept import
+            let follows_import = !matches!(statement, Node::StmtUseList(_) | Node::StmtGroupUseList(_)) && keeps_import;
+            if !follows_import
+                && nodewalk::leading_token(statement).is_some_and(|token| whitespace_only(token.free_floating))
+            {
                 nodewalk::set_leading_trivia(arena, statement, lead);
             }
         }
+        keeps_import |= matches!(statement, Node::StmtUseList(_) | Node::StmtGroupUseList(_));
         kept.push(true);
     }
     let mut index = 0;
