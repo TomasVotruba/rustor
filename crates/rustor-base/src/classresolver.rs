@@ -372,6 +372,14 @@ impl Registry {
         })
     }
 
+    /// Whether a trait used by the class, directly or through another trait, declares the method, abstract or not.
+    pub fn used_trait_declares_method(&self, class_fqn: &str, method_name: &str) -> bool {
+        let method_name = method_name.to_lowercase();
+        self.any_used_trait(class_fqn, &mut HashSet::new(), &|data| {
+            data.trait_methods.contains(&method_name)
+        })
+    }
+
     /// Whether a trait used by the trait, directly or through another one, declares the method abstract with a
     /// native return type.
     pub fn used_trait_types_abstract_method(&self, trait_fqn: &str, method_name: &str) -> bool {

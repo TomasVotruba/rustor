@@ -447,6 +447,7 @@ pub fn phpunit_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(remove_override_final_construct_test_case::RemoveOverrideFinalConstructTestCase::default().with_class_registry(data.registry())),
         Box::new(remove_set_methods_method_call::RemoveSetMethodsMethodCall::with_collector(data.signatures()).with_class_registry(data.registry())),
         Box::new(remove_standalone_create_mock::RemoveStandaloneCreateMock::default().with_class_registry(data.registry())),
+        Box::new(rename_private_method_taken_by_test_case::RenamePrivateMethodTakenByTestCase::default().with_class_registry(data.registry())),
         Box::new(replace_at_method_with_desired_matcher::ReplaceAtMethodWithDesiredMatcher::default().with_class_registry(data.registry())),
         Box::new(replace_test_annotation_with_prefixed_function::ReplaceTestAnnotationWithPrefixedFunction::default().with_class_registry(data.registry())),
         Box::new(requires_annotation_to_attribute::RequiresAnnotationToAttribute::new(data.php_version).with_class_registry(data.registry())),
