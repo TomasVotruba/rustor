@@ -154,6 +154,34 @@ class Assets {
     }
 
     #[test]
+    fn converts_a_method_of_a_typed_static_property() {
+        let source = r#"<?php
+class Ids { public function key(string $id): string { return $id; } }
+class Ranking {
+    private static Ids $ids;
+    private static $untyped;
+    public function run($items) {
+        $ids = self::$ids;
+        array_map(static fn (string $id): string => self::$ids->key($id), $items);
+        array_map(static fn (string $id): string => $ids->key($id), $items);
+        array_map(static fn (string $id): string => self::$untyped->key($id), $items);
+    }
+}"#;
+        let expected = source
+            .replace(
+                "static fn (string $id): string => self::$ids->key($id)",
+                "self::$ids->key(...)",
+            )
+            .replace("static fn (string $id): string => $ids->key($id)", "$ids->key(...)");
+        let collector = rustor_base::testing::collector(&[source]);
+        assert_rule(
+            &ArrowFunctionToFirstClassCallable::with_collector(Some(Version::new(8, 1)), Some(Arc::new(collector))),
+            source,
+            &expected,
+        );
+    }
+
+    #[test]
     fn skips_before_php_81() {
         let source = "<?php\nfunction format($item) {}\n$result = array_map(fn ($item) => format($item), $items);";
         assert_rule(
