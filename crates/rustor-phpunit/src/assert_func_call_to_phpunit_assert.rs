@@ -1,6 +1,7 @@
 //! Turns assert() calls in a test case or a Behat context into PHPUnit asserts:
 //! `assert($a === 5)` becomes `$this->assertSame(5, $a)`, as do `==`,
-//! `!== null`, a bool cast, method_exists() and an instanceof of a named class.
+//! `!== null`, a bool cast and method_exists(). An instanceof is kept, as it
+//! mostly narrows a type for PHPStan.
 //! Where no test case `$this` is at hand - a static method or closure, a nested
 //! function or anonymous class, a Behat context - it calls
 //! `\PHPUnit\Framework\Assert::`.
@@ -9,7 +10,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use php_parser::ast::{Arena, ExprFunctionCall, Node};
-use php_parser::visitor::nsresolver::{attributes_resolved_name, resolved_name};
+use php_parser::visitor::nsresolver::attributes_resolved_name;
 
 use rustor_base::classresolver::Registry;
 use rustor_base::rector::{FileContext, Rule};
@@ -18,7 +19,7 @@ use rustor_base::rule::internal::nodeutil::{has_modifier, text};
 use rustor_base::rule::internal::nodewalk::{
     clone, comment_text, inspect, leading_token, replace, set_leading_trivia, token_comments,
 };
-use rustor_base::rule::internal::phpunit::{TestClasses, class_constant, new_static_assert_call, new_this_call};
+use rustor_base::rule::internal::phpunit::{TestClasses, new_static_assert_call, new_this_call};
 
 const BEHAT_CONTEXT: &str = "Behat\\Behat\\Context\\Context";
 
@@ -192,29 +193,9 @@ fn assert_of<'a>(arena: &'a Arena, condition: &Node<'a>) -> Option<(&'static str
             }
             Some(("assertTrue", vec![clone(arena, condition)]))
         }
-        Node::ExprInstanceOf(typed) => {
-            let class_name = named_class(typed.class.as_ref()?)?;
-            Some((
-                "assertInstanceOf",
-                vec![class_constant(arena, class_name), copy(&typed.expr)?],
-            ))
-        }
+        // includes instanceof, that mostly narrows a type for PHPStan
         _ => None,
     }
-}
-
-/// Resolves the class of an instanceof written as a name, not self, static or
-/// parent, nor an expression.
-fn named_class<'a>(class: &Node<'a>) -> Option<&'a str> {
-    if !matches!(
-        class,
-        Node::Name(_) | Node::NameFullyQualified(_) | Node::NameRelative(_)
-    ) {
-        return None;
-    }
-    let resolved = resolved_name(class)?;
-    let bare = resolved.strip_prefix('\\').unwrap_or(resolved).to_lowercase();
-    (!matches!(bare.as_str(), "self" | "static" | "parent")).then_some(resolved)
 }
 
 #[cfg(test)]
@@ -230,8 +211,8 @@ mod tests {
     fn turns_asserts_in_a_test_into_this_calls() {
         assert_rule(
             &rule(),
-            "<?php\nnamespace App;\nuse PHPUnit\\Framework\\TestCase;\nfinal class SomeTest extends TestCase\n{\n    public function test($response)\n    {\n        assert((bool) $response);\n        assert($response === 'yes', 'message');\n        assert($response !== null);\n        assert($response instanceof Foo);\n    }\n}",
-            "<?php\nnamespace App;\nuse PHPUnit\\Framework\\TestCase;\nfinal class SomeTest extends TestCase\n{\n    public function test($response)\n    {\n        $this->assertTrue((bool) $response);\n        $this->assertSame('yes', $response, 'message');\n        $this->assertNotNull($response);\n        $this->assertInstanceOf(\\App\\Foo::class, $response);\n    }\n}",
+            "<?php\nnamespace App;\nuse PHPUnit\\Framework\\TestCase;\nfinal class SomeTest extends TestCase\n{\n    public function test($response)\n    {\n        assert((bool) $response);\n        assert($response === 'yes', 'message');\n        assert($response !== null);\n    }\n}",
+            "<?php\nnamespace App;\nuse PHPUnit\\Framework\\TestCase;\nfinal class SomeTest extends TestCase\n{\n    public function test($response)\n    {\n        $this->assertTrue((bool) $response);\n        $this->assertSame('yes', $response, 'message');\n        $this->assertNotNull($response);\n    }\n}",
         );
     }
 
@@ -239,8 +220,8 @@ mod tests {
     fn calls_assert_statically_without_a_test_case_this() {
         assert_rule(
             &rule(),
-            "<?php\nuse PHPUnit\\Framework\\TestCase;\nfinal class SomeTest extends TestCase\n{\n    private static function create(string $fqcn)\n    {\n        $exception = new $fqcn();\n        assert($exception instanceof \\Exception);\n    }\n\n    public function test($response)\n    {\n        static function () use ($response) {\n            assert((bool) $response);\n        };\n        return new class($response) {\n            public function __construct($response)\n            {\n                assert($response == 2.5);\n            }\n        };\n    }\n}",
-            "<?php\nuse PHPUnit\\Framework\\TestCase;\nfinal class SomeTest extends TestCase\n{\n    private static function create(string $fqcn)\n    {\n        $exception = new $fqcn();\n        \\PHPUnit\\Framework\\Assert::assertInstanceOf(\\Exception::class, $exception);\n    }\n\n    public function test($response)\n    {\n        static function () use ($response) {\n            \\PHPUnit\\Framework\\Assert::assertTrue((bool) $response);\n        };\n        return new class($response) {\n            public function __construct($response)\n            {\n                \\PHPUnit\\Framework\\Assert::assertEquals(2.5, $response);\n            }\n        };\n    }\n}",
+            "<?php\nuse PHPUnit\\Framework\\TestCase;\nfinal class SomeTest extends TestCase\n{\n    private static function create(string $fqcn)\n    {\n        $exception = new $fqcn();\n        assert($exception !== null);\n    }\n\n    public function test($response)\n    {\n        static function () use ($response) {\n            assert((bool) $response);\n        };\n        return new class($response) {\n            public function __construct($response)\n            {\n                assert($response == 2.5);\n            }\n        };\n    }\n}",
+            "<?php\nuse PHPUnit\\Framework\\TestCase;\nfinal class SomeTest extends TestCase\n{\n    private static function create(string $fqcn)\n    {\n        $exception = new $fqcn();\n        \\PHPUnit\\Framework\\Assert::assertNotNull($exception);\n    }\n\n    public function test($response)\n    {\n        static function () use ($response) {\n            \\PHPUnit\\Framework\\Assert::assertTrue((bool) $response);\n        };\n        return new class($response) {\n            public function __construct($response)\n            {\n                \\PHPUnit\\Framework\\Assert::assertEquals(2.5, $response);\n            }\n        };\n    }\n}",
         );
     }
 
@@ -259,6 +240,15 @@ mod tests {
             &rule(),
             "<?php\nfinal class SomeTest extends TestCase\n{\n    public function test($response)\n    {\n        assert($response > 5);\n        assert($response instanceof static);\n        assert($response !== 5);\n    }\n}",
             "<?php\nfinal class SomeTest extends TestCase\n{\n    public function test($response)\n    {\n        assert($response > 5);\n        assert($response instanceof static);\n        assert($response !== 5);\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_an_instanceof_assert() {
+        assert_rule(
+            &rule(),
+            "<?php\nfinal class SomeTest extends TestCase\n{\n    public function test($response)\n    {\n        assert($response instanceof Foo);\n        assert($response instanceof \\DateTimeInterface, 'message');\n        assert($response === 5);\n    }\n}",
+            "<?php\nfinal class SomeTest extends TestCase\n{\n    public function test($response)\n    {\n        assert($response instanceof Foo);\n        assert($response instanceof \\DateTimeInterface, 'message');\n        $this->assertSame(5, $response);\n    }\n}",
         );
     }
 
