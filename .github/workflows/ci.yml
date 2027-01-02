@@ -14,7 +14,15 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    uses: ./.github/workflows/changes.yml
+    permissions:
+      contents: read
+
   build-and-test:
+    needs: changes
+    # also runs when the detection fails
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     # rustor runs only locally on Linux
     runs-on: ubuntu-latest
 
@@ -63,6 +71,9 @@ jobs:
 
   # rustor must have exactly the sets of Rector and its extensions, with exactly the same rules
   rector-sets:
+    needs: changes
+    # also runs when the detection fails
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

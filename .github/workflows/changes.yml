@@ -1,0 +1,46 @@
+name: Changes
+
+# tells the other workflows which files changed, so they skip jobs those files cannot affect
+# skipped by "if" and not by "paths-ignore", as a required check that never starts blocks the merge
+on:
+  workflow_call:
+    outputs:
+      code:
+        description: '"false" if only docs, parity reports or the typos config changed'
+        value: ${{ jobs.detect.outputs.code }}
+      rust:
+        description: '"false" if also the list of fixture differences is all that changed'
+        value: ${{ jobs.detect.outputs.rust }}
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    outputs:
+      code: ${{ steps.detect.outputs.code }}
+      rust: ${{ steps.detect.outputs.rust }}
+
+    steps:
+      - name: checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: detect changes
+        id: detect
+        env:
+          # a pull request is checked out as a merge commit, its first parent is the base
+          BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+        run: |
+          files=$(git diff --name-only --no-renames "$BASE" HEAD)
+          echo "$files"
+
+          docs='\.md$|^parity/|^_typos\.toml$'
+          changed() { if grep -qvE "$1" <<< "$files"; then echo true; else echo false; fi; }
+
+          echo "code=$(changed "$docs")" | tee -a "$GITHUB_OUTPUT"
+          echo "rust=$(changed "$docs|^scripts/fixture-differences\.txt$")" | tee -a "$GITHUB_OUTPUT"
