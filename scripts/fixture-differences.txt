@@ -8,6 +8,7 @@ rector-downgrade-php/rules-tests/DowngradePhp80/Rector/Enum_/DowngradeEnumToCons
 rector-phpunit/tests/Issues/PHPUnit10DataProvider/Fixture/some_test.php.inc
 rector-src/rules-tests/CodeQuality/Rector/If_/ExplicitNullableObjectInstanceRector/Fixture/fqcn_in_namespace.php.inc
 rector-src/rules-tests/DeadCode/Rector/ClassMethod/RemoveUnusedPrivateMethodParameterRector/Fixture/remove_param_not_required_by_trait.php.inc
+rector-src/rules-tests/DeadCode/Rector/Expression/RemoveDeadStmtRector/FixtureRemovedComments/array_dim_fetch.php.inc
 rector-src/rules-tests/Php55/Rector/String_/StringClassNameToClassConstantRector/Fixture/use_name_from_alias.php.inc
 rector-src/rules-tests/Renaming/Rector/Name/RenameClassRector/Fixture/do_not_implement_interface_twice.php.inc
 rector-src/rules-tests/TypeDeclaration/Rector/Property/TypedPropertyFromAssignsRector/Fixture/non_nullable_mock_object_with_var.php.inc

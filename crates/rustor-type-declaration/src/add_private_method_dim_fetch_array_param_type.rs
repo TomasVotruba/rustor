@@ -2,7 +2,7 @@
 //! untyped parameter of a method, function or closure whose body reads it
 //! through an offset, unless the body also uses it as something else, its type
 //! at an offset read is a string, a union or an ArrayAccess object, or a
-//! private method's caller passes an ArrayAccess object, or it is a closure
+//! private method's caller passes what is known not to be an array, or it is a closure
 //! passed to a call, returned, held in an array or called with a value of an
 //! unknown type, or it is a non-private trait method, or it is documented as
 //! `mixed`. Requires PHP 5.1+.
@@ -15,8 +15,10 @@ use php_parser::version::Version;
 use php_parser::visitor::nsresolver::resolved_name;
 
 use rustor_base::classresolver::Registry;
+use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::docblock;
+use rustor_base::rule::internal::flow::{Atom, Type};
 use rustor_base::rule::internal::methodparam::add_type;
 use rustor_base::rule::internal::methodreturn::file_registry;
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, name_text};
@@ -41,6 +43,7 @@ const ARRAY_ACCESS_CLASSES: &[&str] = &[
 pub struct AddPrivateMethodDimFetchArrayParamType {
     php_version: Option<Version>,
     class_registry: Option<Arc<Registry>>,
+    signatures: Option<Arc<Collector>>,
 }
 
 impl AddPrivateMethodDimFetchArrayParamType {
@@ -48,14 +51,20 @@ impl AddPrivateMethodDimFetchArrayParamType {
         AddPrivateMethodDimFetchArrayParamType {
             php_version,
             class_registry: None,
+            signatures: None,
         }
     }
 
-    /// Reads parent classes from the project-wide registry.
-    pub fn with_registry(php_version: Option<Version>, class_registry: Arc<Registry>) -> Self {
+    /// Reads parent classes from the project-wide registry, and the types of passed calls from the signatures.
+    pub fn with_registry(
+        php_version: Option<Version>,
+        class_registry: Arc<Registry>,
+        signatures: Arc<Collector>,
+    ) -> Self {
         AddPrivateMethodDimFetchArrayParamType {
             php_version,
             class_registry: Some(class_registry),
+            signatures: Some(signatures),
         }
     }
 }
@@ -85,6 +94,12 @@ impl Rule for AddPrivateMethodDimFetchArrayParamType {
         {
             let analysis = Analysis {
                 class_registry,
+                types: &|expr| {
+                    context
+                        .types(root, self.signatures.as_deref())
+                        .documented(expr)
+                        .cloned()
+                },
                 owners: parentmethod::owners(root),
             };
             // a closure passed to a call or returned gets its arguments from unknown code, e.g. a container passing itself
@@ -173,6 +188,8 @@ type Nodes<'a> = Option<php_parser::ast::Vec<'a, Node<'a>>>;
 
 struct Analysis<'t, 'a, 'r> {
     class_registry: &'r Registry,
+    /// Walks the file on the first call only.
+    types: &'r dyn Fn(&Node<'a>) -> Option<Type>,
     owners: HashMap<usize, &'t Node<'a>>,
 }
 
@@ -253,7 +270,7 @@ impl<'t, 'a> Analysis<'t, 'a, '_> {
             }
             if let Some(method) = method
                 && has_modifier(method, "private")
-                && self.is_called_with_array_access(method, index)
+                && self.is_called_with_non_array(method, index)
             {
                 continue;
             }
@@ -261,9 +278,9 @@ impl<'t, 'a> Analysis<'t, 'a, '_> {
         }
     }
 
-    /// Whether a call in the method's class passes an ArrayAccess object at
-    /// the parameter's position.
-    fn is_called_with_array_access(&self, method: &StmtClassMethod<'a>, position: usize) -> bool {
+    /// Whether a call in the method's class passes anything but an array at the
+    /// parameter's position, e.g. a string, false or an ArrayAccess object.
+    fn is_called_with_non_array(&self, method: &StmtClassMethod<'a>, position: usize) -> bool {
         let Some(class_node @ Node::StmtClass(_)) = self.owners.get(&method_address(method)).copied() else {
             return false;
         };
@@ -290,12 +307,9 @@ impl<'t, 'a> Analysis<'t, 'a, '_> {
             let Some(expr) = &argument.expr else {
                 return !found;
             };
-            if self
-                .object_class(class_node, expr)
-                .is_some_and(|class_name| self.is_array_access(class_name))
-            {
-                found = true;
-            }
+            found |= (self.types)(expr).is_some_and(|passed| !passed.atoms().iter().all(Atom::is_array))
+                // also where the types are unknown, e.g. next to compact()
+                || self.object_class(class_node, expr).is_some_and(|class_name| self.is_array_access(class_name));
             !found
         });
         found
@@ -1251,6 +1265,29 @@ class SkipPrivateMethodCalledWithArrayAccessArg
     }
 }";
         check(source, source);
+    }
+
+    #[test]
+    fn skips_a_call_passing_a_string_null_or_false() {
+        for call in [
+            "$this->resolve('uuid')",
+            "$this->resolve($nullable)",
+            "$this->resolve(openssl_x509_parse($name))",
+            "$this->resolve($access); return compact('name')",
+        ] {
+            let source = format!(
+                "<?php\nfinal class Some\n{{\n    public function run(string $name, ?array $nullable, \\ArrayAccess $access) {{ {call}; }}\n\n    private function resolve($data) {{ return $data['key']; }}\n}}"
+            );
+            check(&source, &source);
+        }
+    }
+
+    #[test]
+    fn types_a_parameter_called_with_an_array_or_an_unknown_value() {
+        check(
+            "<?php\nfinal class Some\n{\n    public function run(array $items, $unknown) { $this->resolve($items); $this->resolve($unknown); }\n\n    private function resolve($data) { return $data['key']; }\n}",
+            "<?php\nfinal class Some\n{\n    public function run(array $items, $unknown) { $this->resolve($items); $this->resolve($unknown); }\n\n    private function resolve(array $data) { return $data['key']; }\n}",
+        );
     }
 
     #[test]

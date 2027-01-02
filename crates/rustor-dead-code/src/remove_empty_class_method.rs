@@ -1,9 +1,9 @@
-//! Drops a class method whose body is empty, as long as no parent, interface or
-//! caller needs it. A private method, a protected one of a final class, and the
+//! Drops a class method whose body is empty, as long as no parent or interface
+//! needs it. A private method, a protected one of a final class, and the
 //! public parameterless constructor, destructor, `__isset` or `__clone` of a final class
-//! qualify when nothing in the class references them by name. A public method
-//! of a named final class qualifies only when no call by its name appears anywhere in
-//! the scanned project. Ancestors must be scanned and prove none declares it.
+//! qualify when nothing in the class references them by name. Any other public
+//! method stays, as code outside of the class may call it. Ancestors must be
+//! scanned and prove none declares it.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -17,66 +17,24 @@ use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::nodeutil::{has_modifier, identifier_name, node_id, text};
 use rustor_base::rule::internal::{blankline, nativeclass, nodewalk, tokens};
 
-/// Records project-wide the lowercased name of every method call, so an empty
-/// public method is kept while anything calls a method by its name.
-#[derive(Debug, Default)]
-pub struct CallCollector {
-    names: HashSet<String>,
-}
-
-impl CallCollector {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Records the literal name of every method, nullsafe and static call under root.
-    pub fn collect(&mut self, root: &Node<'_>) {
-        nodewalk::inspect(root, &mut |node| {
-            let method = match node {
-                Node::ExprMethodCall(call) => call.method.as_ref(),
-                Node::ExprNullsafeMethodCall(call) => call.method.as_ref(),
-                Node::ExprStaticCall(call) => call.call.as_ref(),
-                _ => return true,
-            };
-            if let Some(name) = identifier_name(method) {
-                self.names.insert(name.to_lowercase());
-            }
-            true
-        });
-    }
-
-    /// Folds in a collector of other files.
-    pub fn merge(&mut self, other: CallCollector) {
-        self.names.extend(other.names);
-    }
-
-    fn is_called(&self, lower_name: &str) -> bool {
-        self.names.contains(lower_name)
-    }
-}
-
-/// Removes empty class methods no parent, interface or caller requires.
+/// Removes empty class methods no parent or interface requires.
 #[derive(Default)]
 pub struct RemoveEmptyClassMethod {
     signatures: Option<Arc<Collector>>,
-    calls: Option<Arc<CallCollector>>,
     treat_classes_as_final: bool,
     unknown_missing: bool,
 }
 
 impl RemoveEmptyClassMethod {
-    /// Without project-wide knowledge: keeps every public method and every
-    /// method of a class that extends or implements anything.
+    /// Without project-wide knowledge: keeps every method of a class that extends or implements anything.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Reads ancestors from the scanned class signatures and callers from the
-    /// project-wide method call names.
-    pub fn with_collectors(signatures: Arc<Collector>, calls: Arc<CallCollector>) -> Self {
+    /// Reads ancestors from the scanned class signatures.
+    pub fn with_collector(signatures: Arc<Collector>) -> Self {
         RemoveEmptyClassMethod {
             signatures: Some(signatures),
-            calls: Some(calls),
             ..Self::default()
         }
     }
@@ -113,11 +71,8 @@ impl RemoveEmptyClassMethod {
         let is_final = has_class_modifier(class, "final") || class.name.is_none() || self.treat_classes_as_final;
         let candidate = Candidate {
             is_final,
-            is_anonymous: class.name.is_none(),
             is_attribute_class: has_attribute(class, "attribute"),
-            is_controller: extends_controller(class),
             references: References::collect(statements),
-            calls: self.calls.as_deref(),
         };
         let removed: std::vec::Vec<bool> = statements
             .iter()
@@ -244,16 +199,13 @@ fn leading_whitespace<'a>(arena: &'a Arena, own: &php_parser::token::Token<'a>) 
 }
 
 /// What decides whether an empty method of one class can go.
-struct Candidate<'c> {
+struct Candidate {
     is_final: bool,
-    is_anonymous: bool,
     is_attribute_class: bool,
-    is_controller: bool,
     references: References,
-    calls: Option<&'c CallCollector>,
 }
 
-impl Candidate<'_> {
+impl Candidate {
     /// Whether a method is empty, plain and unreachable from outside the class.
     fn is_removable(&self, statement: &Node<'_>, method: &StmtClassMethod<'_>) -> bool {
         let Some(Node::StmtStmtList(body)) = method.stmt.as_ref() else {
@@ -303,87 +255,8 @@ impl Candidate<'_> {
         if is_private {
             return true;
         }
-        if !self.is_final {
-            return false;
-        }
-        if is_protected {
-            return true;
-        }
-        // an anonymous class instance escapes as an argument, return value or
-        // callable, so its public methods are called from outside
-        if self.is_anonymous {
-            return false;
-        }
-        // a controller action documented by an annotation is routed to by it
-        if self.is_controller && has_generic_tag(&doc_comment) {
-            return false;
-        }
-        self.calls.is_some_and(|calls| !calls.is_called(&lower_name))
+        is_protected && self.is_final
     }
-}
-
-/// The tags PHPStan's doc parser reads into a value of their own, past an
-/// optional phpstan-, psalm- or phan- prefix; any other tag is generic.
-const TYPED_TAGS: &[&str] = &[
-    "param",
-    "var",
-    "return",
-    "throws",
-    "mixin",
-    "deprecated",
-    "property",
-    "property-read",
-    "property-write",
-    "method",
-    "template",
-    "template-covariant",
-    "template-contravariant",
-    "extends",
-    "implements",
-    "use",
-    "template-extends",
-    "template-implements",
-    "template-use",
-    "param-out",
-    "self-out",
-    "this-out",
-    "require-extends",
-    "require-implements",
-    "sealed",
-    "pure-unless-callable-is-impure",
-    "param-immediately-invoked-callable",
-    "param-later-invoked-callable",
-    "param-closure-this",
-    "assert",
-    "assert-if-true",
-    "assert-if-false",
-    "type",
-    "import-type",
-];
-
-/// Whether the doc comment carries a tag PHPStan's doc parser keeps generic.
-fn has_generic_tag(doc_comment: &str) -> bool {
-    let mut rest = doc_comment;
-    while let Some(at) = rest.find('@') {
-        rest = &rest[at + 1..];
-        if !rest.starts_with(|character: char| character.is_ascii_alphabetic()) {
-            continue;
-        }
-        let end = rest
-            .find(|character: char| !(character.is_ascii_alphanumeric() || matches!(character, '_' | '\\' | '-')))
-            .unwrap_or(rest.len());
-        let mut tag = rest[..end].to_lowercase();
-        rest = &rest[end..];
-        for prefix in ["phpstan-", "psalm-", "phan-"] {
-            if let Some(stripped) = tag.strip_prefix(prefix) {
-                tag = stripped.to_string();
-            }
-        }
-        if !TYPED_TAGS.contains(&tag.as_str()) {
-            return true;
-        }
-    }
-    false
 }
 
 /// The doc comment ahead of a method, and none when a plain comment sits there
@@ -399,14 +272,6 @@ fn leading_doc_comment(statement: &Node<'_>) -> Option<String> {
         }
     }
     (nodewalk::comment_text(statement) == nodewalk::token_comments(leading)).then_some(doc_comment)
-}
-
-/// Whether the parent's name ends with Controller or Presenter.
-fn extends_controller(class: &StmtClass<'_>) -> bool {
-    class.extends.as_ref().is_some_and(|extends| {
-        let name = nodewalk::token_text(extends);
-        name.ends_with("Controller") || name.ends_with("Presenter")
-    })
 }
 
 /// Whether the class carries an attribute of the given lowercased short name.
@@ -484,7 +349,7 @@ fn is_identifier(node: Option<&Node<'_>>) -> bool {
 mod tests {
     use std::sync::Arc;
 
-    use super::{CallCollector, RemoveEmptyClassMethod};
+    use super::RemoveEmptyClassMethod;
     use rustor_base::classsignature::Collector;
     use rustor_base::testing::{assert_rule, with_root};
 
@@ -492,26 +357,24 @@ mod tests {
         assert_rule(&RemoveEmptyClassMethod::new(), source, expected);
     }
 
-    fn with_collectors(source: &str, unknown_missing: bool) -> RemoveEmptyClassMethod {
+    fn with_collector(source: &str, unknown_missing: bool) -> RemoveEmptyClassMethod {
         let mut signatures = Collector::new();
-        let mut calls = CallCollector::new();
         with_root(source, |_, root| {
             signatures.collect(root);
-            calls.collect(root);
         });
-        let mut rule = RemoveEmptyClassMethod::with_collectors(Arc::new(signatures), Arc::new(calls));
+        let mut rule = RemoveEmptyClassMethod::with_collector(Arc::new(signatures));
         if unknown_missing {
             rule.take_unknown_classes_as_missing();
         }
         rule
     }
 
-    fn assert_with_collectors(source: &str, expected: &str) {
-        assert_rule(&with_collectors(source, false), source, expected);
+    fn assert_with_collector(source: &str, expected: &str) {
+        assert_rule(&with_collector(source, false), source, expected);
     }
 
     fn assert_taking_unknown_classes_as_missing(source: &str, expected: &str) {
-        assert_rule(&with_collectors(source, true), source, expected);
+        assert_rule(&with_collector(source, true), source, expected);
     }
 
     #[test]
@@ -618,7 +481,7 @@ final class ControllerFactoryTest
             ->willReturn([$nonCrudController, 'index']);
     }
 }"#;
-        assert_with_collectors(source, source);
+        assert_with_collector(source, source);
     }
 
     #[test]
@@ -780,13 +643,13 @@ $object = new class {
     #[test]
     fn keeps_empty_magic_methods_of_a_null_object() {
         let source = "<?php\nfinal class SomeClass\n{\n    public function __call($name, $arguments)\n    {\n    }\n\n    public static function __callStatic($name, $arguments)\n    {\n    }\n\n    public function __get($name)\n    {\n    }\n\n    public function __set($name, $value)\n    {\n    }\n\n    public function __unset($name)\n    {\n    }\n}";
-        assert_with_collectors(source, source);
+        assert_with_collector(source, source);
     }
 
     #[test]
     fn keeps_an_empty_magic_set_of_a_read_only_class() {
         let source = "<?php\nfinal class SomeClass\n{\n    private array $values = ['host' => 'localhost'];\n\n    public function __get(string $name)\n    {\n        return $this->values[$name] ?? null;\n    }\n\n    public function __set(string $name, $value)\n    {\n    }\n}";
-        assert_with_collectors(source, source);
+        assert_with_collector(source, source);
     }
 
     #[test]
@@ -814,40 +677,30 @@ $object = new class {
     }
 
     #[test]
-    fn drops_an_empty_public_method_nothing_calls() {
-        assert_with_collectors(
-            "<?php\nfinal class SomeClass\n{\n    /**\n     * @param int $value\n     */\n    public function prepare($value)\n    {\n    }\n\n    public function run()\n    {\n        return 1;\n    }\n}",
-            "<?php\nfinal class SomeClass\n{\n    public function run()\n    {\n        return 1;\n    }\n}",
-        );
-    }
-
-    #[test]
-    fn keeps_an_empty_public_method_called_by_name_elsewhere() {
-        assert_with_collectors(
-            "<?php\nfinal class SomeClass\n{\n    public function prepare()\n    {\n    }\n}\n\nfunction run(SomeClass $someClass)\n{\n    $someClass->prepare();\n}",
-            "<?php\nfinal class SomeClass\n{\n    public function prepare()\n    {\n    }\n}\n\nfunction run(SomeClass $someClass)\n{\n    $someClass->prepare();\n}",
-        );
+    fn keeps_an_empty_public_method_nothing_calls() {
+        let source = "<?php\nfinal class SomeClass\n{\n    /**\n     * @param int $value\n     */\n    public function prepare($value)\n    {\n    }\n}";
+        assert_with_collector(source, source);
     }
 
     #[test]
     fn drops_an_empty_method_no_scanned_parent_declares_keeps_the_override() {
-        assert_with_collectors(
-            "<?php\nfinal class SomeClass extends ParentClass\n{\n    public function run()\n    {\n    }\n\n    public function prepare()\n    {\n    }\n}\n\nclass ParentClass\n{\n    public function run()\n    {\n        echo 1;\n    }\n}",
-            "<?php\nfinal class SomeClass extends ParentClass\n{\n    public function run()\n    {\n    }\n}\n\nclass ParentClass\n{\n    public function run()\n    {\n        echo 1;\n    }\n}",
+        assert_with_collector(
+            "<?php\nfinal class SomeClass extends ParentClass\n{\n    protected function run()\n    {\n    }\n\n    protected function prepare()\n    {\n    }\n}\n\nclass ParentClass\n{\n    protected function run()\n    {\n        echo 1;\n    }\n}",
+            "<?php\nfinal class SomeClass extends ParentClass\n{\n    protected function run()\n    {\n    }\n}\n\nclass ParentClass\n{\n    protected function run()\n    {\n        echo 1;\n    }\n}",
         );
     }
 
     #[test]
     fn keeps_an_empty_method_of_a_class_whose_parent_is_unknown() {
-        assert_with_collectors(
-            "<?php\nfinal class SomeClass extends UnknownParent\n{\n    public function prepare()\n    {\n    }\n}",
-            "<?php\nfinal class SomeClass extends UnknownParent\n{\n    public function prepare()\n    {\n    }\n}",
+        assert_with_collector(
+            "<?php\nfinal class SomeClass extends UnknownParent\n{\n    protected function prepare()\n    {\n    }\n}",
+            "<?php\nfinal class SomeClass extends UnknownParent\n{\n    protected function prepare()\n    {\n    }\n}",
         );
     }
 
     #[test]
     fn keeps_a_documented_constructor_of_an_attribute_class() {
-        assert_with_collectors(
+        assert_with_collector(
             "<?php\n#[\\Attribute]\nfinal class SomeAttribute\n{\n    /**\n     * @param string $name\n     */\n    public function __construct()\n    {\n    }\n}",
             "<?php\n#[\\Attribute]\nfinal class SomeAttribute\n{\n    /**\n     * @param string $name\n     */\n    public function __construct()\n    {\n    }\n}",
         );
@@ -856,7 +709,7 @@ $object = new class {
     #[test]
     fn drops_an_empty_method_of_a_class_whose_parent_does_not_exist() {
         assert_taking_unknown_classes_as_missing(
-            "<?php\nfinal class SomeClass extends MissingParent\n{\n    public function prepare()\n    {\n    }\n}",
+            "<?php\nfinal class SomeClass extends MissingParent\n{\n    protected function prepare()\n    {\n    }\n}",
             "<?php\nfinal class SomeClass extends MissingParent\n{\n}",
         );
     }
@@ -870,11 +723,10 @@ $object = new class {
     }
 
     #[test]
-    fn keeps_a_presenter_action_with_a_generic_annotation_drops_one_with_a_typed_tag() {
-        assert_taking_unknown_classes_as_missing(
-            "<?php\nfinal class SomePresenter extends Presenter\n{\n    /**\n     * @User(secured)\n     */\n    public function keep()\n    {\n    }\n\n    /**\n     * @param int $one\n     */\n    public function drop($one)\n    {\n    }\n}",
-            "<?php\nfinal class SomePresenter extends Presenter\n{\n    /**\n     * @User(secured)\n     */\n    public function keep()\n    {\n    }\n}",
-        );
+    fn keeps_an_empty_public_presenter_method() {
+        let source =
+            "<?php\nfinal class SomePresenter extends Presenter\n{\n    public function letItGo()\n    {\n    }\n}";
+        assert_taking_unknown_classes_as_missing(source, source);
     }
 
     #[test]

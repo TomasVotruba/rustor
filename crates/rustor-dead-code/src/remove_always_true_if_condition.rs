@@ -185,7 +185,19 @@ struct Flow<'m, 't, 'a> {
 impl Flow<'_, '_, '_> {
     /// Whether the flow pass proves the expression of the if condition true, and Rector trusts its parts.
     fn proves(&self, if_node: &StmtIf<'_>, expr: &Node<'_>) -> bool {
-        if !self.types.get(expr).is_some_and(|proven| proven.is(&Atom::True)) {
+        let mut value = expr;
+        let mut expected = Atom::True;
+        while let Node::ExprBooleanNot(not) = value
+            && let Some(negated) = &not.expr
+        {
+            value = negated;
+            expected = if expected == Atom::True {
+                Atom::False
+            } else {
+                Atom::True
+            };
+        }
+        if !self.types.get(value).is_some_and(|proven| proven.is(&expected)) {
             return false;
         }
         let enclosing_loop = self.loops.get(&address(if_node));
@@ -653,9 +665,27 @@ final class Cache
     }
 
     #[test]
+    fn unwraps_the_negation_of_a_proven_false() {
+        check(
+            "<?php\nfunction run(bool $other)\n{\n    $valid = false;\n    if (! $valid) {\n        echo 1;\n    }\n    if (! $valid && $other) {\n        echo 2;\n    }\n    if (! $other) {\n        echo 3;\n    }\n}",
+            "<?php\nfunction run(bool $other)\n{\n    $valid = false;\n    echo 1;\n    if ($other) {\n        echo 2;\n    }\n    if (! $other) {\n        echo 3;\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn unwraps_the_condition_next_to_a_closure_with_an_include() {
+        check(
+            "<?php\nfunction run()\n{\n    $flag = true;\n    $load = function () { include 'config.php'; };\n    if ($flag) {\n        echo 1;\n    }\n}",
+            "<?php\nfunction run()\n{\n    $flag = true;\n    $load = function () { include 'config.php'; };\n    echo 1;\n}",
+        );
+    }
+
+    #[test]
     fn keeps_a_variable_written_behind_the_back() {
         for write in [
             "include 'config.php';",
+            "$load = function () use (&$flag) { include 'config.php'; }; $load();",
+            "run(function () use (&$flag) { include 'config.php'; });",
             "extract($options);",
             "$$name = false;",
             "$change = function () use (&$flag) { $flag = false; }; $change();",

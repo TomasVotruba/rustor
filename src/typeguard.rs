@@ -213,6 +213,7 @@ class Other
             rule: Box::new(AddPrivateMethodDimFetchArrayParamType::with_registry(
                 None,
                 Arc::clone(&registry),
+                Arc::default(),
             )),
             classes: Arc::new(classes.iter().map(ToString::to_string).collect()),
             registry,
