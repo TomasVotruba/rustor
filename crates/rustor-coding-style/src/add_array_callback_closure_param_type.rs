@@ -252,6 +252,12 @@ impl Rule for AddArrayCallbackClosureParamType {
             };
             let mut decisions = Decisions::new();
             typer.walk_scope(std::slice::from_ref(root), true, None, false, None, &mut decisions);
+            if self
+                .php_version
+                .is_some_and(|version| version.less(&Version::new(8, 0)))
+            {
+                decisions.retain(|_, change| !matches!(change, Change::Type(type_name) if type_name.contains('|')));
+            }
             if decisions.is_empty() {
                 return changed;
             }
@@ -2083,6 +2089,56 @@ mod tests {
             let actual = rustor_base::testing::apply_and_print(rule, source);
             assert_eq!(&actual, expected, "{name}");
         }
+    }
+
+    #[test]
+    fn leaves_out_unions_before_php80() {
+        let method = |types: [&str; 3]| {
+            format!(
+                r#"<?php
+final class SomeMock
+{{
+    /**
+     * @param array<string|array{{cmd: string}}> $expectations
+     */
+    public function expects(array $expectations): array
+    {{
+        return array_map(static function ({}$expect): array {{
+            return is_string($expect) ? ['cmd' => $expect] : $expect;
+        }}, $expectations);
+    }}
+
+    public function keys(array $items): array
+    {{
+        return array_map(static function ({}$key): string {{
+            return (string) $key;
+        }}, array_keys($items));
+    }}
+
+    /**
+     * @param string[] $names
+     */
+    public function names(array $names): array
+    {{
+        return array_map(static function ({}$name): string {{
+            return trim($name);
+        }}, $names);
+    }}
+}}"#,
+                types[0], types[1], types[2]
+            )
+        };
+        let source = method(["", "", ""]);
+        let rule = |version| {
+            let collector = Arc::new(rustor_base::testing::collector(&[&source]));
+            AddArrayCallbackClosureParamType::with_collector(Some(version), collector)
+        };
+
+        let before = rule(Version::new(7, 2));
+        assert_rule(&before, &source, &method(["", "", "string "]));
+
+        let after = rule(Version::new(8, 0));
+        assert_rule(&after, &source, &method(["string|array ", "int|string ", "string "]));
     }
 
     #[test]
