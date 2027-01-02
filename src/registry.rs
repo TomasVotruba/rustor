@@ -33,7 +33,6 @@ enum Data {
     Constants,
     Providers,
     Registry,
-    MethodCallNames,
     DoctrineColumns,
     Enums,
     Mocks,
@@ -41,13 +40,12 @@ enum Data {
     ReflectionWrites,
 }
 
-const DATA: [Data; 11] = [
+const DATA: [Data; 10] = [
     Data::Signatures,
     Data::Parents,
     Data::Constants,
     Data::Providers,
     Data::Registry,
-    Data::MethodCallNames,
     Data::DoctrineColumns,
     Data::Enums,
     Data::Mocks,
@@ -86,7 +84,6 @@ pub struct ProjectCollector {
     constants: ConstantCollector,
     providers: DataProviderCollector,
     registry: Registry,
-    method_call_names: remove_empty_class_method::CallCollector,
     doctrine_columns: ColumnCollector,
     enums: EnumCollector,
     mocks: mock::Collector,
@@ -111,7 +108,6 @@ impl ProjectCollector {
             constants: ConstantCollector::default(),
             providers: DataProviderCollector::default(),
             registry: Registry::default(),
-            method_call_names: remove_empty_class_method::CallCollector::default(),
             doctrine_columns: ColumnCollector::default(),
             enums: EnumCollector::default(),
             mocks: mock::Collector::default(),
@@ -157,9 +153,6 @@ impl ProjectCollector {
         if needs.has(Data::Registry) {
             self.registry.collect(root);
         }
-        if needs.has(Data::MethodCallNames) {
-            self.method_call_names.collect(root);
-        }
         if needs.has(Data::DoctrineColumns) {
             self.doctrine_columns.collect(root);
         }
@@ -184,7 +177,6 @@ impl ProjectCollector {
         self.constants.merge(other.constants);
         self.providers.merge(other.providers);
         self.registry.merge(other.registry);
-        self.method_call_names.merge(other.method_call_names);
         self.doctrine_columns.merge(other.doctrine_columns);
         self.enums.merge(other.enums);
         self.mocks.merge(other.mocks);
@@ -201,7 +193,6 @@ impl ProjectCollector {
             constants: Arc::new(self.constants),
             providers: Arc::new(self.providers),
             registry: Arc::new(self.registry),
-            method_call_names: Arc::new(self.method_call_names),
             doctrine_columns: Arc::new(self.doctrine_columns),
             enums: Arc::new(self.enums),
             mocks: Arc::new(self.mocks),
@@ -222,7 +213,6 @@ pub struct ProjectData {
     constants: Arc<ConstantCollector>,
     providers: Arc<DataProviderCollector>,
     registry: Arc<Registry>,
-    method_call_names: Arc<remove_empty_class_method::CallCollector>,
     doctrine_columns: Arc<ColumnCollector>,
     enums: Arc<EnumCollector>,
     mocks: Arc<mock::Collector>,
@@ -281,7 +271,6 @@ impl ProjectData {
             Data::Constants => Arc::strong_count(&self.constants),
             Data::Providers => Arc::strong_count(&self.providers),
             Data::Registry => Arc::strong_count(&self.registry),
-            Data::MethodCallNames => Arc::strong_count(&self.method_call_names),
             Data::DoctrineColumns => Arc::strong_count(&self.doctrine_columns),
             Data::Enums => Arc::strong_count(&self.enums),
             Data::Mocks => Arc::strong_count(&self.mocks),
@@ -314,10 +303,6 @@ impl ProjectData {
 
     pub(crate) fn registry(&self) -> Arc<Registry> {
         self.read(Data::Registry, &self.registry)
-    }
-
-    fn method_call_names(&self) -> Arc<remove_empty_class_method::CallCollector> {
-        self.read(Data::MethodCallNames, &self.method_call_names)
     }
 
     fn doctrine_columns(&self) -> Arc<ColumnCollector> {
@@ -572,7 +557,7 @@ pub fn dead_code_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(remove_unused_private_property::RemoveUnusedPrivateProperty),
         Box::new(treated_as_final!(
             data,
-            remove_empty_class_method::RemoveEmptyClassMethod::with_collectors(signatures(), data.method_call_names(),)
+            remove_empty_class_method::RemoveEmptyClassMethod::with_collector(signatures())
         )),
         Box::new(remove_construct_return_value::RemoveConstructReturnValue::new()),
         Box::new(remove_dead_loop::RemoveDeadLoop::new()),
