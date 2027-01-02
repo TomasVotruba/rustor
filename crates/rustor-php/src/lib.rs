@@ -85,7 +85,6 @@ pub mod ord_single_byte;
 pub mod parenthesize_nested_ternary;
 pub mod parse_str_with_result_argument;
 pub mod php4_constructor_to_construct;
-pub mod pow_to_exp;
 pub mod preg_replace_e_modifier_to_callback;
 pub mod random_function;
 pub mod readonly_anonymous_class;
