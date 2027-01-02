@@ -5,6 +5,8 @@
 //! takes a Generator, which assertCount() rejects, so it is only unwrapped when
 //! the argument is proven an object of another class; `->count()` only when the
 //! receiver is proven Countable.
+//!
+//! Comparing two counts, `assertSame(count($a), count($b))`, is kept, as it reads better.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -16,7 +18,7 @@ use rustor_base::classsignature::Collector;
 use rustor_base::rector::{FileContext, Rule};
 use rustor_base::rule::internal::callarg::positional_arguments;
 use rustor_base::rule::internal::funccall;
-use rustor_base::rule::internal::nodeutil::identifier_name;
+use rustor_base::rule::internal::nodeutil::{identifier_name, text};
 use rustor_base::rule::internal::nodewalk::{
     comment_text, inspect_mut, leading_token, set_leading_trivia, token_comments,
 };
@@ -153,7 +155,7 @@ fn decide(
         let Some(positional) = positional_arguments(arguments) else {
             return;
         };
-        if positional.len() < 2 {
+        if positional.len() < 2 || positional[0].expr.as_ref().is_some_and(|expr| is_count_call(expr)) {
             return;
         }
         let Some(counted) = positional[1]
@@ -171,6 +173,21 @@ fn decide(
         }
     });
     decisions
+}
+
+/// Whether an expression is a call of `count()`, `sizeof()`, `iterator_count()` or `->count()`.
+fn is_count_call(expr: &Node<'_>) -> bool {
+    match expr {
+        Node::ExprFunctionCall(call) => funccall::single_name_part(call.function.as_ref()).is_some_and(|part| {
+            ["count", "sizeof", "iterator_count"]
+                .iter()
+                .any(|name| text(part.value).eq_ignore_ascii_case(name))
+        }),
+        Node::ExprMethodCall(call) => {
+            identifier_name(call.method.as_ref()).is_some_and(|name| name.eq_ignore_ascii_case("count"))
+        }
+        _ => false,
+    }
 }
 
 /// What a count expression counts, when assertCount() counts it the same way.
@@ -290,6 +307,15 @@ mod tests {
             &AssertCompareOnCountableWithMethodToAssertCount::new(),
             "<?php\nfinal class UnknownTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test($collection)\n    {\n        $this->assertSame(5, $collection->count());\n    }\n}",
             "<?php\nfinal class UnknownTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test($collection)\n    {\n        $this->assertSame(5, $collection->count());\n    }\n}",
+        );
+    }
+
+    #[test]
+    fn keeps_a_count_on_both_sides() {
+        assert_rule(
+            &AssertCompareOnCountableWithMethodToAssertCount::new(),
+            "<?php\nclass Collection implements \\Countable\n{\n    public function count(): int\n    {\n        return 0;\n    }\n}\nfinal class CountsTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test(array $first, array $second, Collection $collection)\n    {\n        $this->assertSame(count($first), count($second));\n        $this->assertNotSame(count($first), count($second));\n        $this->assertEquals(sizeof($first), sizeof($second), 'message');\n        self::assertSame($collection->count(), count($second));\n        self::assertSame(count($first), $collection->count());\n    }\n}",
+            "<?php\nclass Collection implements \\Countable\n{\n    public function count(): int\n    {\n        return 0;\n    }\n}\nfinal class CountsTest extends \\PHPUnit\\Framework\\TestCase\n{\n    public function test(array $first, array $second, Collection $collection)\n    {\n        $this->assertSame(count($first), count($second));\n        $this->assertNotSame(count($first), count($second));\n        $this->assertEquals(sizeof($first), sizeof($second), 'message');\n        self::assertSame($collection->count(), count($second));\n        self::assertSame(count($first), $collection->count());\n    }\n}",
         );
     }
 
