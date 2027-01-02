@@ -561,6 +561,75 @@ final class Handler extends ParentHandler
     }
 
     #[test]
+    fn keeps_a_property_protected_when_the_parent_writes_it_on_a_child_object() {
+        let source = r"<?php
+trait Resets
+{
+    public function reset($key)
+    {
+        $key->exponent = null;
+    }
+}
+
+abstract class KeyLoader
+{
+    use Resets;
+
+    public static function load(string $modulus): static
+    {
+        $key = new static();
+        $key->modulus = $modulus;
+
+        return $key;
+    }
+}
+
+final class Key extends KeyLoader
+{
+    protected $modulus;
+
+    protected $exponent;
+}";
+        check(source, source);
+    }
+
+    #[test]
+    fn narrows_a_property_only_the_class_and_its_trait_read_on_an_object() {
+        check(
+            r"<?php
+trait Compares
+{
+    public function equals(self $other)
+    {
+        return $other->value === 1;
+    }
+}
+
+final class Handler
+{
+    use Compares;
+
+    protected $value;
+}",
+            r"<?php
+trait Compares
+{
+    public function equals(self $other)
+    {
+        return $other->value === 1;
+    }
+}
+
+final class Handler
+{
+    use Compares;
+
+    private $value;
+}",
+        );
+    }
+
+    #[test]
     fn keeps_a_static_property_protected_when_the_parent_writes_it_through_the_class_name() {
         let source = r"<?php
 abstract class ParentHandler
