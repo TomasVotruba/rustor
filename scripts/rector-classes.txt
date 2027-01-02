@@ -608,7 +608,6 @@ pest-to-equal-to-to-be Rector\Pest\CodeQuality\Rector\MethodCall\ToEqualToToBeRe
 pest-uses-compact-to-printer-compact Rector\Pest\Pest30\Rector\Expression\UsesCompactToPrinterCompactRector
 pest-uses-to-pest-extend Rector\Pest\CodeQuality\Rector\Expression\UsesToPestExtendRector
 php4-constructor-to-construct Rector\Php70\Rector\ClassMethod\Php4ConstructorRector
-pow-to-exp Rector\Php56\Rector\FuncCall\PowToExpRector
 prefer-phpunit-self-call Rector\PHPUnit\CodeQuality\Rector\Class_\PreferPHPUnitSelfCallRector
 prefer-phpunit-this-call Rector\PHPUnit\CodeQuality\Rector\Class_\PreferPHPUnitThisCallRector
 prefer-tests-with-camel-case Rector\PHPUnit\CodeQuality\Rector\Class_\PreferTestsWithCamelCaseRector

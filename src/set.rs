@@ -477,7 +477,6 @@ const PHP_VERSION_BASED: &[&str] = &[
     "get-called-class-to-self-class",
     "get-called-class-to-static-class",
     "static-to-self-on-final-class",
-    "pow-to-exp",
     "php4-constructor-to-construct",
     "isset-array-dim-ternary-to-null-coalesce",
     "isset-variable-ternary-to-null-coalesce",
@@ -626,9 +625,6 @@ const PHP55: &[&str] = &[
     "get-called-class-to-static-class",
     "static-to-self-on-final-class",
 ];
-
-/// Rector set `php56`.
-const PHP56: &[&str] = &["pow-to-exp"];
 
 /// Rector set `php70`.
 const PHP70: &[&str] = &[
@@ -1309,7 +1305,6 @@ pub const SETS: &[(&str, &[&str])] = &[
     ("php53", PHP53),
     ("php54", PHP54),
     ("php55", PHP55),
-    ("php56", PHP56),
     ("php70", PHP70),
     ("php71", PHP71),
     ("php72", PHP72),

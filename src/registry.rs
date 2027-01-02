@@ -1906,7 +1906,6 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
         Box::new(
             php4_constructor_to_construct::Php4ConstructorToConstruct::with_registry(data.php_version, registry()),
         ),
-        Box::new(pow_to_exp::PowToExp::new(data.php_version)),
         Box::new(data.php_version.map_or_else(
             preg_replace_e_modifier_to_callback::PregReplaceEModifierToCallback::new,
             preg_replace_e_modifier_to_callback::PregReplaceEModifierToCallback::with_version,

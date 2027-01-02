@@ -254,7 +254,6 @@ php-version-based PregReplaceEModifierRector
 php-version-based GetCalledClassToSelfClassRector
 php-version-based GetCalledClassToStaticClassRector
 php-version-based StaticToSelfOnFinalClassRector
-php-version-based PowToExpRector
 php-version-based Php4ConstructorRector
 php-version-based TernaryToNullCoalescingRector
 php-version-based RandomFunctionRector
