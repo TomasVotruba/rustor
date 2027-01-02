@@ -59,6 +59,7 @@ impl Rule for ForeachToArrayFindKey {
             context.arena,
             root,
             &types,
+            self.signatures.as_deref(),
             &Shape {
                 function: "array_find_key",
                 initial: "null",

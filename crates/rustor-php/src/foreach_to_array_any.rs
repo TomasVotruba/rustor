@@ -59,6 +59,7 @@ impl Rule for ForeachToArrayAny {
             context.arena,
             root,
             &types,
+            self.signatures.as_deref(),
             &Shape {
                 function: "array_any",
                 initial: "false",
@@ -73,9 +74,12 @@ impl Rule for ForeachToArrayAny {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::ForeachToArrayAny;
     use php_parser::version::Version;
-    use rustor_base::testing::assert_rule;
+    use rustor_base::classsignature::Collector;
+    use rustor_base::testing::{assert_rule, with_root};
 
     fn check(source: &str, expected: &str) {
         assert_rule(&ForeachToArrayAny::new(), source, expected);
@@ -968,5 +972,96 @@ function run(array $animals)
     return false;
 }";
         assert_rule(&ForeachToArrayAny::with_version(Version::new(8, 3)), source, source);
+    }
+
+    /// The arrow function would count in its own copy of the variable.
+    #[test]
+    fn keeps_a_variable_the_condition_passes_by_reference() {
+        let source = r"<?php
+final class SkipVariablePassedByReference
+{
+    public function run(array $items, int $counter)
+    {
+        $found = false;
+        foreach ($items as $item) {
+            if ($this->isMatch($item, $counter)) {
+                $found = true;
+                break;
+            }
+        }
+
+        return $found;
+    }
+
+    public function earlyReturn(array $items, int $counter): bool
+    {
+        foreach ($items as $item) {
+            if (self::isStaticMatch($item, counter: $counter)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isMatch($item, int &$counter): bool
+    {
+        return ++$counter > 2;
+    }
+
+    private static function isStaticMatch($item, int &$counter): bool
+    {
+        return ++$counter > 2;
+    }
+}";
+        check_with_signatures(source, source);
+    }
+
+    #[test]
+    fn folds_a_condition_passing_a_variable_by_value() {
+        check_with_signatures(
+            r"<?php
+final class PassedByValue
+{
+    public function run(array $items, int $limit): bool
+    {
+        foreach ($items as $item) {
+            if ($this->isMatch($item, $limit)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function isMatch($item, int $limit): bool
+    {
+        return $item > $limit;
+    }
+}",
+            r"<?php
+final class PassedByValue
+{
+    public function run(array $items, int $limit): bool
+    {
+        return array_any($items, fn($item) => $this->isMatch($item, $limit));
+    }
+
+    private function isMatch($item, int $limit): bool
+    {
+        return $item > $limit;
+    }
+}",
+        );
+    }
+
+    fn check_with_signatures(source: &str, expected: &str) {
+        let mut collector = Collector::new();
+        with_root(source, |_, root| collector.collect(root));
+        assert_rule(
+            &ForeachToArrayAny::new().with_signatures(Arc::new(collector)),
+            source,
+            expected,
+        );
     }
 }
