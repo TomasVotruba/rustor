@@ -8,7 +8,8 @@ use php_parser::visitor::walk::walk;
 
 use crate::funccall::single_name_part;
 use crate::nodeutil::{identifier_name, node_id, text};
-use crate::variablescope::has_hidden_access;
+use crate::nodewalk::inspect;
+use crate::variablescope::{has_hidden_access, has_hidden_access_in_scope};
 
 #[derive(Default)]
 pub struct Facts<'a> {
@@ -36,6 +37,24 @@ pub struct Facts<'a> {
     checked_calls: HashSet<String>,
 }
 
+/// Whether the code may write its variables by a name the parser cannot see. An include of a nested function writes the
+/// variables of that function, unless a closure takes some by reference.
+fn may_retype_unseen(node: &Node<'_>) -> bool {
+    let mut found = has_hidden_access_in_scope(node);
+    inspect(node, &mut |node| {
+        if let Node::ExprClosure(closure) = node {
+            found |= closure
+                .uses
+                .iter()
+                .flatten()
+                .any(|used| matches!(used, Node::ExprClosureUse(used) if used.ampersand_tkn.is_some()))
+                && has_hidden_access(node);
+        }
+        !found
+    });
+    found
+}
+
 impl<'a> Facts<'a> {
     pub fn collect<'t>(nodes: impl Iterator<Item = &'t Node<'a>>) -> Self
     where
@@ -43,7 +62,7 @@ impl<'a> Facts<'a> {
     {
         let mut facts = Facts::default();
         for node in nodes {
-            facts.opaque |= has_hidden_access(node);
+            facts.opaque |= may_retype_unseen(node);
             walk(node, &mut |node| facts.read(node));
         }
         facts
@@ -63,7 +82,7 @@ impl<'a> Facts<'a> {
             Node::StmtNamespace(namespace) => namespace.stmts.as_deref(),
             _ => {
                 walk(node, &mut |node| self.read(node));
-                self.opaque |= !self.variables.is_empty() && has_hidden_access(node);
+                self.opaque |= !self.variables.is_empty() && may_retype_unseen(node);
                 return;
             }
         };
