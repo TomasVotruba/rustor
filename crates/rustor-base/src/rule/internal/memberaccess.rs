@@ -33,6 +33,8 @@ struct ClassMembers {
     traits: std::vec::Vec<String>,
     declared: HashSet<Member>,
     accessed: HashSet<Member>,
+    /// The properties reached on another object than `$this`, e.g. `$child->name`.
+    object_properties: HashSet<String>,
     /// The kinds reached by a computed name, so any member of them: a property by `$this->{$expr}`, a method by
     /// `$this->$name()`.
     computed: HashSet<Kind>,
@@ -48,6 +50,11 @@ impl ClassMembers {
 
     fn reaches(&self, kind: Kind, member_name: &str) -> bool {
         self.computed.contains(&kind) || self.accessed.contains(&new_member(kind, member_name))
+    }
+
+    /// Like [`Self::reaches`], also on any object, which may be one of a child class.
+    fn reaches_on_any_object(&self, kind: Kind, member_name: &str) -> bool {
+        self.reaches(kind, member_name) || kind == Kind::Property && self.object_properties.contains(member_name)
     }
 }
 
@@ -121,8 +128,8 @@ impl Collector {
     }
 
     /// Whether a class above class_fqn - or a trait such a class uses - reaches
-    /// the member on itself, and whether every ancestor and trait in the chain
-    /// was collected and unambiguous.
+    /// the member on itself, or a property on any object, and whether every
+    /// ancestor and trait in the chain was collected and unambiguous.
     pub fn ancestor_touches(&self, class_fqn: &str, kind: Kind, member_name: &str) -> (bool, bool) {
         let Some(members) = self.lookup(class_fqn) else {
             return (false, false);
@@ -133,10 +140,12 @@ impl Collector {
             let Some(parent_members) = self.lookup(&parent_fqn) else {
                 return (false, false);
             };
-            if parent_members.reaches(kind, member_name) {
+            if parent_members.reaches_on_any_object(kind, member_name) {
                 return (true, true);
             }
-            let (touched, resolvable) = self.trait_touches(&parent_fqn, kind, member_name);
+            let (touched, resolvable) = self.walk_traits(&parent_fqn, &|trait_members| {
+                trait_members.declares(kind, member_name) || trait_members.reaches_on_any_object(kind, member_name)
+            });
             if touched || !resolvable {
                 return (touched, resolvable);
             }
@@ -335,7 +344,7 @@ impl Collector {
     }
 }
 
-/// Records a member a body reaches on `$this`, `self` or `static`.
+/// Records a member a body reaches on `$this`, `self` or `static`, or a property on another object.
 fn record_access(members: &mut ClassMembers, node: &Node<'_>) {
     match node {
         Node::ExprPropertyFetch(fetch) if is_this_variable(fetch.var.as_ref()) => {
@@ -344,6 +353,8 @@ fn record_access(members: &mut ClassMembers, node: &Node<'_>) {
         Node::ExprNullsafePropertyFetch(fetch) if is_this_variable(fetch.var.as_ref()) => {
             record_name(members, Kind::Property, fetch.prop.as_ref())
         }
+        Node::ExprPropertyFetch(fetch) => record_object_property(members, fetch.prop.as_ref()),
+        Node::ExprNullsafePropertyFetch(fetch) => record_object_property(members, fetch.prop.as_ref()),
         // a static property reached through a class name may be a subclass's,
         // e.g. an ancestor writing Child::$value, so it counts too
         Node::ExprStaticPropertyFetch(fetch) => match fetch.prop.as_ref().and_then(variable_name) {
@@ -373,6 +384,12 @@ fn record_access(members: &mut ClassMembers, node: &Node<'_>) {
             record_name(members, Kind::Constant, fetch.r#const.as_ref())
         }
         _ => {}
+    }
+}
+
+fn record_object_property(members: &mut ClassMembers, name_node: Option<&Node<'_>>) {
+    if let Some(property_name) = identifier_name(name_node) {
+        members.object_properties.insert(property_name.to_string());
     }
 }
 
