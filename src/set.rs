@@ -626,9 +626,6 @@ const PHP55: &[&str] = &[
     "static-to-self-on-final-class",
 ];
 
-/// Rector set `php56`.
-const PHP56: &[&str] = &[];
-
 /// Rector set `php70`.
 const PHP70: &[&str] = &[
     "php4-constructor-to-construct",
@@ -1308,7 +1305,6 @@ pub const SETS: &[(&str, &[&str])] = &[
     ("php53", PHP53),
     ("php54", PHP54),
     ("php55", PHP55),
-    ("php56", PHP56),
     ("php70", PHP70),
     ("php71", PHP71),
     ("php72", PHP72),
