@@ -3,7 +3,8 @@
 //! arithmetic over those, an `isset()`, a bare closure. Calls wrapped in
 //! operators that run no user code are kept, each as its own statement. A
 //! property fetch, `&&`, `||`, `??` and a statement carrying a comment stay,
-//! so does a string conversion of what may be an object, as it runs __toString().
+//! so does a string conversion of what may be an object, as it runs __toString(),
+//! and a subscript of it, as it runs offsetGet().
 //! A read of an initialized property the class declares goes, unless it may run
 //! __get() or a get hook. The `(void)` of a dynamic call goes, unless the callee may be `#[\NoDiscard]`.
 
@@ -65,10 +66,8 @@ impl Rule for RemoveDeadStatement {
     }
 }
 
-/// What the file proves about the subscripted expressions.
+/// What the file proves about its expressions.
 struct Analysis {
-    /// The subscripted expressions proven to hold an object
-    objects: HashSet<usize>,
     /// The property fetches that only read an initialized declared property
     dead_fetches: HashSet<usize>,
     /// The `(void)` casts of a dynamic call that discards nothing marked `#[\NoDiscard]`
@@ -78,16 +77,9 @@ struct Analysis {
 
 impl Analysis {
     fn new(root: &Node<'_>, types: Rc<TypeMap>, signatures: Option<&Collector>) -> Self {
-        let mut objects = HashSet::new();
         let mut needless_voids = HashSet::new();
         let has_no_discard = has_no_discard_attribute(root);
         inspect(root, &mut |node| {
-            if let Node::ExprArrayDimFetch(dim_fetch) = node
-                && let Some(var) = &dim_fetch.var
-                && types.bound(var).is_some_and(Type::is_object)
-            {
-                objects.insert(node_id(var));
-            }
             if !has_no_discard
                 && let Node::ExprCastVoid(cast) = node
                 && let Some(Node::ExprFunctionCall(call)) = &cast.expr
@@ -116,7 +108,6 @@ impl Analysis {
             true
         });
         Analysis {
-            objects,
             dead_fetches,
             needless_voids,
             types,
@@ -240,7 +231,7 @@ impl Analysis {
                 return self.collect_living(cast.expr.as_ref());
             }
             Node::ExprArrayDimFetch(dim_fetch) => {
-                if dim_fetch.dim.is_none() || self.may_be_object(dim_fetch.var.as_ref()) {
+                if dim_fetch.dim.is_none() || self.may_hold_object(dim_fetch.var.as_ref()) {
                     return None;
                 }
                 return self.collect_all(&[dim_fetch.var.as_ref(), dim_fetch.dim.as_ref()]);
@@ -299,24 +290,6 @@ impl Analysis {
         Some(living)
     }
 
-    /// Whether a subscripted expression may hold an object implementing
-    /// ArrayAccess: `$this`, a variable proven to hold an object, a `new`, or
-    /// a call or fetch whose value the subscript reads.
-    fn may_be_object(&self, expr: Option<&Node<'_>>) -> bool {
-        if let Some(node) = expr
-            && self.objects.contains(&node_id(node))
-        {
-            return true;
-        }
-        match expr {
-            Some(Node::ExprVariable(variable)) => identifier_name(variable.name.as_ref()) == Some("$this"),
-            Some(Node::ExprArrayDimFetch(dim_fetch)) => {
-                dim_fetch.dim.is_none() || self.may_be_object(dim_fetch.var.as_ref())
-            }
-            _ => !self.is_dead(expr) && !is_variable_variable(expr),
-        }
-    }
-
     /// Whether evaluating an expression and dropping its value does nothing.
     fn is_dead(&self, expr: Option<&Node<'_>>) -> bool {
         let Some(node) = expr else {
@@ -373,7 +346,7 @@ impl Analysis {
                     .all(|variable| self.is_quiet_fetch(Some(variable)));
             }
             Node::ExprArrayDimFetch(dim_fetch) => {
-                return self.is_quiet_fetch(expr) && !self.may_be_object(dim_fetch.var.as_ref());
+                return self.is_quiet_fetch(expr) && !self.may_hold_object(dim_fetch.var.as_ref());
             }
             Node::ExprEmpty(empty) => return self.is_quiet_fetch(empty.expr.as_ref()),
             Node::ExprPropertyFetch(_) | Node::ExprStaticPropertyFetch(_) => {
@@ -587,10 +560,6 @@ fn interpolated<'t, 'a>(parts: Option<&'t [Node<'a>]>) -> Option<std::vec::Vec<&
         }
     }
     Some(exprs)
-}
-
-fn is_variable_variable(expr: Option<&Node<'_>>) -> bool {
-    matches!(expr, Some(Node::ExprVariable(variable)) if !matches!(variable.name, Some(Node::Identifier(_))))
 }
 
 /// Whether calling a value of the type may reach an `__invoke()` marked `#[\NoDiscard]` in another file.
@@ -877,22 +846,27 @@ $var = 5;",
     }
 
     #[test]
-    fn keeps_a_fetch_that_may_reach_magic_drops_an_untyped_array_subscript_as_rector_does() {
+    fn keeps_a_fetch_that_may_reach_magic_drops_an_array_subscript() {
         check(
             "<?php
-function run($object)
+function run($object, array $items, string $name, ?\\ArrayAccess $nullable)
 {
     $object->property;
     $object['key'];
+    $nullable['key'];
+    $items['key'];
+    $name[0];
     SomeClass::$property;
     clone $object;
     (string) $object;
     $object . 'suffix';
 }",
             "<?php
-function run($object)
+function run($object, array $items, string $name, ?\\ArrayAccess $nullable)
 {
     $object->property;
+    $object['key'];
+    $nullable['key'];
     SomeClass::$property;
     clone $object;
     (string) $object;
@@ -916,7 +890,7 @@ function run()
     fn keeps_control_flow_operators_and_undefined_constants_unwraps_calls_in_isset() {
         check(
             "<?php
-function run($a)
+function run(array $a)
 {
     $a && foo();
     $a ?? 1;
@@ -925,7 +899,7 @@ function run($a)
     isset($a[foo()], $a[bar()]);
 }",
             "<?php
-function run($a)
+function run(array $a)
 {
     $a && foo();
     $a ?? 1;
