@@ -1317,6 +1317,7 @@ pub fn core_rules(data: &ProjectData) -> Vec<Box<dyn Rule>> {
             add_private_method_dim_fetch_array_param_type::AddPrivateMethodDimFetchArrayParamType::with_registry(
                 data.php_version,
                 registry(),
+                signatures(),
             ),
         ),
         Box::new(
