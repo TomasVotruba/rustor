@@ -60,6 +60,7 @@ impl Rule for ForeachToArrayAll {
             context.arena,
             root,
             &types,
+            self.signatures.as_deref(),
             &Shape {
                 function: "array_all",
                 initial: "true",

@@ -59,6 +59,7 @@ impl Rule for ForeachToArrayFind {
             context.arena,
             root,
             &types,
+            self.signatures.as_deref(),
             &Shape {
                 function: "array_find",
                 initial: "null",

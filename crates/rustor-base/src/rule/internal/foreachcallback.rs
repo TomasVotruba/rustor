@@ -14,10 +14,15 @@ use php_parser::ast::{
 };
 use php_parser::token::TokenId;
 
+use crate::classsignature::Collector;
+
 use super::flow::{Atom, TypeMap};
 use super::nodeutil::{identifier_name, node_id, text};
 use super::nodewalk::{self, indentation, leading_token, set_leading_trivia};
-use super::{arrayvariable, blankline, funccall, keptcomments, methodreturn, nativefunction, tokens, variablescope};
+use super::{
+    arrayvariable, blankline, byrefargument, funccall, keptcomments, methodreturn, nativefunction, tokens,
+    variablescope,
+};
 
 /// What the loop assigns to the result variable before breaking.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -45,6 +50,7 @@ pub struct Shape {
 /// What a loop is checked with.
 struct Checks<'c> {
     types: &'c TypeMap,
+    signatures: Option<&'c Collector>,
     shape: &'c Shape,
 }
 
@@ -55,9 +61,24 @@ enum Pattern {
 }
 
 /// Folds every matching loop in root.
-pub fn rewrite<'a>(arena: &'a Arena, root: &mut Node<'a>, types: &TypeMap, shape: &Shape) {
+pub fn rewrite<'a>(
+    arena: &'a Arena,
+    root: &mut Node<'a>,
+    types: &TypeMap,
+    signatures: Option<&Collector>,
+    shape: &Shape,
+) {
     let mut decisions = HashMap::new();
-    collect(root, None, &Checks { types, shape }, &mut decisions);
+    collect(
+        root,
+        None,
+        &Checks {
+            types,
+            signatures,
+            shape,
+        },
+        &mut decisions,
+    );
     if decisions.is_empty() {
         return;
     }
@@ -307,7 +328,7 @@ fn assign_pattern<'a>(previous: &Node<'a>, foreach_node: &Node<'a>, function: &N
         return false;
     }
 
-    if !can_fold(&parts, function, checks.types, true) {
+    if !can_fold(&parts, function, checks, true) {
         return false;
     }
     let mut merged = parts.commented();
@@ -346,7 +367,7 @@ fn return_pattern<'a>(foreach_node: &Node<'a>, next: &Node<'a>, function: &Node<
         return false;
     }
 
-    if !can_fold(&parts, function, checks.types, false) {
+    if !can_fold(&parts, function, checks, false) {
         return false;
     }
     let mut merged = parts.commented();
@@ -372,7 +393,8 @@ fn opposite_bool(constant: &str) -> &'static str {
 
 /// The checks both patterns share: the loop iterates a provable array, its variables are not read
 /// outside it where loop_variables asks, and the condition reads and writes the same things inside an arrow function.
-fn can_fold(parts: &Loop<'_, '_>, function: &Node<'_>, types: &TypeMap, loop_variables: bool) -> bool {
+fn can_fold(parts: &Loop<'_, '_>, function: &Node<'_>, checks: &Checks<'_>, loop_variables: bool) -> bool {
+    let types = checks.types;
     if variablescope::has_hidden_access(function) {
         return false;
     }
@@ -402,7 +424,7 @@ fn can_fold(parts: &Loop<'_, '_>, function: &Node<'_>, types: &TypeMap, loop_var
         .if_node
         .cond
         .as_ref()
-        .is_some_and(|condition| condition_isolated(condition, parts, function))
+        .is_some_and(|condition| condition_isolated(condition, parts, function, checks))
 }
 
 /// Whether the flow pass types the expression an array on every path, as Rector's native type check reads it.
@@ -516,12 +538,17 @@ const SCOPE_BOUND_FUNCTIONS: &[&str] = &["func_get_args", "func_get_arg", "func_
 
 /// Whether the condition behaves the same inside an arrow function: it writes nothing, and every
 /// outer variable it reads is a plain local the by-value capture sees unchanged.
-fn condition_isolated(condition: &Node<'_>, parts: &Loop<'_, '_>, function: &Node<'_>) -> bool {
+fn condition_isolated(condition: &Node<'_>, parts: &Loop<'_, '_>, function: &Node<'_>, checks: &Checks<'_>) -> bool {
     let is_loop_variable = |name: &str| parts.is_loop_variable(name);
     let mut isolated = true;
     let mut outer_names: HashSet<String> = HashSet::new();
     nodewalk::inspect(condition, &mut |node| {
         if !isolated {
+            return false;
+        }
+        // e.g. $this->isMatch($item, $counter), where isMatch() changes the $counter
+        if byrefargument::takes_variable(node, checks.signatures, Some(checks.types), &|name| name != "$this") {
+            isolated = false;
             return false;
         }
         match node {
@@ -563,7 +590,7 @@ fn condition_isolated(condition: &Node<'_>, parts: &Loop<'_, '_>, function: &Nod
                     }
                 }
             },
-            // a dynamic call may reach anything, as a method call may
+            // a dynamic call may reach anything
             Node::ExprFunctionCall(call) => {
                 if let Some(part) = funccall::single_name_part(call.function.as_ref()) {
                     let name = text(part.value).to_lowercase();
